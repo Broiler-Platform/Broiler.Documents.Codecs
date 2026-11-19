@@ -84,6 +84,11 @@ pwsh -File ./eng/restore-local.ps1
 dotnet build Broiler.Documents.Codecs.slnx -c Release --no-restore
 ```
 
+For an unpublished Media dependency, pack the version pinned in
+`Directory.Packages.props` from the Media checkout and pass its package directory
+to `pwsh -File ./eng/restore-local.ps1 -MediaArtifacts ../Broiler.Media/artifacts`.
+Pass `-CoreArtifacts` as well when testing with unpublished Core packages.
+
 Run unit tests, the corpus suite, and package verification:
 
 ```powershell
