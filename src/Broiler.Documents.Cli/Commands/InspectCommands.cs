@@ -32,7 +32,7 @@ public static class InspectCommands
             "probe",
             "Identify a file's format without fully reading it.",
             "probe <input> [--json]",
-            DocumentOptions.Specs.Where(option => option.Name != "fail-on").ToArray(),
+            [.. DocumentOptions.Specs.Where(option => option.Name != "fail-on")],
             ["probe report.docx", "probe unknown.bin --json"],
             "Runs every composed codec's signature probe over the leading bytes and reports\n" +
             "each verdict, not just the winner. A file two codecs both claim is worth knowing\n" +

@@ -9,6 +9,7 @@ using Broiler.Documents.Cli.Documents;
 using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.Cli.Rendering;
 using Broiler.Graphics.Imaging;
+using Broiler.Media;
 
 namespace Broiler.Documents.Cli.Commands;
 
@@ -104,8 +105,7 @@ public static class CompareCommand
         Thresholds thresholds = Thresholds.From(context.Line);
         DiffStyle? style = context.Line.Has("diff") ? ParseDiffStyle(context.Line) : null;
 
-        ImageComparison comparison = ImageComparison.Compare(
-            leftImage, rightImage, thresholds.Tolerance, style);
+        ImageComparison comparison = ImageComparison.Compare(leftImage, rightImage, thresholds.Tolerance, style);
 
         try
         {
@@ -192,13 +192,8 @@ public static class CompareCommand
         if (counts.Length > 0)
         {
             context.Report();
-            context.Report(string.Format(
-                CultureInfo.InvariantCulture,
-                "  {0,-20} {1,10} {2,10}   {3}",
-                "COUNT",
-                "LEFT",
-                "RIGHT",
-                "DELTA"));
+            context.Report(string.Format(CultureInfo.InvariantCulture, "  {0,-20} {1,10} {2,10}   {3}", "COUNT", "LEFT", "RIGHT", "DELTA"));
+
             foreach (string line in counts)
                 context.Report(line);
         }
@@ -254,10 +249,7 @@ public static class CompareCommand
     }
 
     /// <summary>Renders both documents through one pipeline and compares the pages.</summary>
-    private static bool CompareRendered(
-        CommandContext context,
-        LoadedDocument left,
-        LoadedDocument right)
+    private static bool CompareRendered(CommandContext context, LoadedDocument left, LoadedDocument right)
     {
         RenderPipeline pipeline = RenderPipeline.Create(context.Line);
         using RenderOutcome leftPages = pipeline.Render(left.Document);
@@ -286,22 +278,15 @@ public static class CompareCommand
 
         for (int i = 0; i < shared; i++)
         {
-            ImageComparison comparison = ImageComparison.Compare(
-                leftPages.Pages[i], rightPages.Pages[i], thresholds.Tolerance, style);
+            ImageComparison comparison = ImageComparison.Compare(leftPages.Pages[i], rightPages.Pages[i], thresholds.Tolerance, style);
 
             try
             {
-                bool passes = comparison.Passes(
-                    thresholds.MaxDifferent, thresholds.MaxDifferentRatio, requireSameSize);
+                bool passes = comparison.Passes(thresholds.MaxDifferent, thresholds.MaxDifferentRatio, requireSameSize);
                 equal &= passes;
 
-                context.Report(string.Format(
-                    CultureInfo.InvariantCulture,
-                    "  page {0,-10} {1} differing pixel(s), max delta {2}{3}",
-                    i + 1,
-                    comparison.DifferingPixels,
-                    comparison.MaxChannelDelta,
-                    passes ? string.Empty : "   DIFFERENT"));
+                context.Report(string.Format(CultureInfo.InvariantCulture, "  page {0,-10} {1} differing pixel(s), max delta {2}{3}", i + 1,
+                    comparison.DifferingPixels, comparison.MaxChannelDelta, passes ? string.Empty : "   DIFFERENT"));
 
                 if (!passes || context.Verbose)
                 {
@@ -368,15 +353,14 @@ public static class CompareCommand
             return BBitmap.Decode(bytes);
         }
         catch (Exception exception) when (
-            exception is Broiler.Media.MediaException or InvalidOperationException
+            exception is MediaException or InvalidOperationException
                 or ArgumentException or NotSupportedException or FormatException)
         {
             throw new DocumentIoException(ExitCode.Input, "Cannot decode " + path + " as an image: " + exception.Message);
         }
     }
 
-    private static bool LooksLikeImage(string path) =>
-        ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    private static bool LooksLikeImage(string path) => ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     private static DiffStyle ParseDiffStyle(CommandLine line)
     {

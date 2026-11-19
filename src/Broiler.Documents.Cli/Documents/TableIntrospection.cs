@@ -545,7 +545,7 @@ public static class TableIntrospection
                         Row = r,
                         Column = c,
                         Expression = formulaExpr!,
-                        Dependencies = deps.Select(d => d.Format()).OrderBy(x => x, StringComparer.Ordinal).ToList(),
+                        Dependencies = [.. deps.Select(d => d.Format()).OrderBy(x => x, StringComparer.Ordinal)],
                         HasError = hasErr || isCyclic,
                         Error = errStr,
                         IsCyclic = isCyclic,
@@ -826,13 +826,13 @@ public static class TableIntrospection
         var sb = new StringBuilder();
 
         // Top line
-        sb.Append("┌").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('┌').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < colCount; c++)
             sb.Append('┬').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┐");
 
         // Column letters header row
-        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(" ");
+        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(' ');
         for (int c = 0; c < colCount; c++)
         {
             string colLetter = CellAddress.ColumnToLetters(c);
@@ -841,7 +841,7 @@ public static class TableIntrospection
         sb.AppendLine("│");
 
         // Header separator
-        sb.Append("├").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('├').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < colCount; c++)
             sb.Append('┼').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┤");
@@ -874,7 +874,7 @@ public static class TableIntrospection
             // Row separator if header row or if last row
             if (r < rowCount - 1 && table.Rows.Count > r && table.Rows[r].IsHeader)
             {
-                sb.Append("╞").Append(new string('═', rowHeaderWidth + 2));
+                sb.Append('╞').Append(new string('═', rowHeaderWidth + 2));
                 for (int c = 0; c < colCount; c++)
                     sb.Append('╪').Append(new string('═', colWidths[c] + 2));
                 sb.AppendLine("╡");
@@ -882,7 +882,7 @@ public static class TableIntrospection
         }
 
         // Bottom line
-        sb.Append("└").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('└').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < colCount; c++)
             sb.Append('┴').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┘");

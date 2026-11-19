@@ -1,15 +1,11 @@
-using Broiler.Documents.Model;
 using System;
 using System.Collections.Generic;
 using Broiler.Documents.Cli.Composition;
 using Broiler.Documents.Pagination;
-using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
-using Broiler.Graphics.Resources;
-using Broiler.Graphics.Text;
 using Broiler.Media.Image;
 
 namespace Broiler.Documents.Cli.Rendering;

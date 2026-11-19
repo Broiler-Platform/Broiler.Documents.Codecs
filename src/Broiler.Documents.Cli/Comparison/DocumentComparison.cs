@@ -191,8 +191,7 @@ public sealed class DocumentComparison
         string rightText = comparison.Normalize(right.PlainText);
         comparison.TextEqual = string.Equals(leftText, rightText, StringComparison.Ordinal);
         comparison.FirstTextDifference = comparison.TextEqual ? null : FirstDifference(leftText, rightText);
-
-        var projector = new FormatCodeProjector();
+        _ = new FormatCodeProjector();
         comparison.FormatCodesEqual = string.Equals(
             FormatCodeProjector.Project(left).Text,
             FormatCodeProjector.Project(right).Text,

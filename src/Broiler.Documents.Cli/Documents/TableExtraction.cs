@@ -169,7 +169,7 @@ public sealed class ExtractedTable
         }
         else
         {
-            headerRow = Enumerable.Range(0, ColumnCount).Select(CellAddress.ColumnToLetters).ToList();
+            headerRow = [.. Enumerable.Range(0, ColumnCount).Select(CellAddress.ColumnToLetters)];
             dataRows = Rows;
         }
 
@@ -258,12 +258,12 @@ public sealed class ExtractedTable
         int rowHeaderWidth = Math.Max(2, Rows.Count.ToString(CultureInfo.InvariantCulture).Length);
         var sb = new StringBuilder();
 
-        sb.Append("┌").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('┌').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < ColumnCount; c++)
             sb.Append('┬').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┐");
 
-        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(" ");
+        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(' ');
         for (int c = 0; c < ColumnCount; c++)
         {
             string colLetter = CellAddress.ColumnToLetters(c);
@@ -271,7 +271,7 @@ public sealed class ExtractedTable
         }
         sb.AppendLine("│");
 
-        sb.Append("├").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('├').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < ColumnCount; c++)
             sb.Append('┼').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┤");
@@ -292,7 +292,7 @@ public sealed class ExtractedTable
             sb.AppendLine("│");
         }
 
-        sb.Append("└").Append(new string('─', rowHeaderWidth + 2));
+        sb.Append('└').Append(new string('─', rowHeaderWidth + 2));
         for (int c = 0; c < ColumnCount; c++)
             sb.Append('┴').Append(new string('─', colWidths[c] + 2));
         sb.AppendLine("┘");
@@ -305,10 +305,10 @@ public sealed class ExtractedTable
         if (string.IsNullOrEmpty(value))
             return string.Empty;
 
-        bool needsQuotes = value.IndexOf(delimiter) >= 0 ||
-                           value.IndexOf('"') >= 0 ||
-                           value.IndexOf('\r') >= 0 ||
-                           value.IndexOf('\n') >= 0;
+        bool needsQuotes = value.Contains(delimiter) ||
+                           value.Contains('"') ||
+                           value.Contains('\r') ||
+                           value.Contains('\n');
 
         if (!needsQuotes)
             return value;
@@ -467,7 +467,7 @@ public static class TableExtractor
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(options);
 
-        var indices = tableIndices ?? Enumerable.Range(0, document.Tables.Count).ToList();
+        var indices = tableIndices ?? [.. Enumerable.Range(0, document.Tables.Count)];
         var results = new List<ExtractedTable>(indices.Count);
 
         foreach (int idx in indices)

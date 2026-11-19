@@ -29,7 +29,7 @@ public sealed class CommandRegistry
     public CommandRegistry(IEnumerable<CommandEntry> commands)
     {
         ArgumentNullException.ThrowIfNull(commands);
-        _commands = new ReadOnlyCollection<CommandEntry>(commands.ToArray());
+        _commands = new ReadOnlyCollection<CommandEntry>([.. commands]);
     }
 
     public IReadOnlyList<CommandEntry> Commands => _commands;

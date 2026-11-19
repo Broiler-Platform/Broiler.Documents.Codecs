@@ -1,5 +1,6 @@
 using Broiler.Documents.Model;
 using Broiler.Documents.Pagination;
+using System;
 
 namespace Broiler.Documents.Cli.Rendering;
 
@@ -12,8 +13,8 @@ public static class PageSetupLayout
     /// </summary>
     public static LayoutResult Layout(this DocumentLayout layout, RichTextDocument document, PageSetup setup)
     {
-        System.ArgumentNullException.ThrowIfNull(layout);
-        System.ArgumentNullException.ThrowIfNull(setup);
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(setup);
         return layout.Layout(document, setup.ToPageBox());
     }
 }
