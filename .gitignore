@@ -1,0 +1,24 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+
+# Test / publish artifacts
+[Pp]ublish/
+artifacts/
+.packages/
+*.binlog
+
+# NuGet pack output (packages are published from CI/local artifacts, never committed)
+*.nupkg
+*.snupkg
+
+# Runner output. The corpus suite and the office conformance suite both write
+# their log and reports here, and CI uploads the directory as an artifact rather
+# than committing it.
+test-results/
+/src/Broiler.Documents.Cli/Properties/launchSettings.json

@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Broiler.Documents.Rtf</RootNamespace>
+    <AssemblyName>Broiler.Documents.Rtf</AssemblyName>
+    <PackageId>Broiler.Documents.Rtf</PackageId>
+    <Description>RTF reader/writer codec for Broiler.Documents over the documented first-release RTF subset.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Broiler.Documents.Rtf.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents" />
+    <PackageReference Include="Broiler.Documents.Model" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Resources\DocumentImageFormats.cs" Link="Resources\DocumentImageFormats.cs" />
+    <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />
+    <Compile Include="..\Shared\Text\Windows1252.cs" Link="Text\Windows1252.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Broiler.Documents.Codecs.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents" />
+    <PackageReference Include="Broiler.Documents.Model" />
+    <PackageReference Include="Broiler.Media.Image.Managed" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Broiler.Documents.Office\OfficeExitCodes.cs" Link="OfficeExitCodes.cs" />
+    <Compile Include="..\Broiler.Documents.Office\OfficeSampleWorkspace.cs" Link="OfficeSampleWorkspace.cs" />
+    <Using Include="Xunit" />
+    <Using Include="Broiler.Documents" />
+    <Using Include="Broiler.Documents.Model" />
+  </ItemGroup>
+
+</Project>
