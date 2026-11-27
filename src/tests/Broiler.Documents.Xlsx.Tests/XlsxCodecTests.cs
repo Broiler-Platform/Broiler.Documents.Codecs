@@ -58,6 +58,39 @@ public sealed class XlsxCodecTests
     }
 
     [Fact]
+    public void Worksheet_Default_Width_Fills_Gaps_And_Trailing_Used_Columns()
+    {
+        var row = new SpreadsheetRow(0, [new(new CellAddress(0, 2), CellValue.FromNumber(1))]);
+        using var stream = new MemoryStream();
+        var workbook = new SpreadsheetWorkbook([new SpreadsheetWorksheet("Widths", [row])]);
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(workbook.ToRichTextDocument(), stream).Status);
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = zip.GetEntry("xl/worksheets/sheet1.xml")!;
+            System.Xml.Linq.XElement root;
+            using (var part = entry.Open())
+                root = System.Xml.Linq.XElement.Load(part);
+            var ns = root.Name.Namespace;
+            root.Element(ns + "sheetFormatPr")?.Remove();
+            root.Element(ns + "cols")?.Remove();
+            root.Element(ns + "sheetData")!.AddBeforeSelf(
+                new System.Xml.Linq.XElement(ns + "sheetFormatPr", new System.Xml.Linq.XAttribute("defaultColWidth", 11)),
+                new System.Xml.Linq.XElement(ns + "cols", new System.Xml.Linq.XElement(ns + "col",
+                    new System.Xml.Linq.XAttribute("min", 2), new System.Xml.Linq.XAttribute("max", 2),
+                    new System.Xml.Linq.XAttribute("width", 15))));
+            entry.Delete();
+            using var replacement = zip.CreateEntry("xl/worksheets/sheet1.xml").Open();
+            root.Save(replacement);
+        }
+
+        stream.Position = 0;
+        var sheet = Assert.Single(Assert.IsType<XlsxReadResult>(_codec.Read(stream)).Workbook.Sheets);
+        double[] expected = [XlsxColumnWidth.ToPoints(11), XlsxColumnWidth.ToPoints(15), XlsxColumnWidth.ToPoints(11)];
+        Assert.Equal(expected, sheet.ColumnWidths);
+        Assert.Equal<double?>([ .. expected ], System.Linq.Enumerable.Select(sheet.Columns!, column => column.Width));
+    }
+
+    [Fact]
     public void Workbook_1904_Dates_Normalize_Without_Shifting_Times_Or_Numbers()
     {
         var workbook = new SpreadsheetWorkbook([new SpreadsheetWorksheet("Dates",

@@ -44,6 +44,7 @@ public static class DocumentOptions
     public static OptionSpec[] Specs { get; } =
     [
         OptionSpec.Value("from", "format", "Read as this format instead of probing the content."),
+        OptionSpec.Flag("allow-partial", "Approve publishing a partial XLS or DOC import or export."),
         OptionSpec.Value("csv-read-delimiter", "separator", "CSV input separator: one character, comma, semicolon, or tab. Omit to detect."),
         OptionSpec.Flag("csv-header", "Treat the first CSV input record as a header row."),
         OptionSpec.Value("max-bytes","n","Largest document accepted, in bytes.",DocumentLimits.DefaultMaxDocumentBytes.ToString()),

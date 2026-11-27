@@ -392,7 +392,7 @@ internal static class OdsWriter
                     if (!string.IsNullOrEmpty(cell.Formula))
                     {
                         string f = XmlText(cell.Formula.TrimStart('='), diagnostics, diagnosticOnce);
-                        cellElem.Add(new XAttribute(OdsNamespaces.Table + "formula", $"of:={f}"));
+                        cellElem.Add(new XAttribute(OdsNamespaces.Table + "formula", "of:=" + OdsFormula.ToOpenFormula(f)));
                     }
 
                     if (cell.Value.IsNumber)
@@ -412,10 +412,14 @@ internal static class OdsWriter
                     {
                         cellElem.Add(new XAttribute(OdsNamespaces.Office + "value-type", "string"));
                         cellElem.Add(new XAttribute(OdsNamespaces.Calcext + "value-type", "error"));
+                        cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value", cell.Value.Error.ToErrorString()));
                     }
-                    else
+                    else if (cell.Value.IsText || string.IsNullOrEmpty(cell.Formula))
                     {
                         cellElem.Add(new XAttribute(OdsNamespaces.Office + "value-type", "string"));
+                        if (cell.Value.IsText && (cell.Value.Text!.Length == 0 || cell.Value.Text != cell.CachedText || !string.IsNullOrEmpty(cell.Formula)))
+                            cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value",
+                                XmlText(cell.Value.Text!, diagnostics, diagnosticOnce)));
                     }
 
                     string rawText = !string.IsNullOrEmpty(cell.CachedText) ? cell.CachedText : (cell.Value.Text ?? string.Empty);

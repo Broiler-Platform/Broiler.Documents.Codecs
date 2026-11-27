@@ -54,6 +54,7 @@ public static class ExtractCommand
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         string? targetFormat = context.Line.Get("to");
         if (string.IsNullOrEmpty(targetFormat))

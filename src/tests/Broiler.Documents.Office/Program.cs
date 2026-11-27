@@ -115,6 +115,8 @@ internal static class Program
 
         if (libreOffice is null)
         {
+            if (options.Legacy)
+                throw new InvalidDataException("The legacy conformance run requires LibreOffice.");
             Console.WriteLine("libreoffice not installed");
             return Inert(log, "LibreOffice is not installed, so nothing could be produced to read.",
                 manifest, options);
@@ -122,11 +124,31 @@ internal static class Program
 
         if (blockedLibre is not null)
         {
+            if (options.Legacy)
+                throw new InvalidDataException(blockedLibre);
             Console.WriteLine("libreoffice " + libreOffice.Version + "  (not driven: " + blockedLibre + ")");
             return Inert(log, blockedLibre, manifest, options);
         }
 
         Console.WriteLine("libreoffice " + libreOffice.Version);
+
+        if (options.Legacy)
+        {
+            try
+            {
+                IReadOnlyList<CheckResult> results = await LegacyConformance.RunAsync(
+                    tool, libreOffice, workspace, options, manifest.Fonts).ConfigureAwait(false);
+                OfficeReporting.WriteConsole(Console.Out, results, options.Verbose);
+                if (options.JUnitReport is not null)
+                    OfficeReporting.WriteJUnit(options.JUnitReport, results);
+                return Math.Min(98, results.Count(row => row.Outcome == CheckOutcome.Failed));
+            }
+            finally
+            {
+                if (options.Keep) Console.WriteLine("kept        " + workspace);
+                else Delete(workspace);
+            }
+        }
 
         Rasterizer? rasterizer = options.Axis == "semantic" ? null : Rasterizer.Locate(options.PdftoppmPath);
         string? blockedRaster = rasterizer is null
@@ -913,7 +935,8 @@ internal static class Program
         bool Incremental = false,
         string? FailedDocumentsPath = null,
         bool ReSave = false,
-        bool ReSaveRender = true)
+        bool ReSaveRender = true,
+        bool Legacy = false)
     {
         public bool IsExtrasRun => !SeedCorpus && (ExtrasUrl is not null || ExtrasDirectory is not null ||
             SampleList is not null || SingleSample is not null || Incremental || TriageDirectory is not null || ReferencesDirectory is not null || PrepareReferences is not null || ReSave);
@@ -926,7 +949,7 @@ internal static class Program
             string? crashRegressions = null, sampleList = null, singleSample = null, triageDirectory = null, previousTriage = null;
             string? referencesDirectory = null, prepareReferences = null, referenceProducer = null, referenceDefects = null;
             string? failedDocumentsPath = null;
-            bool incremental = false, resaveRender = true;
+            bool incremental = false, resaveRender = true, legacy = false;
             string axis = "all";
             var fontDirectories = new List<string>();
             bool keep = false, verbose = false, update = false, restamp = false;
@@ -961,6 +984,7 @@ internal static class Program
 
                 switch (argument)
                 {
+                    case "--legacy": legacy = true; break;
                     case "--tool": tool = Value(argument); break;
                     case "--soffice": soffice = Value(argument); break;
                     case "--pdftoppm": pdftoppm = Value(argument); break;
@@ -1032,6 +1056,9 @@ internal static class Program
             if (resave && (seedCorpus || update || restamp || referencesDirectory is not null ||
                 prepareReferences is not null || previousTriage is not null || createIssue))
                 throw new ArgumentException("--resave cannot be combined with seed/baseline, reference archive, previous triage, or ranking issue options.");
+            if (legacy && (resave || seedCorpus || update || extrasUrl is not null ||
+                prepareReferences is not null || referencesDirectory is not null))
+                throw new ArgumentException("--legacy runs the dedicated DOC and XLS reference samples.");
 
             if (incremental && (sampleList is not null || singleSample is not null))
                 throw new ArgumentException("--incremental, --sample, and --sample-list are mutually exclusive.");
@@ -1071,12 +1098,13 @@ internal static class Program
                 maxFiles, createIssue, seedCorpus, keep, verbose, update, restamp, allowPending, help,
                 jobs, dpi, threshold, maxPages, TimeSpan.FromSeconds(timeout), sampleList, singleSample, triageDirectory, previousTriage,
                 referencesDirectory, prepareReferences, referenceProducer, referenceDefects, acceptReferenceMismatch,
-                incremental, failedDocumentsPath, resave, resaveRender);
+                incremental, failedDocumentsPath, resave, resaveRender, legacy);
         }
 
         public static void WriteUsage(TextWriter output)
         {
             output.WriteLine("usage: broilerdoc-office [options]");
+            output.WriteLine("  --legacy                 Run independent DOC and XLS import and conversion checks.");
             output.WriteLine();
             output.WriteLine("LibreOffice writes or renders the documents, broilerdoc reads and renders them,");
             output.WriteLine("and the disagreements are compared or ranked into a GitHub issue report.");

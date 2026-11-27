@@ -584,8 +584,22 @@ internal static class XlsxWriter
                     cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "f", f));
                     if (cell.Value.IsNumber)
                         cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", cell.Value.Number.ToString(CultureInfo.InvariantCulture)));
-                    else if (!string.IsNullOrEmpty(cell.CachedText))
-                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", XmlText(cell.CachedText, diagnostics, diagnosticOnce)));
+                    else if (cell.Value.IsBoolean)
+                    {
+                        cElem.SetAttributeValue("t", "b");
+                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", cell.Value.Boolean ? "1" : "0"));
+                    }
+                    else if (cell.Value.IsError)
+                    {
+                        cElem.SetAttributeValue("t", "e");
+                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", cell.Value.Error.ToErrorString()));
+                    }
+                    else if (cell.Value.IsText || !string.IsNullOrEmpty(cell.CachedText))
+                    {
+                        cElem.SetAttributeValue("t", "str");
+                        string cached = cell.Value.IsText ? cell.Value.Text! : cell.CachedText;
+                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", XmlText(cached, diagnostics, diagnosticOnce)));
+                    }
                 }
                 else if (cell.Value.IsNumber)
                 {
@@ -605,7 +619,7 @@ internal static class XlsxWriter
                 else
                 {
                     string str = XmlText(cell.Value.IsText ? (cell.Value.Text ?? string.Empty) : cell.CachedText, diagnostics, diagnosticOnce);
-                    if (!string.IsNullOrEmpty(str))
+                    if (cell.Value.IsText || !string.IsNullOrEmpty(str))
                     {
                         if (stringMap.TryGetValue(str, out int sstIdx))
                         {

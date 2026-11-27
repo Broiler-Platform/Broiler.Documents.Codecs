@@ -506,7 +506,7 @@ public static class TableIntrospection
 
                 string? formulaExpr = !string.IsNullOrWhiteSpace(rootCell.Formula)
                     ? rootCell.Formula
-                    : cellText.Trim().StartsWith('=')
+                    : rootCell.Value is null && cellText.Trim().StartsWith('=')
                         ? cellText.Trim()
                         : null;
 

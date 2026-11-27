@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Description>Read and write previews for unencrypted BIFF8 XLS workbooks in the documented subsets.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents" />
+    <PackageReference Include="Broiler.Documents.Model" />
+    <ProjectReference Include="..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetIndexedPalette.cs" Link="SpreadsheetIndexedPalette.cs" />
+  </ItemGroup>
+</Project>

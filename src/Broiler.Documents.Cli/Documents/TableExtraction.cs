@@ -633,7 +633,7 @@ public static class TableExtractor
         if (string.IsNullOrEmpty(text))
             return options.EmptyValue;
 
-        if (text.Trim().StartsWith('='))
+        if (rootCell.Value is null && text.Trim().StartsWith('='))
             return text.Trim();
 
         if (options.Formatted && !string.IsNullOrEmpty(rootCell.NumberFormat))

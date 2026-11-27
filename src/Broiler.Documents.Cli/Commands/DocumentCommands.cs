@@ -162,6 +162,7 @@ public static class DocumentCommands
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         IReadOnlyList<string> operations = EditOperations.Collect(context.Line);
         if (operations.Count == 0)
@@ -196,8 +197,10 @@ public static class DocumentCommands
         string destination = context.Line.Require("out");
 
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
+        DocumentCodec destinationCodec = DocumentIo.ResolveWriteCodec(catalog, destination, context.Line.Get("to"));
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         context.Report("read " + source + " as " + loaded.FormatName + " (" + loaded.Status + ")");
         DocumentReport.Print(context, loaded.Diagnostics, "read diagnostics");
@@ -220,7 +223,7 @@ public static class DocumentCommands
         if (!string.IsNullOrEmpty(dialectName))
             context.Result["dialect"] = dialectName;
 
-        return WriteDocument(context, documentToConvert, destination, loaded.Diagnostics, loaded.Result.Resources);
+        return WriteDocument(context, documentToConvert, destination, loaded.Diagnostics, loaded.Result.Resources, destinationCodec);
     }
 
     private static int RunDump(CommandContext context)
@@ -231,6 +234,7 @@ public static class DocumentCommands
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         int sheetIndex = DocumentOptions.ResolveSheetIndex(loaded.Document, context.Line);
         RichTextDocument documentToDump = loaded.Document;
@@ -647,10 +651,11 @@ public static class DocumentCommands
         RichTextDocument document,
         string destination,
         IReadOnlyList<DocumentDiagnostic> readDiagnostics,
-        DocumentConversionContext? resources = null)
+        DocumentConversionContext? resources = null,
+        DocumentCodec? destinationCodec = null)
     {
-        DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
-        DocumentCodec codec = DocumentIo.ResolveWriteCodec(catalog, destination, context.Line.Get("to"));
+        DocumentCodec codec = destinationCodec ?? DocumentIo.ResolveWriteCodec(
+            DocumentOptions.CreateCatalogFrom(context.Line), destination, context.Line.Get("to"));
 
         // A PDF read leaves its pictures as decoded samples, and every writer
         // needs encoded bytes. See PictureEncoding for why encoding them is this
@@ -661,11 +666,12 @@ public static class DocumentCommands
 
         DocumentWriteOptions writeOptions = DocumentOptions.WriteOptionsFrom(context.Line, resources);
 
-        DocumentWriteResult result = DocumentIo.Save(document, destination, codec, writeOptions);
+        DocumentWriteResult result = DocumentIo.Save(document, destination, codec, writeOptions, context.Line.Has("allow-partial"));
 
         context.Result["destination"] = destination;
         context.Result["destinationFormat"] = codec.Descriptor.Name;
         context.Result["destinationStatus"] = result.Status.ToString().ToLowerInvariant();
+        context.Result["destinationState"] = result.DestinationState.ToString();
         context.Result["bytesWritten"] = result.BytesWritten;
         context.Result["picturesEncoded"] = encoded;
         context.Result["writeDiagnostics"] = DocumentReport.ToJson(result.Diagnostics);
@@ -674,8 +680,9 @@ public static class DocumentCommands
 
         if (result.Status == DocumentResultStatus.Rejected)
         {
-            context.Fail(
-                "the " + codec.Descriptor.Name + " codec rejected the write; " + destination + " was not changed.");
+            context.Fail(result.DestinationState == DocumentDestinationState.PartialDestination
+                ? "The export stopped during publication. Discard the partial output."
+                : "The " + codec.Descriptor.Name + " write was rejected before replacing the destination.");
             return ExitCode.Write;
         }
 

@@ -101,9 +101,9 @@ internal static partial class OdsNumberStyles
     private static (string First, string Second, string Third, string Separator)? DateParts(string? code) =>
         code?.ToLowerInvariant() switch
         {
-            IsoDate => ("year", "month", "day", "-"),
-            "dd.mm.yyyy" => ("day", "month", "year", "."),
-            "mm/dd/yyyy" => ("month", "day", "year", "/"),
+            IsoDate or @"yyyy\-mm\-dd" => ("year", "month", "day", "-"),
+            "dd.mm.yyyy" or @"dd\.mm\.yyyy" => ("day", "month", "year", "."),
+            "mm/dd/yyyy" or @"mm\/dd\/yyyy" => ("month", "day", "year", "/"),
             _ => null,
         };
 

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Broiler.Documents.Cli.Composition;
 using Broiler.Documents.Cli.Infrastructure;
+using Broiler.Documents.LegacyOffice;
 using Broiler.Documents.Model;
 
 namespace Broiler.Documents.Cli.Documents;
@@ -34,9 +35,14 @@ public sealed class LoadedDocument(string source, DocumentCodec codec, DocumentP
 }
 
 /// <summary>Raised when a document could not be read. Carries the exit code the caller should use.</summary>
-public sealed class DocumentIoException(int exitCode, string message) : Exception(message)
+public sealed class DocumentIoException(int exitCode, string message,
+    IReadOnlyList<DocumentDiagnostic>? diagnostics = null, DocumentResultStatus? sourceStatus = null,
+    string? sourceFormat = null) : Exception(message)
 {
     public int ExitCode { get; } = exitCode;
+    internal IReadOnlyList<DocumentDiagnostic>? Diagnostics { get; } = diagnostics;
+    internal DocumentResultStatus? SourceStatus { get; } = sourceStatus;
+    internal string? SourceFormat { get; } = sourceFormat;
 }
 
 /// <summary>
@@ -73,14 +79,24 @@ public static class DocumentIo
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(options);
 
-        byte[] bytes = ReadAllBytes(source, options.Limits.MaxDocumentBytes);
         var hints = new DocumentSourceHints(
             source == StandardStreamToken ? null : Path.GetFileName(source));
 
-        using DocumentInput input = DocumentInput.FromBytes(bytes);
+        using DocumentInput input = OpenReadInput(source, options.Limits.MaxDocumentBytes);
 
         if (string.IsNullOrEmpty(formatOverride))
         {
+            LegacyOfficeClassification legacy = LegacyOfficeClassifier.Classify(input, options.Limits);
+            DocumentCodecMatch? legacyMatch = legacy.SelectCodec(catalog, out DocumentDiagnostic? diagnostic);
+            if (legacyMatch is not null)
+            {
+                var legacyOptions = optionsFor?.Invoke(legacyMatch.Codec) ?? options;
+                var legacyResult = legacyMatch.Codec.Read(new DocumentReadRequest(input, legacyOptions, hints: hints));
+                return new LoadedDocument(source, legacyMatch.Codec, legacyMatch.Result, legacyResult);
+            }
+            if (diagnostic is not null)
+                throw new DocumentIoException(ExitCode.Read, diagnostic.Message, [diagnostic], DocumentResultStatus.Rejected);
+
             if (optionsFor is not null &&
                 catalog.Select(input.Peek(options.Limits.MaxProbeBytes), hints, options.Limits) is DocumentCodecMatch chosen)
                 options = optionsFor(chosen.Codec);
@@ -106,6 +122,12 @@ public static class DocumentIo
             throw new DocumentIoException(ExitCode.Read, "The " + codec.Name + " codec does not implement reading.");
 
         DocumentProbeResult probe = codec.Probe(new DocumentProbeRequest(input.Peek(options.Limits.MaxProbeBytes), hints, options.Limits));
+        if (codec.Descriptor.Name is "XLS" or "DOC")
+        {
+            LegacyOfficeClassification legacy = LegacyOfficeClassifier.Classify(input, options.Limits);
+            if (legacy.SelectCodec(catalog, out _) is DocumentCodecMatch match && ReferenceEquals(match.Codec, codec))
+                probe = match.Result;
+        }
         if (optionsFor is not null)
             options = optionsFor(codec);
 
@@ -125,10 +147,57 @@ public static class DocumentIo
                 : "the codec produced no usable document.";
             throw new DocumentIoException(
                 ExitCode.Read,
-                "The " + loaded.FormatName + " codec rejected " + Describe(source) + ": " + reason);
+                "The " + loaded.FormatName + " codec rejected " + Describe(source) + ": " + reason,
+                loaded.Diagnostics, loaded.Status, loaded.FormatName);
         }
 
         return loaded;
+    }
+
+    internal static void RequireAcceptedImport(CommandContext context, LoadedDocument loaded)
+    {
+        if (loaded.Status != DocumentResultStatus.Partial || loaded.FormatName is not ("XLS" or "DOC"))
+            return;
+
+        foreach (DocumentDiagnostic diagnostic in loaded.Diagnostics)
+            context.Warn(diagnostic.Code + ": " + diagnostic.Message);
+        if (!context.Line.Has("allow-partial"))
+        {
+            throw new DocumentIoException(ExitCode.Read,
+                "The " + loaded.FormatName + " import is partial. Pass --allow-partial to publish the usable content.",
+                loaded.Diagnostics, loaded.Status, loaded.FormatName);
+        }
+    }
+
+    internal static DocumentInput OpenReadInput(string source, long maxBytes)
+    {
+        if (source == StandardStreamToken)
+            return DocumentInput.FromBytes(ReadAllBytes(source, maxBytes));
+
+        FileStream? file = null;
+        try
+        {
+            file = File.OpenRead(source);
+            if (file.Length > maxBytes)
+                throw new DocumentIoException(ExitCode.Input,
+                    Describe(source) + " is " + file.Length + " bytes, over the " + maxBytes +
+                    " byte limit. Raise it with --max-bytes.");
+            DocumentInput input = DocumentInput.FromStream(file, leaveOpen: false);
+            file = null;
+            return input;
+        }
+        catch (FileNotFoundException)
+        {
+            throw new DocumentIoException(ExitCode.Input, "File not found: " + source);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new DocumentIoException(ExitCode.Input, "Cannot read " + source + ": " + exception.Message);
+        }
+        finally
+        {
+            file?.Dispose();
+        }
     }
 
     /// <summary>
@@ -172,20 +241,82 @@ public static class DocumentIo
     /// most in the loop this tool is built for: an overnight conversion sweep
     /// that fails on file 400 should not have eaten file 400.
     /// </remarks>
-    public static DocumentWriteResult Save(RichTextDocument document, string destination, DocumentCodec codec, DocumentWriteOptions options)
+    public static DocumentWriteResult Save(RichTextDocument document, string destination, DocumentCodec codec,
+        DocumentWriteOptions options, bool allowPartial = false)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(codec);
         ArgumentNullException.ThrowIfNull(options);
 
+        if (codec.Name is "DOC" or "XLS")
+            return SaveLegacy(document, destination, codec, options, allowPartial);
+
         using var staging = new MemoryStream();
         DocumentWriteResult result = codec.Write(new DocumentWriteRequest(document, staging, options));
-
         if (result.Status == DocumentResultStatus.Rejected)
             return result;
 
         WriteAllBytes(destination, staging.ToArray());
         return result;
+    }
+
+    private static DocumentWriteResult SaveLegacy(RichTextDocument document, string destination, DocumentCodec codec,
+        DocumentWriteOptions options, bool allowPartial)
+    {
+        using var staging = new MemoryStream();
+        DocumentWriteResult result = codec.Write(new DocumentWriteRequest(document, staging, options,
+            requireAtomic: destination != StandardStreamToken, isStaged: true));
+        if (result.Status == DocumentResultStatus.Rejected)
+            return new DocumentWriteResult(0, result.Diagnostics, result.Status, DocumentDestinationState.NotStarted);
+        if (result.Status == DocumentResultStatus.Partial && !allowPartial)
+            return new DocumentWriteResult(0, result.Diagnostics.Append(DocumentDiagnostic.Error(
+                "legacy-office.write.approval-required", "Pass --allow-partial to publish this legacy export.")),
+                DocumentResultStatus.Rejected, DocumentDestinationState.NotStarted);
+
+        if (destination == StandardStreamToken)
+        {
+            try
+            {
+                using Stream stdout = Console.OpenStandardOutput();
+                staging.Position = 0;
+                staging.CopyTo(stdout);
+                return result;
+            }
+            catch (IOException)
+            {
+                return new DocumentWriteResult(0, [DocumentDiagnostic.Error("legacy-office.write.destination",
+                    "Standard output could not be written.")], DocumentResultStatus.Rejected, DocumentDestinationState.PartialDestination);
+            }
+        }
+
+        string path = Path.GetFullPath(destination);
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, ".broilerdoc-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool ownsTemp = false;
+        try
+        {
+            EnsureDirectory(path);
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                staging.Position = 0;
+                staging.CopyTo(file);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+            return result;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return DocumentWriteResult.Rejected("legacy-office.write.destination", "The staged export could not replace the destination.");
+        }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     /// <summary>Reads a file, or standard input for <c>-</c>, refusing anything over the limit.</summary>

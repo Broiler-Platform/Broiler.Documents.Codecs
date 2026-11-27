@@ -42,6 +42,10 @@ on:
     - cron: '15 3 * * *'
   workflow_dispatch:
     inputs:
+      legacyOnly:
+        description: Run only the DOC and XLS import and export checks
+        type: boolean
+        default: false
       axis:
         description: 'semantic, pixel, or all'
         required: false
@@ -99,7 +103,7 @@ permissions:
 
 concurrency:
   # Full and unfiltered incremental runs share the tracked failure list.
-  group: office-conformance-${{ (startsWith(inputs.only, '@') || (inputs.incremental && inputs.only != '')) && github.run_id || 'full' }}
+  group: office-conformance-${{ inputs.legacyOnly && 'legacy' || (startsWith(inputs.only, '@') || (inputs.incremental && inputs.only != '')) && github.run_id || 'full' }}
   cancel-in-progress: false
 
 jobs:
@@ -112,8 +116,63 @@ jobs:
       - id: reference
         run: python3 eng/office-reference-archive.py config
 
+  legacy-conformance:
+    name: DOC and XLS conformance
+    needs: reference-configuration
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.reference-configuration.outputs.image }}
+      options: --init
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure temporary storage
+        run: printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Build
+        run: dotnet build src/tests/Broiler.Documents.Office/Broiler.Documents.Office.csproj -c Release --nologo
+      - name: Verify DOC and XLS import and export
+        run: |
+          mkdir -p test-results
+          dotnet run --project src/tests/Broiler.Documents.Office -c Release --no-build -- \
+            --legacy --font-dir "$BROILER_OFFICE_FONT_DIR" \
+            --report test-results/office-legacy.json --junit test-results/office-legacy.junit.xml \
+            2>&1 | tee test-results/office-legacy.log
+      - name: Summarize legacy results
+        if: always()
+        run: |
+          echo '### DOC and XLS conformance' >> "$GITHUB_STEP_SUMMARY"
+          if [ -s test-results/office-legacy.junit.xml ]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = ET.parse(Path("test-results/office-legacy.junit.xml")).findall(".//testcase")
+          failures = [test.get("name") for test in tests if test.find("failure") is not None]
+          skipped = sum(test.find("skipped") is not None for test in tests)
+          print(f"{len(tests) - len(failures) - skipped} passed, {len(failures)} failed, {skipped} skipped.")
+          for name in failures:
+              print(f"- {name}")
+          if not tests:
+              raise SystemExit("No DOC or XLS checks were reported.")
+          PY
+          else
+            echo 'No legacy test report was produced. See the job log.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Upload legacy conformance reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: office-legacy-conformance
+          path: test-results/office-legacy.*
+
   conformance:
     name: Office conformance
+    if: ${{ !inputs.legacyOnly }}
     needs: reference-configuration
     # The same fixed release as office-reference-data.yml. The
     # LibreOffice and Poppler that run here come from the digest-pinned office
@@ -327,7 +386,7 @@ jobs:
               `Trigger: ${context.eventName}`,
               ...(isIncremental ? ['Execution mode: **Incremental** (rechecking tracked failed documents)'] : []),
               ...(fs.existsSync(path.join(resultsDir, 'office-reference-source.json'))
-                ? [`Reference set: ${JSON.parse(fs.readFileSync(path.join(resultsDir, 'office-reference-source.json'), 'utf8')).releaseTag}`]
+                 ? [`Reference set: ${formatReference(JSON.parse(fs.readFileSync(path.join(resultsDir, 'office-reference-source.json'), 'utf8')))}`]
                 : []),
             ].join('\n');
             // Stay within GitHub's issue body limit, including large reports.
@@ -343,6 +402,10 @@ jobs:
             await core.summary.addLink('Office conformance issue', issue.data.html_url).write();
             if (!results || missingReport || partial || (results.passed + results.failed === 0 && !isIncremental))
               core.setFailed('Conformance results are missing, incomplete or contain no executed checks. See the issue and run logs.');
+
+            function formatReference(source) {
+              return source.releaseRepository ? `${source.releaseRepository}@${source.releaseTag}` : source.releaseTag;
+            }
 
       # The dispatch input offers a regenerated baseline, so it has to arrive
       # somewhere a person can fetch it. It is deliberately not committed: a row

@@ -51,7 +51,7 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 | SpreadsheetML | Model |
 |---|---|
 | The sheet's name in `workbook.xml` | `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
-| `<cols><col min="..." max="..." width="..." customWidth="1"/></cols>` | Table column widths |
+| `<cols><col min="..." max="..." width="..." customWidth="1"/></cols>` and `sheetFormatPr.defaultColWidth` | Table column widths, with the default filling gaps and trailing used columns |
 | `<row r="..." ht="..." customHeight="1"/>` | Row heights |
 | `r="B4"` | Cell position, from A1 notation |
 | `t="s"` | Shared string, by index |
@@ -80,7 +80,9 @@ The writer produces an OPC XLSX package:
 - `xl/styles.xml`: base styles, default font and borders, plus deduplicated custom number formats and solid ARGB fills. Worksheets reference the combined cell styles, including on empty cells.
 - `xl/sharedStrings.xml`: text strings across all sheets, deduplicated.
 - `xl/worksheets/sheet{N}.xml`: sheet dimensions, column widths, rows, cells
-  (coordinates, types, values, and formulas), and merge cells.
+  (coordinates, types, values, and formulas), and merge cells. Typed formula
+  caches carry their value type, including Boolean, error, and empty strings.
+  A formula with an empty model value has no saved cache.
 
 ## Diagnostics
 

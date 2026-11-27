@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Description>Content identification and shared compound-file infrastructure for Broiler.Documents legacy Office codecs.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents" />
+    <InternalsVisibleTo Include="Broiler.Documents.Doc" />
+    <InternalsVisibleTo Include="Broiler.Documents.Xls" />
+    <InternalsVisibleTo Include="Broiler.Documents.LegacyOffice.Tests" />
+  </ItemGroup>
+</Project>

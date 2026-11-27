@@ -533,6 +533,8 @@ internal sealed class LibreOfficeTool
 
         return token switch
         {
+            "doc" => "doc",
+            "xls" => "xls",
             "docx" => "docx",
             "odt" => "odt",
             "rtf" => "rtf",
@@ -578,6 +580,8 @@ internal sealed class LibreOfficeTool
             "html" or "htm" => "HTML (StarWriter)",
             "fodt" => "OpenDocument Text Flat XML",
             "fods" => "OpenDocument Spreadsheet Flat XML",
+            "doc" => "MS Word 97",
+            "xls" => "MS Excel 97",
             _ => null,
         };
     }

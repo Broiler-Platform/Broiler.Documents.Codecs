@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <ProjectReference Include="..\..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
+    <ProjectReference Include="..\..\Broiler.Documents.Doc\Broiler.Documents.Doc.csproj" />
+    <ProjectReference Include="..\..\Broiler.Documents.Xls\Broiler.Documents.Xls.csproj" />
+    <Compile Include="..\Broiler.Documents.Doc.Tests\DocFixture.cs" Link="Fixtures/DocFixture.cs" />
+    <Compile Include="..\Broiler.Documents.Xls.Tests\BiffFixture.cs" Link="Fixtures/BiffFixture.cs" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

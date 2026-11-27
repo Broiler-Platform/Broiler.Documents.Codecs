@@ -31,6 +31,12 @@ def configuration(path):
         raise ValueError("Conformance image must be pinned by digest")
     if not re.fullmatch(r"[0-9a-f]{40}", value.get("corpusRevision", "")):
         raise ValueError("Reference corpusRevision must be a full Git commit SHA")
+    if "releaseRepository" in value and not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*", value["releaseRepository"]):
+        raise ValueError("Invalid reference releaseRepository")
+    if ("releaseRepository" in value or "archiveSha256" in value) and not re.fullmatch(
+            r"[0-9a-f]{64}", value.get("archiveSha256", "")):
+        raise ValueError("External reference releases require a pinned archiveSha256")
     return value
 
 
@@ -89,7 +95,7 @@ def extract(archive, destination):
 
 def download(config, destination):
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-    repository = os.environ["GITHUB_REPOSITORY"]
+    repository = config.get("releaseRepository") or os.environ["GITHUB_REPOSITORY"]
     url = f"{server}/{repository}/releases/download/{config['releaseTag']}/{config['asset']}"
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -98,14 +104,17 @@ def download(config, destination):
     # release/CDN URLs; redirects cannot forward a repository token.
     try:
         with urllib.request.urlopen(url + ".sha256", timeout=120) as response:
-            expected = response.read(512).decode("ascii").split()[0]
+            fields = response.read(512).decode("ascii").split()
+            expected = fields[0] if fields else ""
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("Invalid archive SHA-256")
+        if "archiveSha256" in config and expected != config["archiveSha256"]:
+            raise ValueError("Reference release checksum does not match the pinned archive SHA-256")
         with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as output:
             shutil.copyfileobj(response, output)
     except urllib.error.HTTPError as error:
-        raise ValueError(f"Pinned references {config['releaseTag']} unavailable (HTTP {error.code}). "
-                         "Run the Office reference data workflow first; no live fallback is permitted.") from error
+        raise ValueError(f"Pinned references {repository}@{config['releaseTag']} unavailable (HTTP {error.code}). "
+                         "Check the configured release and assets.") from error
     if sha256(archive) != expected:
         raise ValueError("Reference archive SHA-256 mismatch")
     extract(archive, destination)
@@ -139,6 +148,9 @@ def api(method, url, data=None, headers=None):
 
 def require_new_release(config):
     repository = os.environ["GITHUB_REPOSITORY"]
+    if config.get("releaseRepository", repository).casefold() != repository.casefold() or "archiveSha256" in config:
+        raise ValueError("The configuration points at an existing pinned archive. "
+                         "Choose a new local releaseTag and remove releaseRepository and archiveSha256 before generating.")
     base = os.environ.get("GITHUB_API_URL", "https://api.github.com") + f"/repos/{repository}"
     try:
         api("GET", base + "/releases/tags/" + config["releaseTag"])

@@ -144,7 +144,9 @@ public static class CompareCommand
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
 
         LoadedDocument leftDocument = DocumentIo.LoadOrThrow(left, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, leftDocument);
         LoadedDocument rightDocument = DocumentIo.LoadOrThrow(right, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, rightDocument);
 
         double? numericTolerance = null;
         if (context.Line.Has("numeric-tolerance"))

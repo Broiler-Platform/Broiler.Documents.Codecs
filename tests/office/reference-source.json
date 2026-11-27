@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "releaseTag": "office-references-v4",
+  "releaseRepository": "Broiler-Platform/Broiler.Documents",
   "asset": "office-references.tar.gz",
+  "archiveSha256": "9790886939ed961f08891d1134d9b334c223ad6f477c757c45e8217b6575df92",
   "corpusRevision": "54dd3de1c918cfdde2aa261dd4fb9745520bd40b",
   "image": "ghcr.io/broiler-platform/broiler-sdk-office@sha256:aa5a1e241767251047f18553423da2203c3d9742d42142091983a0cedbdbaf24"
 }

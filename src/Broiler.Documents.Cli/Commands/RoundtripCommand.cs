@@ -92,6 +92,7 @@ public static class RoundtripCommand
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions readOptions = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument original = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, original);
 
         // The decisions the first read made travel with the document through
         // every hop, so a picture that may be written once may be written again.

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Description>Read and write previews for unencrypted DOC binary documents in the documented subsets.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Broiler.Documents" />
+    <PackageReference Include="Broiler.Documents.Model" />
+    <ProjectReference Include="..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
+    <Compile Include="..\Shared\Text\Windows1252.cs" Link="Windows1252.cs" />
+  </ItemGroup>
+</Project>

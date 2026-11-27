@@ -38,7 +38,11 @@ internal sealed class OdsWriteStyles(Action reportUnsupportedFormat)
     public XAttribute? Cell(SpreadsheetCell cell, string? fontFamily)
     {
         string? dataStyle = null;
-        if (cell.NumberFormat is { Length: > 0 } format && format != "General" &&
+        if (cell.Value.IsNumber && cell.Value.Number is >= 60 and < 61 && OdsNumberStyles.IsDate(cell.NumberFormat))
+        {
+            reportUnsupportedFormat();
+        }
+        else if (cell.NumberFormat is { Length: > 0 } format && format != "General" &&
             !_formats.TryGetValue(format, out dataStyle))
         {
             XElement? definition = OdsNumberStyles.Write(format);

@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using Broiler.Documents.Cli.Composition;
 using Broiler.Documents.Cli.Documents;
+using Broiler.Documents.LegacyOffice;
 using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.Cli.Rendering;
 
@@ -123,26 +124,29 @@ public static class InspectCommands
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions options = DocumentOptions.ReadOptionsFrom(context.Line);
 
-        byte[] bytes = DocumentIo.ReadAllBytes(source, options.Limits.MaxDocumentBytes);
+        using DocumentInput input = DocumentIo.OpenReadInput(source, options.Limits.MaxDocumentBytes);
         var hints = new DocumentSourceHints(
             source == DocumentIo.StandardStreamToken ? null : System.IO.Path.GetFileName(source));
 
-        int prefixLength = Math.Min(bytes.Length, options.Limits.MaxProbeBytes);
-        var request = new DocumentProbeRequest(
-            bytes.AsMemory(0, prefixLength),
-            hints,
-            options.Limits);
+        ReadOnlyMemory<byte> prefix = input.Peek(options.Limits.MaxProbeBytes);
+        var request = new DocumentProbeRequest(prefix, hints, options.Limits);
+        LegacyOfficeClassification legacy = LegacyOfficeClassifier.Classify(input, options.Limits);
+        DocumentCodecMatch? compoundMatch = legacy.SelectCodec(catalog, out DocumentDiagnostic? diagnostic);
+        diagnostic ??= legacy.Diagnostic;
+        bool useCatalogProbes = legacy.Status == LegacyOfficeStatus.NotCompoundFile;
 
         var results = new JsonArray();
         DocumentCodec? best = null;
         DocumentProbeResult? bestResult = null;
 
-        context.Report("probing " + source + " (" + bytes.Length + " bytes, " + prefixLength + " byte prefix)");
+        context.Report("probing " + source + " (" + input.KnownLength + " bytes, " + prefix.Length + " byte prefix)");
         context.Report();
 
         foreach (DocumentCodec codec in catalog.Codecs)
         {
-            DocumentProbeResult result = codec.Probe(request);
+            DocumentProbeResult result = useCatalogProbes
+                ? codec.Probe(request)
+                : ReferenceEquals(codec, compoundMatch?.Codec) ? compoundMatch.Result : DocumentProbeResult.NoMatch();
 
             context.Report($"  {codec.Descriptor.Name,-10} {result.Confidence,-8} {result.Diagnostic ?? string.Empty}");
 
@@ -170,10 +174,16 @@ public static class InspectCommands
             : "Selected: " + best.Descriptor.Name + " (" + bestResult!.Confidence + ").");
 
         context.Result["source"] = source;
-        context.Result["byteLength"] = bytes.Length;
+        context.Result["byteLength"] = input.KnownLength;
         context.Result["selected"] = best?.Descriptor.Name;
         context.Result["probes"] = results;
 
+        if (diagnostic is not null)
+        {
+            context.Result["readDiagnostics"] = DocumentReport.ToJson([diagnostic]);
+            context.Fail(diagnostic.Code + ": " + diagnostic.Message);
+            return ExitCode.Read;
+        }
         return best is null ? ExitCode.Read : ExitCode.Ok;
     }
 

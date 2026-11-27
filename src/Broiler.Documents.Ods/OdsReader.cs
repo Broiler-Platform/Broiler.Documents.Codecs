@@ -566,15 +566,18 @@ internal static class OdsReader
                     string? formula = NormalizeOdsFormula((string?)cElem.Attribute(OdsNamespaces.Table + "formula"));
                     string? valueType = (string?)cElem.Attribute(OdsNamespaces.Office + "value-type");
                     string? valueAttr = (string?)cElem.Attribute(OdsNamespaces.Office + "value");
+                    string? stringValue = (string?)cElem.Attribute(OdsNamespaces.Office + "string-value");
                     string? boolAttr = (string?)cElem.Attribute(OdsNamespaces.Office + "boolean-value");
                     string? dateAttr = (string?)cElem.Attribute(OdsNamespaces.Office + "date-value");
 
                     var sb = new StringBuilder();
                     CellHyperlink? cellHyperlink = null;
+                    bool hasParagraph = false;
                     foreach (XElement p in cElem.Elements(OdsNamespaces.Text + "p"))
                     {
-                        if (sb.Length > 0) sb.Append('\n');
+                        if (hasParagraph) sb.Append('\n');
                         sb.Append(p.Value);
+                        hasParagraph = true;
                         if (cellHyperlink is null)
                         {
                             XElement? aElem = p.Element(OdsNamespaces.Text + "a")
@@ -616,15 +619,17 @@ internal static class OdsReader
                         cellVal = CellValue.FromText(cachedText);
                     }
                     else if ((string?)cElem.Attribute(OdsNamespaces.Calcext + "value-type") == "error" &&
-                             FormulaErrorExtensions.TryParse(textContent, out var formulaErr))
+                             FormulaErrorExtensions.TryParse(stringValue ?? textContent, out var formulaErr))
                     {
-                        cachedText = textContent;
+                        cachedText = stringValue ?? textContent;
                         cellVal = CellValue.FromError(formulaErr);
                     }
                     else
                     {
-                        cachedText = textContent;
-                        cellVal = string.IsNullOrEmpty(textContent) ? CellValue.Empty : CellValue.FromText(textContent);
+                        cachedText = hasParagraph ? textContent : stringValue ?? string.Empty;
+                        cellVal = stringValue is not null || textContent.Length > 0
+                            ? CellValue.FromText(stringValue ?? textContent)
+                            : CellValue.Empty;
                     }
 
                     for (int rep = 0; rep < colRepeated; rep++)
@@ -1009,7 +1014,7 @@ internal static class OdsReader
             trimmed = trimmed[7..];
 
         // Strip OpenFormula brackets: [.A1:.B2] -> A1:B2, [.A1] -> A1
-        trimmed = Regex.Replace(trimmed, @"\[\.([A-Za-z0-9]+)(:\.([A-Za-z0-9]+))?\]", match =>
+        trimmed = Regex.Replace(trimmed, @"\[\.(\$?[A-Za-z]+\$?[0-9]+)(:\.(\$?[A-Za-z]+\$?[0-9]+))?\]", match =>
         {
             if (match.Groups[3].Success)
                 return $"{match.Groups[1].Value}:{match.Groups[3].Value}";

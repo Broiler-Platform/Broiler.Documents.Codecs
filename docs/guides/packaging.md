@@ -103,7 +103,7 @@ The CI workflow (`.github/workflows/ci.yml`) runs on pushes to `main`, pull requ
 - Runs release script tests (`eng/resolve-preview-version.test.mjs` and `eng/select-restore-feed.test.mjs`).
 - Verifies package restore from NuGet.org (`node eng/select-restore-feed.mjs`).
 - Runs the CLI corpus suite (`broilerdoc-corpus`) against the committed baseline.
-- On Ubuntu, packs and validates all 13 packages and symbol packages (`.snupkg`).
+- On Ubuntu, packs and validates the solution's library and symbol packages (`.snupkg`).
 - Verifies a fresh consumer restore of the packed set from NuGet.org (`eng/verify-feed.ps1`); this is the no-push pack dry run.
 - Attaches the validated artifacts as `nuget-packages`.
 
@@ -131,3 +131,7 @@ Publishing requires the repository secret `NUGET_TOKEN` (NuGet.org API key).
 Publishing can also be triggered by pushing a tag matching `v0.1.0-preview.N`.
 Every run pushes; there is no dry-run mode. To validate without pushing, rely on CI, which packs and
 verifies consumer restore on every push and pull request.
+
+The pipeline currently resolves preview versions. The DOC and XLS stable
+promotion decisions are tracked by operation in the
+[legacy Office release review](legacy-office-fixtures.md#m6-stable-release-review).

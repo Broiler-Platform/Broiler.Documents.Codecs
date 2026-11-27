@@ -121,6 +121,35 @@ broilerdoc convert report.docx --out sheet1.tsv --sheet "Sheet 2"
 broilerdoc roundtrip report.docx --table 0 --via csv --dialect tsv --ignore-table-layout
 ```
 
+## Legacy Office previews
+
+```text
+broilerdoc probe report.doc --json
+broilerdoc convert report.doc --out report.docx
+broilerdoc convert workbook.xls --sheet "Summary" --out summary.xlsx
+broilerdoc render report.doc --out page-{page}.png
+broilerdoc convert report.docx --out report.doc
+broilerdoc convert workbook.xlsx --out workbook.xls
+```
+
+Automatic selection reads the compound-file identity, including through
+standard input. It also works when a file has a misleading extension.
+`--from doc` and `--from xls` bind the expected format. A rejected import
+exits 3 and leaves the destination intact.
+
+When a legacy reader recovers usable content with material omissions, output
+requires `--allow-partial`. Without it, conversion, dumps and rendering exit
+3 before producing output, including to stdout. JSON identifies the
+`sourceStatus` and includes `readDiagnostics`. With approval, binary output
+can be piped using `--out - --to <format> --quiet`; diagnostics remain on
+stderr. [DOC scope](../notes/doc.md) [XLS scope](../notes/xls.md)
+
+Legacy export preflights the complete document before publishing any bytes.
+A rejected export or an export with omissions pending approval exits 4 and
+preserves the existing file. Use `--allow-partial` to accept documented
+omissions. JSON includes `destinationStatus`, `destinationState` and
+`writeDiagnostics`. File destinations use a staged replacement.
+
 ## Exit codes
 
 The split that matters is between `5` and everything above it. A comparison that
@@ -275,6 +304,8 @@ broilerdoc tables document.odt --table 0 --json
 - **Data type classification**: inferred logical types (Number, Text, Boolean, Date, Time, Currency, Percentage, Formula, Empty, Error).
 - **Formulas & DAG**: formula expressions, cell dependency DAG, circular reference detection, and evaluated/formatted values with `--evaluate`.
 - **Per-cell grid details**: coordinate, spans, text, format, and value with `--cells`.
+- **Worksheet settings**: `--cells --json` includes row heights in points
+  and the outline summary directions for XLS, XLSX and ODS.
 
 ### Extracting tables with `extract`
 

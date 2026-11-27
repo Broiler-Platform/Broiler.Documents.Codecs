@@ -113,6 +113,12 @@ public static class Program
         }
         catch (DocumentIoException exception)
         {
+            if (context is not null && exception.Diagnostics is { } diagnostics)
+            {
+                context.Result["readDiagnostics"] = DocumentReport.ToJson(diagnostics);
+                context.Result["sourceStatus"] = exception.SourceStatus?.ToString().ToLowerInvariant();
+                context.Result["sourceFormat"] = exception.SourceFormat;
+            }
             error.WriteLine("error: " + exception.Message);
             return Finish(context, entry.Spec.Name, exception.ExitCode, output, exception.Message);
         }

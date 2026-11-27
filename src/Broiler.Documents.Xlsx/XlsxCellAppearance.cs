@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
+using Broiler.Documents.SpreadsheetInterop;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Xlsx;
@@ -25,8 +26,7 @@ internal static class XlsxCellAppearance
         if (int.TryParse((string?)element.Attribute("indexed"), out int index) && index is >= 0 and < 64)
         {
             var palette = indexed?.Elements(Ns + "rgbColor").ElementAtOrDefault(index);
-            return palette is not null ? ReadColor(palette) : ReadColor(new XElement("color",
-                new XAttribute("rgb", "FF" + DefaultPalette.Substring(index * 6, 6))));
+            return palette is not null ? ReadColor(palette) : SpreadsheetIndexedPalette.Get(index);
         }
 
         if (!int.TryParse((string?)element.Attribute("theme"), out int slot) ||
@@ -55,9 +55,6 @@ internal static class XlsxCellAppearance
 
     private static readonly string[] ThemeNames =
         ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
-
-    private const string DefaultPalette =
-        "000000FFFFFFFF000000FF000000FFFFFF00FF00FF00FFFF000000FFFFFFFF000000FF000000FFFFFF00FF00FF00FFFF800000008000000080808000800080008080C0C0C08080809999FF993366FFFFCCCCFFFF660066FF80800066CCCCCCCC000080FF00FFFFFF0000FFFF8000808000000080800000FF00CCFFCCFFFFCCFFCCFFFF9999CCFFFF99CCCC99FFFFCC993366FF33CCCC99CC00FFCC00FF9900FF6600666699969696003366339966003300333300993300993366333399333333";
 
     private static XElement Color(string name, BColor color) => new(Ns + name,
         new XAttribute("rgb", string.Create(CultureInfo.InvariantCulture, $"{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}")));

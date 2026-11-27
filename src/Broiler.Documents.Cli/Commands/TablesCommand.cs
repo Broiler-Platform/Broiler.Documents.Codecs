@@ -42,6 +42,7 @@ public static class TablesCommand
         DocumentCodecCatalog catalog = DocumentOptions.CreateCatalogFrom(context.Line);
         DocumentReadOptions options = DocumentOptions.ReadOptionsFrom(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, options, context.Line.Get("from"));
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         bool includeCells = context.Line.Has("cells");
         bool includeFormulas = context.Line.Has("formulas");
@@ -173,7 +174,24 @@ public static class TablesCommand
 
         var tablesArray = new JsonArray();
         foreach (var report in reports)
-            tablesArray.Add(report.ToJson(includeCells));
+        {
+            JsonObject entry = report.ToJson(includeCells);
+            var table = loaded.Document.Tables[report.TableIndex];
+            entry["name"] = table.Name;
+            if (includeCells && loaded.FormatName is "XLS" or "XLSX" or "ODS")
+            {
+                var rowHeights = new JsonArray();
+                foreach (var row in table.Rows)
+                    rowHeights.Add(row.MinHeight);
+                entry["worksheet"] = new JsonObject
+                {
+                    ["rowHeights"] = rowHeights,
+                    ["summaryRowsBelow"] = table.SummaryRowsBelow,
+                    ["summaryColumnsRight"] = table.SummaryColumnsRight,
+                };
+            }
+            tablesArray.Add(entry);
+        }
 
         context.Result["source"] = source;
         context.Result["format"] = loaded.FormatName;

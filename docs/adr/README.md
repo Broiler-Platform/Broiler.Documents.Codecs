@@ -20,7 +20,8 @@ encrypted PDFs: where the security handlers live, the order in which a document
 is opened, how credentials and permissions are treated, and the threat model
 0009 asked for. ADR 0016 brings spreadsheet formats in through the rich-text
 model's tables rather than a model of their own, starting with CSV, and names
-what would reopen that.
+what would reopen that. ADR 0018 records the XLS and DOC read-preview scope,
+shared compound-file ownership, and content detection contract.
 Accepted and partially superseded records remain here for traceability; current
 follow-up work is in [the component roadmap](../roadmap.md).
 
@@ -42,3 +43,4 @@ follow-up work is in [the component roadmap](../roadmap.md).
 | [0014](0014-api-deprecation-and-removal.md) | API deprecation and removal |
 | [0015](0015-pdf-decryption-credentials-permissions-and-threat-model.md) | PDF decryption: credentials, permissions, and threat model (amends 0009) |
 | [0016](0016-spreadsheet-formats-through-the-rich-text-model.md) | Spreadsheet formats through the rich-text model (proposed) |
+| [0018](0018-legacy-office-read-preview.md) | XLS and DOC read-preview scope, shared reader and routing |

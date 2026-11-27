@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Broiler.Documents.Csv;
+using Broiler.Documents.Doc;
 using Broiler.Documents.Docx;
 using Broiler.Documents.Html;
 using Broiler.Documents.Markdown;
@@ -13,6 +14,7 @@ using Broiler.Documents.Odt;
 using Broiler.Documents.Pdf;
 using Broiler.Documents.Pdf.Images;
 using Broiler.Documents.Rtf;
+using Broiler.Documents.Xls;
 using Broiler.Documents.Xlsx;
 using Broiler.Graphics.Imaging;
 using Broiler.Media;
@@ -69,6 +71,7 @@ public static class CodecComposition
 
         return new([
             new DocxDocumentCodec(),
+            new DocDocumentCodec(),
             new OdtDocumentCodec(),
             new RtfDocumentCodec(),
             new HtmlDocumentCodec(),
@@ -76,6 +79,7 @@ public static class CodecComposition
             new ConfiguredCsvCodec(csvReadOptions ?? CsvReadOptions.Default, csvWriteOptions ?? CsvWriteOptions.Default),
             new TsvDocumentCodec(),
             new XlsxDocumentCodec(),
+            new XlsDocumentCodec(),
             new OdsDocumentCodec(),
             pdf,
         ]);

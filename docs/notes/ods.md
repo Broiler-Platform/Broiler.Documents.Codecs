@@ -63,10 +63,16 @@ The writer produces an OASIS OpenDocument Spreadsheet package:
 - `styles.xml`: the package styles part. The writer places deduplicated cell, data and dimension styles in `content.xml` as automatic styles.
 - `content.xml`: `<office:spreadsheet>`, `<table:table>`,
   `<table:table-column>`, `<table:table-row>`, and typed `<table:table-cell>`
-  elements; formulas in OpenFormula syntax (`of:=...`).
+  elements, with formulas in OpenFormula syntax (`of:=...`). The writer brackets
+  same-sheet references in simple arithmetic and carries typed caches, including
+  explicit empty strings.
 
 The number format subset covers codes such as `0.00`, `#,##0.00`, `0.0%` and
-`$#,##0.00`. Supported dates (`yyyy-mm-dd`, `dd.mm.yyyy`, `mm/dd/yyyy`) normalize the input null date to the model's Excel-compatible serial and export using Calc's default date base. Dates before March 1900 are adjusted for Excel's fictitious leap day, which ODS cannot represent as a distinct date. Other date formats, custom literals and conditional sections require
+`$#,##0.00`. Supported dates (`yyyy-mm-dd`, `dd.mm.yyyy`, `mm/dd/yyyy`) normalize
+input dates to the model's Excel-compatible serial and use Calc's default date
+base on export. The writer adjusts dates before March 1900. A serial on Excel's
+fictitious leap day retains its numeric value with an omitted-format warning.
+Other date formats, custom literals and conditional sections require
 additional mappings. Unsupported formats report a warning and retain the cell
 value. Solid fills are written as opaque RGB. The reader recognizes directly
 referenced styles from either package XML part.

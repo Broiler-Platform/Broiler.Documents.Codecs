@@ -24,6 +24,7 @@ retain their existing gates. Selected features below still need implementation.
 | Rights records | Every RTF, DOCX, ODT, HTML and Markdown row decided; PDF font embedding and subsetting approved; CSV rows pending | PDF source and CSV decisions deferred; implement the approved IP-012 policy |
 | PDF read | Base slice implemented; read-preview candidate in the Windows and Linux Writer heads and the CLI | Pass the Phase 5 exit gate |
 | PDF write | Writer core for the standard-font subset; no host may save PDF | Phases 6 and 7 |
+| Legacy Office formats (`.xls`, `.doc`) | Shared compound-file reader, classifier and BIFF8 XLS import implemented | Build the DOC importer and compose the read previews. [Milestones](#remaining-formats-to-support) |
 | Shared layout foundations | Investigation complete; implementation open | Font services, exclusion geometry, Unicode boundaries, table topology, then Graphics page integration; see [the staged plan](#shared-layout-foundations) |
 | Hardening | PDF fuzz harness (mutation-based) and test-control files exist, mostly empty | Oracles, corpus, coverage-guided fuzzing, performance thresholds |
 
@@ -501,10 +502,159 @@ it does is in [notes/csv.md](notes/csv.md).
   and the office suite has no CSV seed. LibreOffice can write CSV from a seed,
   which would give the reader input it did not write itself.
 
+## Remaining formats to support
+
+Proposed delivery plan for `.xls` (Excel 97–2003 BIFF8) and `.doc` (Word
+97–2003 binary). Publish a read-only preview for each format first so users can
+open files and convert them to current formats. Scope a separate write preview
+for each format after its import has stabilized. Each release advertises the
+tested subset and its documented loss behavior. The starting specifications are
+[MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/53989ce4-7b05-4f8d-829b-d08d6148375b),
+[MS-XLS](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/),
+and [MS-DOC](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/).
+
+| Milestone | Owner | Depends on | Deliverable |
+|---|---|---|---|
+| M4 | Codecs release and host maintainers | XLS or DOC reader | Independently shippable read previews |
+| M5 | Shared infrastructure and per-format codec owners | The format's M4 and a writer-scope decision | Independently shippable write previews |
+| M6 | Codecs and host release maintainers | The preview being promoted | Stable release for each supported operation |
+
+M0 scope is recorded in the [XLS](notes/xls.md) and [DOC](notes/doc.md)
+feature matrices, [ADR 0018](adr/0018-legacy-office-read-preview.md) and the
+[fixture plan](guides/legacy-office-fixtures.md). The separate
+[XLS](ip/xls.md) and [DOC](ip/doc.md) registers hold the evidence for later
+rights and wording dispositions. M1 delivered the [shared compound-file reader
+and classifier](notes/legacy-office.md). M2 delivered the [BIFF8 XLS reader](notes/xls.md)
+and verified its table projection and conversion through XLSX and ODS.
+
+### M3. DOC import (implemented)
+
+- [x] Create the `Broiler.Documents.Doc` codec and its focused test project.
+- [x] Parse the File Information Block (FIB), resolve the effective version and
+  selected `0Table` or `1Table` stream, and detect encryption or obfuscation
+  before body parsing. Validate references into `WordDocument`, the table
+  stream and `Data` where the admitted feature requires it.
+- [x] Decode the CLX piece table, keeping logical character positions distinct
+  from byte offsets. Support compressed and UTF-16 pieces, noncontiguous pieces
+  and paragraph, tab and break markers. Partition text by story so headers,
+  notes and other stories cannot leak into the body when out of scope.
+  [Table stream selection](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/44f62054-d911-4989-946c-a42100c26a15)
+  [Text retrieval](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/01d5d8c4-cf9c-4ef9-80fd-439e763cfe01)
+- [x] Interpret the bounded character and paragraph formatting pages and the
+  selected property modifiers. Resolve defaults, style inheritance and direct
+  overrides. Map basic runs, headings, paragraph spacing and alignment, tabs,
+  body lists, simple tables and supported page geometry to the model.
+- [x] Preserve cached field text and retain hyperlinks through the shared
+  link policy. Keep excluded stories and their anchors out of the body, project
+  a verified final view of tracked text, and diagnose omitted stories, drawing
+  content, macros and embedded objects. [DOC feature matrix](notes/doc.md#feature-matrix)
+- [x] Use the existing pagination and document model to render and convert the
+  import. For each admitted formatting feature, compare semantic output first
+  and add focused layout comparisons with pinned fonts where placement matters.
+
+**Exit evidence.** Authored fixtures exercise all four effective FIB versions,
+both table selections, mixed piece encodings, and text and control boundaries.
+Focused tests cover styles, tables, lists, revisions, fields and two-page
+pagination. LibreOffice comparison checks DOCX and ODT semantics and records
+layout differences, including the reported ODT list offset loss.
+[DOC import verification](guides/legacy-office-fixtures.md#doc-import-verification)
+
+### M4. Read previews, integration and release checks (implemented)
+
+- [x] Include the shared classifier, codec and test projects in the solution.
+  Wire central package pins, CLI composition, API documentation, format notes,
+  and packaging and claim guards. Use the shared classifier in the CLI's load
+  and probe paths. Advertise reading through the codec descriptor
+  and capability contract. Reject output requests before opening or altering
+  the destination.
+- [x] Exercise CLI format listing, probing, explicit input format, standard
+  input, dump, convert and render. Cover XLS sheet selection by name and index.
+  Verify consistent status, exit codes and explicit approval for publishing
+  `Partial` output. Exercise the same read APIs through both sync and async
+  request paths.
+- [x] Extend the corpus runner with legacy inputs and modern destinations.
+  Extend the office runner's format dispatch, filters, input discovery and
+  reference artifacts for pinned LibreOffice Writer/Calc comparisons. Use
+  workbook semantics for XLS and text, structure and selected layout for DOC.
+  Generate references without depending on the new codecs' writers.
+  [Office conformance guide](guides/office-conformance.md)
+- [x] Run Windows and Linux regressions, exercise bounded CFB, XLS and DOC
+  parsing, record time and allocation baselines, and verify local packages and
+  separate NuGet consumers. CI runs the independent checks in the pinned
+  office image.
+- [x] After the CLI and package gates pass for a format, compose that codec
+  and the shared classifier in the Writer's applicable heads. Register the open filter and verify
+  conversion or Save As to supported modern formats, preserving the current
+  document on rejection or when the user declines a partial import.
+  Both heads support `BroilerLegacyOfficePreviewVersion` for validation
+  against a local or published version. Host smoke tests passed on Windows
+  and Linux.
+
+**Exit evidence.** The format has a reproducible package and CLI import,
+independent reference results for its admitted subset, documented diagnostics
+and loss, and successful host smoke tests before the host advertises it.
+The public release and default Writer enablement remain subject to the
+reviewer dispositions in the format registers.
+[M4 verification](guides/legacy-office-fixtures.md#m4-release-verification)
+
+### M5. Legacy export previews
+
+- [x] Define the supported export use cases, model-to-format mappings and
+  fail-before-write policy for unrepresentable content. Build a deterministic
+  CFB writer shared by the two exporters, with verified directory entries,
+  regular and mini streams, allocation tables and checked size calculations.
+- [x] **XLS export.** Emit one BIFF8 `Workbook` with correct sheet offsets,
+  shared/continued strings, typed cells and common styles, dimensions and
+  merges. Preflight BIFF8 grid and string limits, sheet-name collisions and
+  date representation. Emit only validated formula tokens and caches in the
+  export subset. Route unrepresentable formulas through the documented loss or
+  rejection policy.
+- [x] **DOC export.** Choose one interoperable FIB version. Emit a minimal
+  WordDocument and selected table stream with a deterministic piece table,
+  valid formatting references, basic runs, paragraphs, page geometry and simple
+  tables. Apply the tested export matrix to lists, sections, fields and
+  resources before serializing them.
+- [x] Preflight destination limits, losses, metadata and resource policy, and
+  `RequireAtomic` before writing. Honor cancellation during generation and
+  before publication. Use the existing staged file contract and verify
+  `NotStarted`, `Committed` and `PartialDestination` on the relevant paths.
+  Compose Save As and CLI output per format after the package passes the write
+  gate.
+
+**Exit evidence.** Independent office applications open the generated files
+without repair and agree on the supported semantics. Normalized rereads match
+the expected model, identical inputs produce deterministic output, and refused
+or interrupted writes follow the destination-state contract.
+[M5 verification](guides/legacy-office-fixtures.md#m5-export-verification)
+
+### M6. Stable release
+
+- [x] Review available feedback, document the API and diagnostic contracts,
+  rerun the fixture matrix locally, and add allocation and malformed-input
+  regression checks.
+- [ ] Promote read and write independently after reviewing consumer feedback,
+  API and diagnostics stability, the fixture matrix, pinned office baselines,
+  robustness results and performance budgets. Carry feature limits forward in
+  the format notes and package wording.
+- [x] Review demand for older variants, encryption and higher-fidelity
+  features. Keep these deferred until there is a concrete use case.
+  Executable content, external resolution and source-preserving round trips
+  remain outside the preview scope.
+
+**Exit evidence.** The promoted operation has stable documented behavior,
+passing release checks and package, CLI and host wording that matches its
+tested subset.
+[M6 review and outstanding gates](guides/legacy-office-fixtures.md#m6-stable-release-review)
+
 ## Rights and provenance
 
 The standard of review and the state of every register are summarized in
 [ip/README.md](ip/README.md). Open items:
+
+- **XLS and DOC dispositions.** The project reviewer records the per-format
+  source, implementation and wording decisions in the [XLS](ip/xls.md) and
+  [DOC](ip/doc.md) registers. The claim guards check the preview labels,
+  dependency boundaries, and absence of legacy binaries in the tree.
 
 - **Pending source rows** in [ip/pdf-approved-sources.md](ip/pdf-approved-sources.md).
   Each is a transcribed table that could not be authored from an underlying fact.

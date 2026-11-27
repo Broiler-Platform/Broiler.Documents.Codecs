@@ -151,6 +151,9 @@ public sealed class OdsCodecTests
     [InlineData(45000d, "yyyy-mm-dd")]
     [InlineData(45000d, "dd.mm.yyyy")]
     [InlineData(45000d, "mm/dd/yyyy")]
+    [InlineData(45300d, @"yyyy\-mm\-dd")]
+    [InlineData(45300d, @"dd\.mm\.yyyy")]
+    [InlineData(45300d, @"mm\/dd\/yyyy")]
     [InlineData(59.5d, "yyyy-mm-dd")]
     public void Date_Format_Roundtrips_With_Its_Numeric_Value(double serial, string format)
     {
@@ -165,7 +168,7 @@ public sealed class OdsCodecTests
         Assert.Equal(DocumentResultStatus.Success, result.Status);
         var cell = result.Workbook.Sheets[0][0, 0];
         Assert.Equal(serial, cell?.Value.Number);
-        Assert.Equal(format, cell?.NumberFormat);
+        Assert.Equal(format.Replace("\\", "", StringComparison.Ordinal), cell?.NumberFormat);
     }
 
     [Fact]

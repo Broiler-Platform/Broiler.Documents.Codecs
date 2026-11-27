@@ -87,6 +87,7 @@ public static class RenderCommand
         // reads, and the graphics layer caches the face it resolves per family.
         RenderPipeline pipeline = RenderPipeline.Create(context.Line);
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"), optionsFor);
+        DocumentIo.RequireAcceptedImport(context, loaded);
 
         using RenderOutcome outcome = pipeline.Render(loaded.Document);
         pipeline.Write(outcome, destination);

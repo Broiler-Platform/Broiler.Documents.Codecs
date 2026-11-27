@@ -20,4 +20,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\Packaging\DocumentPackage.cs" Link="Packaging\DocumentPackage.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetIndexedPalette.cs" Link="SpreadsheetIndexedPalette.cs" />
+  </ItemGroup>
 </Project>

@@ -36,10 +36,12 @@ public sealed partial class FormatClaimGuardTests
     {
         { "Rtf", "docs/ip/rtf.md", ".rtf" },
         { "Docx", "docs/ip/docx.md", ".docx;.dotx" },
+        { "Doc", "docs/ip/doc.md", ".doc" },
         { "Html", "docs/ip/html.md", ".html;.htm" },
         { "Markdown", "docs/ip/markdown.md", string.Empty },
         { "Csv", "docs/ip/csv.md", ".csv" },
         { "Xlsx", "docs/ip/xlsx.md", ".xlsx;.xlsm;.xltx" },
+        { "Xls", "docs/ip/xls.md", ".xls" },
         { "Ods", "docs/ip/ods.md", ".ods;.ots;.fods" },
     };
 
@@ -99,6 +101,12 @@ public sealed partial class FormatClaimGuardTests
         Assert.Equal(expected.OrderBy(name => name, StringComparer.Ordinal), project.Descendants("PackageReference")
             .Select(reference => (string?)reference.Attribute("Include"))
             .OrderBy(name => name, StringComparer.Ordinal));
+        if (format is "Doc" or "Xls")
+        {
+            var dependency = Assert.Single(project.Descendants("ProjectReference"));
+            Assert.Equal("Broiler.Documents.LegacyOffice.csproj",
+                ((string?)dependency.Attribute("Include"))?.Replace('\\', '/').Split('/')[^1]);
+        }
     }
 
     [Theory]
@@ -132,12 +140,17 @@ public sealed partial class FormatClaimGuardTests
     public void Every_Format_Has_A_Register_That_Bounds_Its_Wording(
         string format, string register, string extensions)
     {
-        _ = format;
-        _ = extensions;
-
         // A register that goes missing takes the claims boundary with it, and the
         // label set is the part an application actually reads.
         string text = File.ReadAllText(Path.Combine(PdfGuardRoots.Component, register));
+
+        if (format is "Doc" or "Xls")
+        {
+            string label = format == "Doc" ? "DOC Document" : "XLS Workbook";
+            Assert.Contains($"{label} (*{extensions})", text, StringComparison.Ordinal);
+            Assert.Contains("read preview", text, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
 
         Assert.Contains("## Approved labels", text, StringComparison.Ordinal);
         Assert.Contains("NO LAWYER HAS REVIEWED ANY OF THIS", text, StringComparison.Ordinal);
@@ -163,7 +176,7 @@ public sealed partial class FormatClaimGuardTests
         // third-party document of all to drop into a test directory, and its
         // licence is the one nobody reads.
         string root = PdfGuardRoots.Component;
-        string[] extensions = [".rtf", ".docx", ".dotx", ".html", ".htm", ".odt", ".ott", ".fodt", ".csv", ".tsv", ".xlsx", ".xlsm", ".xltx", ".ods", ".ots", ".fods"];
+        string[] extensions = [".rtf", ".doc", ".xls", ".docx", ".dotx", ".html", ".htm", ".odt", ".ott", ".fodt", ".csv", ".tsv", ".xlsx", ".xlsm", ".xltx", ".ods", ".ots", ".fods"];
 
         string[] documents = [.. Directory
             .EnumerateFiles(root, "*", SearchOption.AllDirectories)

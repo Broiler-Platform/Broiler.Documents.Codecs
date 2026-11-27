@@ -105,6 +105,7 @@ internal static class Program
             }
 
             log.AddRange(await ContractChecks.RunAsync(tool, manifest, space).ConfigureAwait(false));
+            log.AddRange(await LegacyChecks.RunAsync(tool, workspace).ConfigureAwait(false));
 
             Baseline? baseline = options.UpdateBaseline || !File.Exists(Baseline.PathIn(root))
                 ? SafeLoad(root)

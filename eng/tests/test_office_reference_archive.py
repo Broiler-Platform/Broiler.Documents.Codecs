@@ -102,6 +102,35 @@ class ReferenceArchiveTests(unittest.TestCase):
                 references.download(self.config, self.root / "extracted")
         self.assertFalse((self.root / "extracted").exists())
 
+    def test_external_reference_is_loaded_from_its_pinned_release(self):
+        references.package(self.data, self.archive)
+        checksum = references.sha256(self.archive)
+        self.config.update(releaseRepository="publisher/references", archiveSha256=checksum)
+        destination = self.root / "unpacked" / "references"
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "consumer/repo", "GITHUB_SERVER_URL": "https://github.com"}), \
+                patch.object(references.urllib.request, "urlopen",
+                             side_effect=[io.BytesIO(checksum.encode()), self.archive.open("rb")]) as request:
+            references.download(self.config, destination)
+        url = "https://github.com/publisher/references/releases/download/office-references-v1/" + self.archive.name
+        self.assertEqual([url + ".sha256", url], [call.args[0] for call in request.call_args_list])
+        self.assertTrue((destination / "manifest.json").is_file())
+
+    def test_external_reference_requires_a_configured_digest_and_cannot_be_published(self):
+        self.config["releaseRepository"] = "publisher/references"
+        path = self.root / "source.json"
+        path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(ValueError, "pinned archiveSha256"):
+            references.configuration(path)
+        self.config["archiveSha256"] = "1" * 64
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "consumer/repo"}), \
+                patch.object(references.urllib.request, "urlopen", return_value=io.BytesIO(b"2" * 64)) as request:
+            with self.assertRaisesRegex(ValueError, "pinned archive SHA-256"):
+                references.download(self.config, self.root / "unpacked")
+            request.assert_called_once()
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "consumer/repo"}):
+            with self.assertRaisesRegex(ValueError, "existing pinned archive"):
+                references.require_new_release(self.config)
+
     def test_publish_uploads_to_a_draft_then_publishes_without_replacing_latest(self):
         references.package(self.data, self.archive)
         calls = []

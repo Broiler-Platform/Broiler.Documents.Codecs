@@ -41,6 +41,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Broiler.Documents.Cli\Broiler.Documents.Cli.csproj"
                       ReferenceOutputAssembly="false" />
+    <Compile Include="..\Broiler.Documents.LegacyOffice.Tests\CompoundFileFixture.cs" Link="Fixtures/CompoundFileFixture.cs" />
+    <Compile Include="..\Broiler.Documents.Doc.Tests\DocFixture.cs" Link="Fixtures/DocFixture.cs" />
+    <Compile Include="..\Broiler.Documents.Xls.Tests\BiffFixture.cs" Link="Fixtures/BiffFixture.cs" />
   </ItemGroup>
 
 </Project>

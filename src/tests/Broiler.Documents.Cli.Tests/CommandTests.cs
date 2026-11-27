@@ -8,7 +8,7 @@ namespace Broiler.Documents.Cli.Tests;
 public sealed class CommandTests : IDisposable
 {
     private readonly CliHarness _cli = new();
-    private static readonly string[] expected = ["DOCX", "ODT", "RTF", "HTML", "Markdown", "CSV", "TSV", "XLSX", "ODS", "PDF"];
+    private static readonly string[] expected = ["DOCX", "DOC", "ODT", "RTF", "HTML", "Markdown", "CSV", "TSV", "XLSX", "XLS", "ODS", "PDF"];
 
     public void Dispose() => _cli.Dispose();
 
@@ -46,7 +46,7 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
-    public void Formats_Reports_The_Composed_Codecs_With_Pdf_Read_Only()
+    public void Formats_Reports_Pdf_Read_And_Legacy_Office_Read_Write_Previews()
     {
         CliRun run = CliHarness.RunExpecting(ExitCode.Ok, "formats", "--json");
         JsonObject json = run.Json();
@@ -60,10 +60,13 @@ public sealed class CommandTests : IDisposable
         // docs/roadmap.md (PDF delivery gates) lets an application read PDF before it
         // lets one write it. This is the assertion that keeps a future edit from
         // quietly giving this tool PDF destinations.
-        JsonNode pdf = json["formats"]!.AsArray().Single(entry => entry!["name"]!.GetValue<string>() == "PDF")!;
         Assert.True(json["pdfComposed"]!.GetValue<bool>());
-        Assert.True(pdf["canRead"]!.GetValue<bool>());
-        Assert.False(pdf["canWrite"]!.GetValue<bool>());
+        foreach (string format in new[] { "PDF", "DOC", "XLS" })
+        {
+            JsonNode entry = json["formats"]!.AsArray().Single(row => row!["name"]!.GetValue<string>() == format)!;
+            Assert.True(entry["canRead"]!.GetValue<bool>());
+            Assert.Equal(format != "PDF", entry["canWrite"]!.GetValue<bool>());
+        }
     }
 
     [Fact]

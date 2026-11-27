@@ -174,7 +174,9 @@ internal static class XlsxReader
                             .Elements(ns + "xf").FirstOrDefault()?.Attribute("fontId");
                         int.TryParse(normalFontId, out int normalFont);
                         if ((uint)normalFont < (uint)fonts.Length && fonts[normalFont].FontSize is float size)
-                            digitWidth = Math.Clamp(Math.Round(7d * size / 11), 1, 255);
+                            // Arial 10 uses seven-pixel digits in the 96 dpi worksheet grid.
+                            digitWidth = size == 10 && string.Equals(fonts[normalFont].FontFamily, "Arial", StringComparison.OrdinalIgnoreCase)
+                                ? 7 : Math.Clamp(Math.Round(7d * size / 11), 1, 255);
 
                         XElement? cellXfs = stylesXml.Root.Element(XlsxNamespaces.Spreadsheet + "cellXfs");
                         if (cellXfs is not null)
@@ -394,20 +396,28 @@ internal static class XlsxReader
         // Parse column widths and outline properties
         var columnWidths = new List<double>();
         var columns = new List<SpreadsheetColumn>();
+        double? defaultColumnWidth = null;
+        if (double.TryParse((string?)worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "sheetFormatPr")?.Attribute("defaultColWidth"),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out double defaultWidth) && double.IsFinite(defaultWidth))
+            defaultColumnWidth = XlsxColumnWidth.ToPoints(defaultWidth, digitWidth);
         XElement? colsElem = worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "cols");
         if (colsElem is not null)
         {
             foreach (XElement col in colsElem.Elements(XlsxNamespaces.Spreadsheet + "col"))
             {
                 if (int.TryParse((string?)col.Attribute("min"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int min) &&
-                    int.TryParse((string?)col.Attribute("max"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int max))
+                    int.TryParse((string?)col.Attribute("max"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int max)
+                    && min >= 1 && max >= min && max <= 16_384)
                 {
                     double? ptWidth = null;
-                    if (double.TryParse((string?)col.Attribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width))
+                    if (double.TryParse((string?)col.Attribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+                        && double.IsFinite(width))
                     {
                         ptWidth = XlsxColumnWidth.ToPoints(width, digitWidth);
                         while (columnWidths.Count < max)
-                            columnWidths.Add(ptWidth.Value);
+                            columnWidths.Add(defaultColumnWidth ?? ptWidth.Value);
+                        for (int c = min - 1; c < max; c++)
+                            columnWidths[c] = ptWidth.Value;
                     }
 
                     bool colHidden = (string?)col.Attribute("hidden") is "1" or "true";
@@ -555,16 +565,21 @@ internal static class XlsxReader
                     else if (!string.IsNullOrEmpty(valStr) && double.TryParse(valStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double numVal))
                     {
                         cellVal = CellValue.FromNumber(numVal);
-                        if (IsDateFormat(numFmtId, formatCode))
+                        if (HasCalendarDate(numFmtId, formatCode))
                         {
-                            if (use1904 && HasCalendarDate(numFmtId, formatCode))
+                            if (use1904)
                             {
                                 // Normalize to the model's 1900 system before any export.
                                 double serial = numVal + 1462;
                                 cellVal = CellValue.FromNumber(serial < 61 ? serial - 1 : serial);
                             }
-                            DateTime dt = CellDateSerial.FromSerial(cellVal.Number);
-                            cachedText = dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            cachedText = cellVal.Number is >= 60 and < 61
+                                ? cellVal.Format()
+                                : CellDateSerial.FromSerial(cellVal.Number).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        }
+                        else if (IsDateFormat(numFmtId, formatCode))
+                        {
+                            cachedText = CellNumberFormatter.Format(cellVal, formatCode).Text;
                         }
                         else
                         {
@@ -824,6 +839,20 @@ internal static class XlsxReader
 
                 autoFilter = new SpreadsheetAutoFilter(afRange, filterColumns);
             }
+        }
+
+        if (defaultColumnWidth is double widthInPoints)
+        {
+            int lastUsed = rows.SelectMany(row => row.Cells).Select(cell => cell.Address.Column + cell.ColumnSpan)
+                .DefaultIfEmpty().Max();
+            int count = Math.Max(lastUsed, columnWidths.Count);
+            var specified = columns.Select(column => column.ColumnIndex).ToHashSet();
+            while (columnWidths.Count < count)
+                columnWidths.Add(widthInPoints);
+            for (int c = 0; c < count; c++)
+                if (!specified.Contains(c))
+                    columns.Add(new SpreadsheetColumn(c, widthInPoints));
+            columns.Sort((left, right) => left.ColumnIndex.CompareTo(right.ColumnIndex));
         }
 
         return new SpreadsheetWorksheet(sheetName, rows, columnWidths)

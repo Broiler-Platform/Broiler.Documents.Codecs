@@ -54,6 +54,14 @@ public sealed class DocxActiveXTests
         Assert.Null(DocxActiveX.Read("{8BD21D10-EC42-11CE-9E0D-00AA006002F3}", CompoundFile(MorphData("1", "Yes"))));
     }
 
+    [Fact]
+    public void Compound_Stream_Lookup_Also_Finds_Contents_Under_A_Storage()
+    {
+        byte[] contents = MorphData("1", "Nested");
+        byte[] file = CompoundFile(contents, nested: true);
+        Assert.Equal(contents, DocxActiveX.ReadCompoundStream(file, "contents"));
+    }
+
     /// <summary>A MorphDataControl stating DisplayStyle (check box), Value and Caption.</summary>
     private static byte[] MorphData(string value, string caption)
     {
@@ -77,9 +85,9 @@ public sealed class DocxActiveXTests
     /// <summary>
     /// A version 3 compound file of 512-byte sectors holding one small stream,
     /// <c>contents</c>, in the mini stream: FAT, directory, mini FAT and mini
-    /// stream in sectors 0 to 3.
+    /// stream in sectors 0 to 3. The nested case adds a parent storage.
     /// </summary>
-    private static byte[] CompoundFile(byte[] contents)
+    private static byte[] CompoundFile(byte[] contents, bool nested = false)
     {
         byte[] file = new byte[512 * 5];
         void Int(int at, int value) => BitConverter.GetBytes(value).CopyTo(file, at);
@@ -94,19 +102,21 @@ public sealed class DocxActiveXTests
         for (int i = 0; i < 128; i++)
             Int(Sector(0) + i * 4, i == 0 ? -3 : i < 4 ? -2 : -1);
 
-        void Entry(int index, string name, byte type, int start, int size)
+        void Entry(int index, string name, byte type, int start, int size, int child = -1)
         {
             int at = Sector(1) + index * 128;
             byte[] encoded = Encoding.Unicode.GetBytes(name + "\0");
             encoded.CopyTo(file, at);
             Short(at + 0x40, (short)encoded.Length);
             file[at + 0x42] = type;
-            Int(at + 0x44, -1); Int(at + 0x48, -1); Int(at + 0x4C, index == 0 ? 1 : -1);
+            Int(at + 0x44, -1); Int(at + 0x48, -1); Int(at + 0x4C, child);
             Int(at + 0x74, start); Int(at + 0x78, size);
         }
         int miniSectors = (contents.Length + 63) / 64;
-        Entry(0, "Root Entry", 5, 3, miniSectors * 64);
-        Entry(1, "contents", 2, 0, contents.Length);
+        Entry(0, "Root Entry", 5, 3, miniSectors * 64, child: 1);
+        if (nested)
+            Entry(1, "Control", 1, -2, 0, child: 2);
+        Entry(nested ? 2 : 1, "contents", 2, 0, contents.Length);
 
         for (int i = 0; i < 128; i++)
             Int(Sector(2) + i * 4, i < miniSectors - 1 ? i + 1 : i == miniSectors - 1 ? -2 : -1);

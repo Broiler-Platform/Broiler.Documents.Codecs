@@ -23,6 +23,12 @@ checks still apply, and baseline regeneration remains an explicit dispatch optio
 
 ## Prepared LibreOffice references
 
+Normal runs download the reference release from the repository and tag
+named in `tests/office/reference-source.json`. The current archive is
+`Broiler-Platform/Broiler.Documents@office-references-v4`. The committed
+SHA-256 pins its contents and the downloader verifies it against both the
+release checksum and the downloaded bytes.
+
 `.github/workflows/office-reference-data.yml` (**Office reference data**) runs
 directly on a plain `ubuntu-24.04` GitHub runner VM, with no Docker container or
 `broiler-sdk-office` image. The conformance workflow pins `ubuntu-24.04` too,
@@ -59,19 +65,15 @@ the repository's existing no-document-fixture guards. The configuration pins bot
 the release tag, upstream corpus Git commit and the conformance job's Docker
 image digest. The reference generator does not pull or run that image.
 
-To bootstrap after these changes reach the default branch:
+The current configuration can run **Office conformance** directly. Default-source
+extras runs download and verify the pinned archive before comparing documents.
+An unavailable release fails with the configured repository and tag in the log.
 
-1. Dispatch **Office reference data**. The configured release is
-   `office-references-v4`.
-   Generation uses four workers directly on the VM.
-2. Wait for generation, archive upload, and release publication to finish.
-3. Dispatch **Office conformance**, or let the nightly schedule run. Default-source
-   extras runs download and verify the pinned archive before comparing documents.
-
-Missing releases fail with instructions to run the generator; they do not trigger
-an expensive or silent live fallback. To refresh references, commit a new
-`releaseTag` in the configuration, updating `corpusRevision` if changing the source
-corpus; then dispatch the generator before conformance. The LibreOffice version
+To generate a new release in this repository, set a new `releaseTag` and
+remove `releaseRepository` and `archiveSha256` from the configuration.
+Update `corpusRevision` if the source snapshot changes. Dispatch **Office
+reference data** after the configuration reaches the default branch.
+Generation uses four workers directly on the VM. The LibreOffice version
 and font-file hashes are recorded in the reference manifest, and their resulting data
 remains fixed in that release. Existing
 releases are never overwritten. Uploads go to a draft first and become visible
@@ -113,10 +115,9 @@ checks still run against `broilerdoc`. Substring filters and exact-list replays
 reuse matching entries from the full reference release.
 
 The source configuration and reference manifest are included in each cached
-run's artifact, and its issue identifies the release tag. `eng/office-reference-archive.py`
-uses Python's standard library, streams uploads/downloads, verifies archive
-checksums, and rejects archive links and traversal paths. Download currently
-targets this public repository's public releases.
+run's artifact, and its issue identifies the release source.
+`eng/office-reference-archive.py` streams uploads and downloads, verifies
+archive checksums, and rejects archive links and traversal paths.
 
 For local generation, install LibreOffice and provide a source corpus and pinned
 font directory. Use output storage outside the source checkout:
@@ -1141,3 +1142,46 @@ The committed failure list initially comes from the model-only recheck recorded
 in [issue #258's investigation](../notes/office-resave-issue-258.md). A full
 render-enabled run regenerates it with the new visual verdict; an incremental
 run checks only already tracked failures and cannot discover new visual failures.
+## Legacy Office previews
+
+The DOC and XLS job runs on the digest-pinned office image independently
+of the general suite and its archive download. Select `legacyOnly` when
+dispatching Office conformance to run just this job. Its log, JSON report
+and JUnit report are in the `office-legacy-conformance` artifact. The job
+summary lists failed checks.
+
+Run the dedicated DOC and XLS checks locally with:
+
+```sh
+dotnet run --project src/tests/Broiler.Documents.Office -c Release -- \
+  --legacy --font-dir "$BROILER_OFFICE_FONT_DIR" \
+  --report test-results/office-legacy.json --junit test-results/office-legacy.junit.xml
+```
+
+The runner creates a DOC with Writer's `MS Word 97` export filter and an
+XLS with Calc's `MS Excel 97` filter. LibreOffice independently converts
+those binaries into the modern reference files. The CLI converts the same
+inputs. The checks compare DOCX and ODT text, document structure, paper
+geometry and page count, plus XLSX and ODS sheet order, cell coordinates,
+cell types, formulas and saved values. They verify that a string beginning
+with `=` stays text.
+
+The same run exports the seeded modern references to binary DOC and XLS
+through the CLI and reopens the results using LibreOffice. It compares the
+reopened documents and workbooks with those references.
+
+Both directions also verify DOC bold and italic runs, hyperlink targets,
+list labels and table cell contents and widths. XLS checks include merged
+cells, calendar formats, row heights, column widths, outline summary
+settings and Unicode text that crosses a BIFF record boundary. The dedicated
+job generates its own fixtures. The general reference archive contains the
+separate text/PDF corpus.
+
+The expanded matrix passed 44 checks on Windows with LibreOffice 26.2.6.3.
+Worksheet width comparisons allow six points for character-width conversion
+and rounding across formats. Row heights use a one-point tolerance.
+
+`--legacy --extras-dir <directory>` discovers locally supplied DOC and XLS
+samples. The JSON report records the LibreOffice build, filter, SHA-256
+digests, and CLI conversion statuses and diagnostics. Use `--keep` to
+retain the generated reference and conversion files outside the repository.

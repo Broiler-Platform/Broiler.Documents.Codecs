@@ -1,7 +1,7 @@
 name: Office reference data
 
-# Run once to bootstrap the pinned reference release, then only after deliberately
-# changing tests/office/reference-source.json. Ordinary conformance runs reuse it.
+# Run after selecting a new local releaseTag in tests/office/reference-source.json
+# and removing the existing archive pin. Ordinary conformance runs reuse the archive.
 on:
   workflow_dispatch:
 
