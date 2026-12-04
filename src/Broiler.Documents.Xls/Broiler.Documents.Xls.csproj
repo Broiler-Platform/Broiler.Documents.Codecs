@@ -11,6 +11,8 @@
     <ProjectReference Include="..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetColumnWidth.cs" Link="Spreadsheets\SpreadsheetColumnWidth.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetIndexedPalette.cs" Link="SpreadsheetIndexedPalette.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetNumberFormats.cs" Link="Spreadsheets\SpreadsheetNumberFormats.cs" />
   </ItemGroup>
 </Project>

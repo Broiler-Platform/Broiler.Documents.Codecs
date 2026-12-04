@@ -185,6 +185,22 @@ public sealed class PdfTurnedTextTests
         Assert.DoesNotContain(result.Document.Paragraphs.Single(p => p.Text == Body).Runs, run => run.Style.IsLink);
     }
 
+    [Theory]
+    [InlineData("1 0 0 1", "46 285 52 315")]
+    [InlineData("0 1 -1 0", "24 306 45 312")]
+    public void A_Link_Can_Cover_Only_Part_Of_One_Text_Show(string matrix, string rectangle)
+    {
+        string link = $"<< /Type /Annot /Subtype /Link /Rect [{rectangle}] " +
+            "/A << /S /URI /URI (https://example.org/form) >> >>";
+        PdfReadResult result = Read(Page(Turned(matrix, 40, 300, "ABCD"), annotation: link));
+
+        RichTextParagraph label = Assert.Single(result.Document.Paragraphs, p => p.Text == "ABCD");
+        Assert.False(label.StyleAt(0).IsLink);
+        Assert.Equal("https://example.org/form", label.StyleAt(1).LinkHref);
+        Assert.False(label.StyleAt(2).IsLink);
+        Assert.False(label.StyleAt(3).IsLink);
+    }
+
     [Fact]
     public void White_Text_Up_A_Coloured_Band_Keeps_The_Band()
     {

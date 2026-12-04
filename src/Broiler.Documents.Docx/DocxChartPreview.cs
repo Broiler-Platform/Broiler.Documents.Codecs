@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
+using Broiler.Documents.Resources;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
@@ -42,7 +43,8 @@ internal static partial class DocxChartPreview
         if (bars is null || Value(bars, "barDir") != "col" ||
             Value(bars, "grouping") is not (null or "clustered") ||
             plot!.Elements().Count(element => element.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)) != 1 ||
-            plot.Descendants(C + "logBase").Any())
+            plot.Descendants(C + "logBase").Any() ||
+            plot.Elements().Any(axis => axis.Element(C + "scaling")?.Element(C + "orientation")?.Attribute("val")?.Value == "maxMin"))
             return null;
 
         var series = new List<Dictionary<int, double>>();
@@ -117,7 +119,7 @@ internal static partial class DocxChartPreview
             }
             canvas.DrawLine(new PointF(left, top), new PointF(left, bottom), new BColor(166, 166, 166), 1);
         }
-        return DocxVmlPath.EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
     }
 
     /// <summary>
@@ -262,7 +264,7 @@ internal static partial class DocxChartPreview
             }
             canvas.DrawLine(new PointF(left, Y(baseline)), new PointF(right, Y(baseline)), grid, 1);
         }
-        return DocxVmlPath.EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
     }
 
     /// <summary>
@@ -354,7 +356,7 @@ internal static partial class DocxChartPreview
                     canvas.DrawPathStroke(outline, line, lineWidth);
             }
         }
-        return DocxVmlPath.EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
     }
 
     /// <summary>
@@ -473,7 +475,7 @@ internal static partial class DocxChartPreview
                 canvas.DrawLine(new PointF(left, y), new PointF(right, y), axis, axisWidth);
             }
         }
-        return DocxVmlPath.EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
     }
 
     private static int ChartTypeCount(XElement plot) =>

@@ -30,6 +30,7 @@ internal static class DocxActiveX
 
     private const int DisplayStyleCheckBox = 4;
     private const int DisplayStyleOptionButton = 5;
+    private const int EndOfChain = -2;
 
     /// <summary>Reads a control of class <paramref name="classId"/> from its persisted compound file.</summary>
     public static Control? Read(string? classId, byte[] compoundFile)
@@ -125,6 +126,9 @@ internal static class DocxActiveX
             return null;
 
         int sectorCount = file.Length / sectorSize - 1;
+        if (sectorCount <= 0)
+            return null;
+
         var fat = new List<int>();
         for (int i = 0; i < fatSectors; i++)
         {
@@ -135,43 +139,13 @@ internal static class DocxActiveX
                 fat.Add(I32(file, (sector + 1) * sectorSize + at));
         }
 
-        byte[] miniStream = [];
-        int Regular(int sector) => (sector + 1) * sectorSize;
-
-        // Follows a sector chain of `unit`-byte sectors (regular, or mini sectors
-        // in the mini stream) for `length` bytes.
-        byte[]? Chain(int start, long length, IReadOnlyList<int> table, Func<int, int> offsetOf, int unit, int limit)
+        byte[]? ReadRegular(int start, int? length = null)
         {
-            var bytes = new List<byte>();
-            int sector = start, steps = 0;
-            while (sector >= 0 && bytes.Count < length)
-            {
-                if (sector >= table.Count || ++steps > limit)
-                    return null;
-                int offset = offsetOf(sector);
-                byte[] source = unit == sectorSize ? file : miniStream;
-                if (offset < 0 || offset >= source.Length)
-                    return null;
-                bytes.AddRange(source.AsSpan(offset, Math.Min(unit, source.Length - offset)));
-                sector = table[sector];
-            }
-            return length > bytes.Count ? null : bytes.GetRange(0, (int)length).ToArray();
+            List<int>? sectors = ReadSectorChain(start, fat, sectorCount);
+            return sectors is null ? null : CopySectors(file, sectors, sectorSize, sectorSize, length ?? sectors.Count * sectorSize);
         }
 
-        // Reads a whole regular chain, for parts whose length is not stated.
-        byte[]? ReadUntilEnd(int start)
-        {
-            var bytes = new List<byte>();
-            int sector = start, steps = 0;
-            while (sector >= 0 && sector < fat.Count && sector < sectorCount && ++steps <= sectorCount)
-            {
-                bytes.AddRange(file.AsSpan(Regular(sector), sectorSize));
-                sector = fat[sector];
-            }
-            return bytes.Count == 0 ? null : bytes.ToArray();
-        }
-
-        byte[]? directory = ReadUntilEnd(firstDirectory);
+        byte[]? directory = ReadRegular(firstDirectory);
         if (directory is null || directory.Length < 128)
             return null;
 
@@ -190,20 +164,56 @@ internal static class DocxActiveX
             if (size > file.Length)
                 return null;
             if (size >= cutoff)
-                return Chain(start, size, fat, Regular, sectorSize, sectorCount);
+                return ReadRegular(start, (int)size);
 
-            if (rootSize > file.Length)
+            if (rootSize > file.Length || miniFatSectors <= 0 || miniFatSectors > sectorCount)
                 return null;
-            miniStream = ReadUntilEnd(rootStart) ?? [];
-            byte[]? miniFatBytes = ReadUntilEnd(firstMiniFat);
-            if (miniFatBytes is null || miniFatSectors <= 0)
+            byte[]? miniStream = ReadRegular(rootStart, (int)rootSize);
+            byte[]? miniFatBytes = ReadRegular(firstMiniFat, miniFatSectors * sectorSize);
+            if (miniStream is null || miniFatBytes is null)
                 return null;
             var miniFat = new List<int>();
             for (int at = 0; at + 4 <= miniFatBytes.Length; at += 4)
                 miniFat.Add(I32(miniFatBytes, at));
-            return Chain(start, size, miniFat, sector => sector * miniSize < miniStream.Length ? sector * miniSize : -1, miniSize, miniFat.Count);
+            int miniSectorCount = (int)((miniStream.LongLength + miniSize - 1) / miniSize);
+            List<int>? sectors = ReadSectorChain(start, miniFat, miniSectorCount);
+            return sectors is null ? null : CopySectors(miniStream, sectors, miniSize, 0, (int)size);
         }
         return null;
+    }
+
+    internal static List<int>? ReadSectorChain(int start, IReadOnlyList<int> table, int physicalSectorCount)
+    {
+        int limit = Math.Max(0, Math.Min(physicalSectorCount, table.Count));
+        var chain = new List<int>();
+        var visited = new HashSet<int>();
+        for (int sector = start; sector != EndOfChain; sector = table[sector])
+        {
+            if ((uint)sector >= (uint)limit || !visited.Add(sector))
+                return null;
+            chain.Add(sector);
+        }
+        return chain;
+    }
+
+    private static byte[]? CopySectors(byte[] source, List<int> sectors, int unit, int origin, int length)
+    {
+        if (length > source.Length || length > (long)sectors.Count * unit)
+            return null;
+        var output = new byte[length];
+        int written = 0;
+        foreach (int sector in sectors)
+        {
+            if (written == length)
+                break;
+            int count = Math.Min(unit, length - written);
+            int offset = origin + sector * unit;
+            if (offset > source.Length - count)
+                return null;
+            source.AsSpan(offset, count).CopyTo(output.AsSpan(written));
+            written += count;
+        }
+        return output;
     }
 
     private static int I32(byte[] data, int at) =>

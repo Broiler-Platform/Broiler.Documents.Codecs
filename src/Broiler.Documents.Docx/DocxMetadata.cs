@@ -65,8 +65,9 @@ internal static class DocxMetadata
     }
 
     /// <summary>The Dublin Core part, or null when there is nothing to state.</summary>
-    public static XDocument? BuildCore(DocumentMetadata metadata)
+    public static XDocument? BuildCore(DocumentMetadata metadata, out bool droppedControlCharacters)
     {
+        bool anyDropped = false;
         var root = new XElement(
             CoreProperties + "coreProperties",
             new XAttribute(XNamespace.Xmlns + "cp", CoreProperties.NamespaceName),
@@ -74,28 +75,31 @@ internal static class DocxMetadata
             new XAttribute(XNamespace.Xmlns + "dcterms", DublinCoreTerms.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "xsi", XmlSchemaInstance.NamespaceName));
 
-        Add(root, DublinCore + "title", metadata.Title);
-        Add(root, DublinCore + "creator", Join(metadata.Authors));
-        Add(root, DublinCore + "subject", metadata.Subject);
-        Add(root, CoreProperties + "keywords", Join(metadata.Keywords));
-        Add(root, DublinCore + "language", metadata.Language);
+        Add(root, DublinCore + "title", metadata.Title, ref anyDropped);
+        Add(root, DublinCore + "creator", Join(metadata.Authors, ref anyDropped), ref anyDropped);
+        Add(root, DublinCore + "subject", metadata.Subject, ref anyDropped);
+        Add(root, CoreProperties + "keywords", Join(metadata.Keywords, ref anyDropped), ref anyDropped);
+        Add(root, DublinCore + "language", metadata.Language, ref anyDropped);
         AddDate(root, DublinCoreTerms + "created", metadata.CreationDate);
         AddDate(root, DublinCoreTerms + "modified", metadata.ModificationDate);
 
+        droppedControlCharacters = anyDropped;
         return root.HasElements ? new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root) : null;
     }
 
     /// <summary>The extended-properties part, or null when there is nothing to state.</summary>
-    public static XDocument? BuildApp(DocumentMetadata metadata)
+    public static XDocument? BuildApp(DocumentMetadata metadata, out bool droppedControlCharacters)
     {
+        droppedControlCharacters = false;
         if (metadata.Producer is null)
             return null;
 
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(metadata.Producer, out droppedControlCharacters);
         return new XDocument(
             new XDeclaration("1.0", "utf-8", "yes"),
             new XElement(ExtendedProperties + "Properties",
                 new XAttribute(XNamespace.Xmlns + "vt", ExtendedProperties.NamespaceName),
-                new XElement(ExtendedProperties + "Application", metadata.Producer)));
+                new XElement(ExtendedProperties + "Application", clean)));
     }
 
     private static XElement? LoadRoot(ZipArchive archive, string partPath, DocumentLimits limits, List<DocumentDiagnostic> diagnostics)
@@ -123,7 +127,20 @@ internal static class DocxMetadata
         return value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(static part => part.Length > 0);
     }
 
-    private static string? Join(IReadOnlyList<string> values) => values.Count == 0 ? null : string.Join("; ", values);
+    private static string? Join(IReadOnlyList<string> values, ref bool droppedControlCharacters)
+    {
+        if (values.Count == 0)
+            return null;
+
+        var cleaned = new string[values.Count];
+        for (int i = 0; i < values.Count; i++)
+        {
+            cleaned[i] = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(values[i], out bool dropped);
+            droppedControlCharacters |= dropped;
+        }
+
+        return string.Join("; ", cleaned);
+    }
 
     private static DocumentDate? Date(XElement? parent, XName name, List<DocumentDiagnostic> diagnostics)
     {
@@ -139,10 +156,14 @@ internal static class DocxMetadata
         return null;
     }
 
-    private static void Add(XElement root, XName name, string? value)
+    private static void Add(XElement root, XName name, string? value, ref bool droppedControlCharacters)
     {
-        if (value is not null)
-            root.Add(new XElement(name, value));
+        if (value is null)
+            return;
+
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+        droppedControlCharacters |= dropped;
+        root.Add(new XElement(name, clean));
     }
 
     private static void AddDate(XElement root, XName name, DocumentDate? date)

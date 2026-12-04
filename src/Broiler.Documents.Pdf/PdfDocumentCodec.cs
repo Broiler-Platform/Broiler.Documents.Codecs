@@ -140,11 +140,18 @@ public sealed class PdfDocumentCodec(PdfCodecServices services) : DocumentCodec(
         byte[] bytes;
         try
         {
-            bytes = request.Input.Materialize(effective.PdfLimits.MaxInputBytes).ToArray();
+            request.CancellationToken.ThrowIfCancellationRequested();
+            ReadOnlyMemory<byte> input = request.Input.Materialize(PdfReader.GetInputByteLimit(effective).Bytes);
+            request.CancellationToken.ThrowIfCancellationRequested();
+            bytes = input.ToArray();
         }
         catch (DocumentException e)
         {
             return RejectedRead(effective, DocumentDiagnosticCodes.InputTooLarge, e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return RejectedRead(effective, PdfDiagnosticCodes.Cancelled, PdfReader.CancellationMessage);
         }
 
         return PdfReader.Read(bytes, effective, _services, request.CancellationToken);
@@ -162,20 +169,15 @@ public sealed class PdfDocumentCodec(PdfCodecServices services) : DocumentCodec(
         byte[] bytes;
         try
         {
-            bytes = PdfReader.ReadAllBytes(source, effective.PdfLimits.MaxInputBytes);
+            bytes = PdfReader.ReadAllBytes(source, effective, cancellationToken);
         }
         catch (PdfLimitExceededException e)
         {
-            var sink = new PdfDiagnosticSink(effective.PdfLimits.MaxDiagnostics);
-            sink.Error(PdfDiagnosticCodes.Limit, e.Message);
-            return new PdfReadResult(
-                RichTextDocument.Empty,
-                DocumentResultStatus.Rejected,
-                DocumentMetadata.Empty,
-                Structure.PdfVersion.Unknown,
-                0,
-                [],
-                sink.Build());
+            return RejectedRead(effective, PdfDiagnosticCodes.Limit, e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return RejectedRead(effective, PdfDiagnosticCodes.Cancelled, PdfReader.CancellationMessage);
         }
 
         return PdfReader.Read(bytes, effective, _services, cancellationToken);
@@ -216,7 +218,7 @@ public sealed class PdfDocumentCodec(PdfCodecServices services) : DocumentCodec(
         return PdfWriter.Write(
             request.Document,
             request.Destination,
-            typed ?? PdfWriteOptions.Default,
+            typed ?? AsPdfOptions(request.Options),
             _services,
             request.CancellationToken);
     }
@@ -261,7 +263,7 @@ public sealed class PdfDocumentCodec(PdfCodecServices services) : DocumentCodec(
     {
         null => PdfWriteOptions.Default,
         PdfWriteOptions typed => typed,
-        _ => PdfWriteOptions.Default,
+        _ => new PdfWriteOptions(metadata: options.Metadata, fonts: options.Fonts),
     };
 
     private static string? GetExtension(string? fileName)

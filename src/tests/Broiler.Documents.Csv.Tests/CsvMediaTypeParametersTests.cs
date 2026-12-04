@@ -92,4 +92,19 @@ public sealed class CsvMediaTypeParametersTests
         DocumentTable table = Assert.Single(result.Document.Tables);
         Assert.True(table.Rows[0].IsHeader);
     }
+
+    [Fact]
+    public void MimeType_Hint_With_Explicit_Charset_Utf8_Reports_Invalid_Bytes()
+    {
+        byte[] bytes = [(byte)'a', (byte)',', 0xFF, (byte)'\r', (byte)'\n'];
+        var hints = new DocumentSourceHints("bad.csv", "text/csv; charset=utf-8");
+        using var input = DocumentInput.FromBytes(bytes);
+        var request = new DocumentReadRequest(input, hints: hints);
+
+        DocumentReadResult result = new CsvDocumentCodec().Read(request);
+
+        CsvReadResult csvResult = Assert.IsAssignableFrom<CsvReadResult>(result);
+        Assert.Equal(Encoding.UTF8, csvResult.Encoding);
+        Assert.Contains(result.Diagnostics, d => d.Code == CsvDiagnosticCodes.EncodingInvalid);
+    }
 }

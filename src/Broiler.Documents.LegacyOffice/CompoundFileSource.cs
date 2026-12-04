@@ -33,43 +33,58 @@ internal sealed class CompoundFileSource : IDisposable
     public static async ValueTask<CompoundFileSource> Open(
         DocumentInput input, long maxLength, long readBudget, CancellationToken cancellation, bool useAsync)
     {
-        cancellation.ThrowIfCancellationRequested();
-        if (input.KnownLength > maxLength)
-            throw new DocumentLimitExceededException("The compound file exceeds the configured input length.");
-
-        Stream stream = input.OpenStream();
+        Stream stream = await OpenSeekableStream(input, maxLength, cancellation, useAsync).ConfigureAwait(false);
         try
         {
-            if (!stream.CanSeek)
-            {
-                // One bounded snapshot supplies both the sector index and the
-                // subsequent reads. Request one extra byte only to detect EOF.
-                using Stream original = stream;
-                var buffer = new MemoryStream();
-                stream = buffer;
-                byte[] chunk = new byte[8192];
-                while (true)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    long remaining = maxLength - buffer.Length;
-                    int requested = remaining >= chunk.Length ? chunk.Length : (int)remaining + 1;
-                    int read = useAsync
-                        ? await original.ReadAsync(chunk.AsMemory(0, requested), cancellation).ConfigureAwait(false)
-                        : original.Read(chunk.AsSpan(0, requested));
-                    if (read == 0)
-                        break;
-                    if (read > remaining || buffer.Length + read > Array.MaxLength)
-                        throw new DocumentLimitExceededException("The compound file exceeds the configured input length.");
-                    buffer.Write(chunk.AsSpan(0, read));
-                }
-                buffer.Position = 0;
-            }
-
             return new CompoundFileSource(stream, maxLength, readBudget, cancellation);
         }
         catch
         {
             stream.Dispose();
+            throw;
+        }
+    }
+
+    // The returned stream belongs to the caller. A forward-only input is read
+    // once, including its peeked signature, and checked before it is replayed.
+    internal static async ValueTask<Stream> OpenSeekableStream(
+        DocumentInput input, long maxLength, CancellationToken cancellation, bool useAsync)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (input.KnownLength > maxLength)
+            throw new DocumentLimitExceededException("The compound file exceeds the configured input length.");
+
+        Stream stream = input.OpenStream();
+        if (stream.CanSeek)
+            return stream;
+
+        using Stream original = stream;
+        var buffer = new MemoryStream();
+        try
+        {
+            byte[] chunk = new byte[8192];
+            while (true)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                long remaining = maxLength - buffer.Length;
+                // Request one extra byte only to detect EOF.
+                int requested = remaining >= chunk.Length ? chunk.Length : (int)remaining + 1;
+                int read = useAsync
+                    ? await original.ReadAsync(chunk.AsMemory(0, requested), cancellation).ConfigureAwait(false)
+                    : original.Read(chunk.AsSpan(0, requested));
+                if (read == 0)
+                    break;
+                if (read > remaining || buffer.Length + read > Array.MaxLength)
+                    throw new DocumentLimitExceededException("The compound file exceeds the configured input length.");
+                buffer.Write(chunk.AsSpan(0, read));
+            }
+
+            buffer.Position = 0;
+            return buffer;
+        }
+        catch
+        {
+            buffer.Dispose();
             throw;
         }
     }

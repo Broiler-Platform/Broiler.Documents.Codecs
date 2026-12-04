@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Broiler.Documents.Model;
+using Broiler.Documents.Packaging;
 using Broiler.Documents.Pdf.Filters;
 using Broiler.Documents.Pdf.Security;
 using Broiler.Documents.Pdf.Structure;
@@ -29,6 +30,8 @@ namespace Broiler.Documents.Pdf;
 /// </remarks>
 internal static class PdfReader
 {
+    internal const string CancellationMessage = "The read was cancelled before it produced a usable document.";
+
     public static PdfReadResult Read(
         byte[] data,
         PdfReadOptions options,
@@ -44,6 +47,7 @@ internal static class PdfReader
 
         try
         {
+            budget.ThrowIfCancelled();
             return ReadCore(data, options, services, budget, diagnostics, cancellationToken);
         }
         catch (PdfLimitExceededException e)
@@ -53,7 +57,7 @@ internal static class PdfReader
         }
         catch (OperationCanceledException)
         {
-            diagnostics.Error(PdfDiagnosticCodes.Cancelled, "The read was cancelled before it produced a usable document.");
+            diagnostics.Error(PdfDiagnosticCodes.Cancelled, CancellationMessage);
             return Rejected(diagnostics);
         }
     }
@@ -66,13 +70,9 @@ internal static class PdfReader
         PdfDiagnosticSink diagnostics,
         CancellationToken cancellationToken)
     {
-        if (data.LongLength > options.PdfLimits.MaxInputBytes)
-        {
-            diagnostics.Error(
-                PdfDiagnosticCodes.Limit,
-                $"The input is larger than the {options.PdfLimits.MaxInputBytes}-byte limit for a PDF read.");
-            return Rejected(diagnostics);
-        }
+        (long maxBytes, string limitName) = GetInputByteLimit(options);
+        if (data.LongLength > maxBytes)
+            throw PdfWorkBudget.Exceeded(limitName, maxBytes);
 
         var pipeline = new PdfFilterPipeline(services.StreamFilters, cancellationToken);
         PdfObjectStore? store = PdfObjectStore.Load(data, budget, diagnostics, pipeline);
@@ -159,7 +159,8 @@ internal static class PdfReader
         // nothing that roles or conformance would.
         PdfStructureTree? structure = PdfStructureTree.Read(store, catalog, pages);
 
-        var interpreter = new PdfContentInterpreter(store, resources, optionalContent);
+        var interpreter = new PdfContentInterpreter(store, resources, optionalContent, options.IncludeInvisibleText);
+        var paragraphBudget = new PdfParagraphBudget(options.Limits.MaxParagraphCount);
         var paragraphs = new List<RichTextParagraph>();
         int emptyPages = 0;
         int declaredOrderPages = 0;
@@ -188,7 +189,10 @@ internal static class PdfReader
             diagnostics.CurrentPage = i + 1;
             pageSizes.AddPage(i, page.DisplayWidth, page.DisplayHeight);
 
-            IReadOnlyList<PdfTextFragment> fragments = interpreter.Run(page);
+            // Read page annotations even on textless pages. The interpreter
+            // needs admitted link regions while it still has glyph geometry.
+            List<PdfLinkRegion> links = PdfAnnotationReader.Read(store, page, policy, optionalContent);
+            IReadOnlyList<PdfTextFragment> fragments = interpreter.Run(page, links);
             if (!options.IncludeInvisibleText)
                 fragments = FilterVisible(fragments);
 
@@ -199,16 +203,6 @@ internal static class PdfReader
             // its flow, which the page's text is what shows; the rest are admitted.
             IReadOnlyList<PdfPlacedImage> images = PlacePictures(
                 interpreter.Pictures, fragments, page, resources, store.Features, i + 1);
-
-            // Annotations are page-level objects: whether one carries an
-            // unapplied redaction or an executable action has nothing to do
-            // with what the content stream drew. Reading them below the
-            // emptiness test meant a page that drew nothing was never
-            // inspected at all - and a scanned page is empty here whenever
-            // this build refuses its image, which is the ordinary shape of a
-            // supposedly redacted document. It stays below Run: Pictures
-            // is the interpreter's own list, cleared at the top of each page.
-            List<PdfLinkRegion> links = PdfAnnotationReader.Read(store, page, policy, optionalContent);
 
             if (fragments.Count == 0 && images.Count == 0)
             {
@@ -276,18 +270,21 @@ internal static class PdfReader
                 openGrid.Continues(grids[0]);
 
             if (pendingBreak && !joins)
+            {
+                paragraphBudget.Charge();
                 paragraphs.Add(RichTextParagraph.Empty);
+            }
 
             pendingBreak = false;
 
-            furniture.AddHeader(i, paragraphs.Count, ProjectFurniture(head, links, options.Limits.MaxParagraphCount));
+            furniture.AddHeader(i, paragraphs.Count, ProjectFurniture(head, links, paragraphBudget));
 
             int before = tables.Count;
             if (grids.Count > 0)
             {
                 paragraphs.AddRange(PdfTableProjector.Project(
                     body, links, images, grids,
-                    options.Limits.MaxParagraphCount, paragraphs.Count, tables, declaredOrder, declaredBlock));
+                    paragraphBudget, paragraphs.Count, tables, declaredOrder, declaredBlock));
             }
             else
             {
@@ -295,7 +292,7 @@ internal static class PdfReader
                     ? PdfReadingOrder.BuildLinesInDeclaredOrder(body, links, declaredOrder, declaredBlock)
                     : PdfReadingOrder.BuildLines(body, links);
 
-                paragraphs.AddRange(PdfModelProjector.Project(lines, images, false, options.Limits.MaxParagraphCount));
+                paragraphs.AddRange(PdfModelProjector.Project(lines, images, false, paragraphBudget));
             }
 
             if (declaredOrder is not null)
@@ -321,7 +318,7 @@ internal static class PdfReader
 
             NoteArtworkFates(store.Features, i + 1, paths, grids, decorations, backgrounds, bare);
 
-            furniture.AddFooter(i, paragraphs.Count, ProjectFurniture(foot, links, options.Limits.MaxParagraphCount));
+            furniture.AddFooter(i, paragraphs.Count, ProjectFurniture(foot, links, paragraphBudget));
 
             // What the next page would have to continue: a grid with nothing
             // drawn below it, which is what a table cut off by the page edge
@@ -333,7 +330,10 @@ internal static class PdfReader
         }
 
         if (pendingBreak && paragraphs.Count > 0)
+        {
+            paragraphBudget.Charge();
             paragraphs.Add(RichTextParagraph.Empty);
+        }
 
         // Every page is known, so what repeats is known: that becomes the
         // document's running content, and the rest goes back where it was drawn.
@@ -493,10 +493,10 @@ internal static class PdfReader
     private static List<RichTextParagraph> ProjectFurniture(
         List<PdfTextFragment> fragments,
         IReadOnlyList<PdfLinkRegion> links,
-        int maxParagraphs) =>
+        PdfParagraphBudget paragraphBudget) =>
         fragments.Count == 0
             ? []
-            : PdfModelProjector.Project(PdfReadingOrder.BuildLines(fragments, links), [], false, maxParagraphs);
+            : PdfModelProjector.Project(PdfReadingOrder.BuildLines(fragments, links), [], false, paragraphBudget);
 
     /// <summary>
     /// Says what became of the page furniture the document marks as artifacts:
@@ -1042,39 +1042,25 @@ internal static class PdfReader
             Encryption = encryption,
         };
 
-    /// <summary>
-    /// Materializes a stream under the input budget. The ceiling is checked while
-    /// reading rather than after, so an oversized source is refused before it is
-    /// in memory.
-    /// </summary>
-    public static byte[] ReadAllBytes(Stream source, long maxBytes)
+    internal static (long Bytes, string Name) GetInputByteLimit(PdfReadOptions options) =>
+        options.Limits.MaxDocumentBytes < options.PdfLimits.MaxInputBytes
+            ? (options.Limits.MaxDocumentBytes, nameof(DocumentLimits.MaxDocumentBytes))
+            : (options.PdfLimits.MaxInputBytes, nameof(PdfLimits.MaxInputBytes));
+
+    /// <summary>Materializes a stream under the effective input byte limit.</summary>
+    public static byte[] ReadAllBytes(Stream source, PdfReadOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        if (source.CanSeek)
-        {
-            long remaining = source.Length - source.Position;
-            if (remaining > maxBytes)
-                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxInputBytes), maxBytes);
-        }
+        (long maxBytes, string limitName) = GetInputByteLimit(options);
+        if (source.CanSeek && source.Length - source.Position > maxBytes)
+            throw PdfWorkBudget.Exceeded(limitName, maxBytes);
 
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[81920];
-        long total = 0;
-
-        while (true)
-        {
-            int read = source.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                break;
-
-            total += read;
-            if (total > maxBytes)
-                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxInputBytes), maxBytes);
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
+        BoundedReadBuffer input = BoundedStreamReader.Read(source, maxBytes, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (input.Truncated)
+            throw PdfWorkBudget.Exceeded(limitName, maxBytes);
+        return input.Bytes;
     }
 }

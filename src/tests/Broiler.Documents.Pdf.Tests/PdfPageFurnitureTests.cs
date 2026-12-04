@@ -111,12 +111,52 @@ public sealed class PdfPageFurnitureTests
         Assert.Contains("carried once, as the document's footer", note.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, false, 2)]
+    [InlineData(true, false, 3)]
+    [InlineData(true, true, 2)]
+    public void Paragraph_Limit_Covers_All_Pages_And_Mapped_Breaks(
+        bool mapPageBreaks, bool lastPageIsEmpty, int paragraphCount)
+    {
+        byte[] pdf = Build([
+            PdfFileBuilder.ShowText("First"),
+            lastPageIsEmpty ? string.Empty : PdfFileBuilder.ShowText("Second"),
+        ]);
+
+        PdfReadResult accepted = Read(pdf,
+            new PdfReadOptions(new DocumentLimits(maxParagraphCount: paragraphCount), mapPageBreaks: mapPageBreaks));
+        Assert.NotEqual(DocumentResultStatus.Rejected, accepted.Status);
+        Assert.Equal(paragraphCount, accepted.Document.Paragraphs.Count);
+
+        PdfReadResult rejected = Read(pdf,
+            new PdfReadOptions(new DocumentLimits(maxParagraphCount: paragraphCount - 1), mapPageBreaks: mapPageBreaks));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Equal(string.Empty, rejected.Document.PlainText);
+        DocumentDiagnostic limit = Assert.Single(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+        Assert.Contains(nameof(DocumentLimits.MaxParagraphCount), limit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Paragraph_Limit_Counts_Running_Furniture_As_It_Is_Projected()
+    {
+        byte[] pdf = Pages(2, footer: null, header: _ => "Running head");
+
+        PdfReadResult accepted = Read(pdf, new PdfReadOptions(new DocumentLimits(maxParagraphCount: 4)));
+        Assert.NotEqual(DocumentResultStatus.Rejected, accepted.Status);
+        Assert.Equal(2, accepted.Document.Paragraphs.Count);
+        Assert.Equal("Running head", Assert.Single(accepted.Document.RunningContent.Header(PageSelection.Default)).Text);
+
+        PdfReadResult rejected = Read(pdf, new PdfReadOptions(new DocumentLimits(maxParagraphCount: 3)));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Contains(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+    }
+
     // ---- fixtures -------------------------------------------------------------
 
-    private static PdfReadResult Read(byte[] pdf)
+    private static PdfReadResult Read(byte[] pdf, PdfReadOptions? options = null)
     {
         using var stream = new MemoryStream(pdf);
-        return new PdfDocumentCodec().ReadPdf(stream, null);
+        return new PdfDocumentCodec().ReadPdf(stream, options);
     }
 
     /// <summary>

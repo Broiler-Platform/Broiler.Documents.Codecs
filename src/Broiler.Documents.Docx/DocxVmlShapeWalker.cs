@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
 
@@ -10,6 +11,8 @@ namespace Broiler.Documents.Docx;
 /// <summary>Flattens VML drawing groups into the existing point-based shape reader.</summary>
 internal static class DocxVmlShapeWalker
 {
+    private static readonly ConditionalWeakTable<XElement, Dictionary<string, XElement>> ShapeTypeScopes = new();
+
     private sealed record Frame(double X, double Y, double ScaleX, double ScaleY, double OriginX, double OriginY,
         double Angle, Dictionary<string, string> Style)
     {
@@ -31,6 +34,26 @@ internal static class DocxVmlShapeWalker
     /// </summary>
     internal static readonly XName Grouped = XNamespace.Get("urn:broiler:docx:vml-walker") + "grouped";
 
+    internal static XElement? FindShapeType(XElement element, string typeId)
+    {
+        XElement scope = element.AncestorsAndSelf().Last();
+        return GetShapeTypes(scope).GetValueOrDefault(typeId);
+    }
+
+    private static Dictionary<string, XElement> GetShapeTypes(XElement scope) =>
+        ShapeTypeScopes.GetValue(scope, static root =>
+        {
+            var map = new Dictionary<string, XElement>(StringComparer.Ordinal);
+            foreach (XElement entry in root.Descendants(DocxNamespaces.Vml + "shapetype"))
+            {
+                string? id = (string?)entry.Attribute("id");
+                if (!string.IsNullOrEmpty(id))
+                    map.TryAdd(id, entry);
+            }
+
+            return map;
+        });
+
     internal static double Rotation(string? degrees)
     {
         // A VML angle may be written in fixed-point degrees, 65536 to the
@@ -43,18 +66,18 @@ internal static class DocxVmlShapeWalker
             ? (value * scale % 360) * Math.PI / 180 : 0;
     }
 
-    public static IEnumerable<XElement> Shapes(XElement picture, PageGeometry? page, int maxDepth, Action<string, string> report)
+    public static IEnumerable<(XElement Shape, int Depth)> Shapes(
+        XElement picture, PageGeometry? page, int maxDepth, int enclosingDepth, Action<string, string> report)
     {
-        maxDepth = Math.Min(maxDepth, 16);
-        XElement scope = picture.Ancestors().LastOrDefault() ?? picture;
-        var types = scope.Descendants(DocxNamespaces.Vml + "shapetype")
-            .Where(e => e.Attribute("id") is not null).GroupBy(e => (string)e.Attribute("id")!)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        int groupLimit = Math.Min(maxDepth - enclosingDepth, 16);
+        int typeLimit = Math.Min(maxDepth, 16);
+        XElement scope = picture.AncestorsAndSelf().Last();
+        Dictionary<string, XElement> types = GetShapeTypes(scope);
         return Walk(picture.Elements(), null, 0);
 
-        IEnumerable<XElement> Walk(IEnumerable<XElement> elements, Frame? frame, int depth)
+        IEnumerable<(XElement Shape, int Depth)> Walk(IEnumerable<XElement> elements, Frame? frame, int depth)
         {
-            if (depth > maxDepth)
+            if (depth > groupLimit)
             {
                 report("docx.shape.group", "A VML group exceeded the drawing depth limit and was skipped.");
                 yield break;
@@ -62,7 +85,7 @@ internal static class DocxVmlShapeWalker
             foreach (XElement element in elements)
             {
                 if (element.Name.Namespace != DocxNamespaces.Vml) continue;
-                XElement shape = ResolveType(element, types, maxDepth, report);
+                XElement shape = ResolveType(element, types, typeLimit, report);
                 var style = DocxVml.ReadStyle((string?)shape.Attribute("style"));
                 if (shape.Name.LocalName == "group")
                 {
@@ -136,7 +159,8 @@ internal static class DocxVmlShapeWalker
                     (double cornerX, double cornerY) = Rotate(physicalWidth / 2, physicalHeight / 2, angle);
                     var next = new Frame(x + centerX - cornerX, y + centerY - cornerY,
                         physicalWidth / cx, physicalHeight / cy, ox, oy, angle, inherited);
-                    foreach (XElement child in Walk(shape.Elements(), next, depth + 1)) yield return child;
+                    foreach (var child in Walk(shape.Elements(), next, depth + 1))
+                        yield return child;
                     continue;
                 }
                 if (shape.Name.LocalName is not ("rect" or "roundrect" or "oval" or "shape" or "line" or "polyline")) continue;
@@ -174,7 +198,7 @@ internal static class DocxVmlShapeWalker
                     shape.SetAttributeValue("style", string.Join(";", style.Select(p => p.Key + ":" + p.Value)));
                     shape.SetAttributeValue(Grouped, "t");
                 }
-                yield return shape;
+                yield return (shape, depth);
             }
         }
     }
@@ -214,11 +238,11 @@ internal static class DocxVmlShapeWalker
                 XElement? existing = inherited.FirstOrDefault(e => e.Name == child.Name && e.Parent is not null);
                 if (existing is not null && child.Name.Namespace == DocxNamespaces.Vml && child.Name.LocalName is "fill" or "stroke" or "textpath")
                 {
-                    var merged = new XElement(existing);
+                    XElement merged = DocxPackage.CopyElement(existing);
                     foreach (var attr in child.Attributes()) merged.SetAttributeValue(attr.Name, attr.Value);
                     existing.ReplaceWith(merged);
                 }
-                else { existing?.Remove(); result.Add(new XElement(child)); }
+                else { existing?.Remove(); result.Add(DocxPackage.CopyElement(child)); }
             }
         }
         if (source.Name.LocalName == "shape" && (string?)result.Attribute(XName.Get("spt", "urn:schemas-microsoft-com:office:office")) == "3")

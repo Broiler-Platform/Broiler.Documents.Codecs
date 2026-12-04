@@ -41,12 +41,15 @@ internal sealed class OdsCellStyles
             }
         }
 
-        foreach (XElement group in shared?.Elements(OdsNamespaces.Office + "styles") ?? [])
+        foreach (XElement? root in new[] { shared, content })
         {
-            foreach (XElement defaults in group.Elements(OdsNamespaces.Style + "default-style"))
+            foreach (XElement group in root?.Elements(OdsNamespaces.Office + "styles") ?? [])
             {
-                if ((string?)defaults.Attribute(OdsNamespaces.Style + "family") == "table-cell")
-                    _pool = defaults;
+                foreach (XElement defaults in group.Elements(OdsNamespaces.Style + "default-style"))
+                {
+                    if ((string?)defaults.Attribute(OdsNamespaces.Style + "family") == "table-cell")
+                        _pool = defaults;
+                }
             }
         }
 
@@ -93,6 +96,17 @@ internal sealed class OdsCellStyles
         if (chain.Count > 0)
         {
             resolved = new XElement(chain[0].Name, chain[0].Attributes());
+            if (resolved.Attribute(OdsNamespaces.Style + "data-style-name") is null)
+            {
+                for (int i = 1; i < chain.Count; i++)
+                {
+                    if (chain[i].Attribute(OdsNamespaces.Style + "data-style-name") is { } inheritedDataStyle)
+                    {
+                        resolved.SetAttributeValue(inheritedDataStyle.Name, inheritedDataStyle.Value);
+                        break;
+                    }
+                }
+            }
             foreach (string kind in new[] { "table-cell-properties", "paragraph-properties", "text-properties" })
             {
                 var merged = new XElement(OdsNamespaces.Style + kind);

@@ -84,4 +84,69 @@ public sealed class RtfConformanceTests
 
         Assert.Equal(expected, document.Paragraphs[0].Style.Alignment);
     }
+
+    [Fact]
+    public void Info_Group_Populates_Metadata_With_Unicode_Escapes_And_Feeds_Empty_Fields()
+    {
+        string rtf =
+            "{\\rtf1\\ansi\\uc2{\\info{\\title B\\u228??r Report}{\\author Ada \\u214??.}{\\subject Q3}}" +
+            "{\\field{\\*\\fldinst TITLE}{\\fldrslt }} body}";
+
+        DocumentReadResult result = RtfReader.Read(Encoding.ASCII.GetBytes(rtf));
+        Assert.Equal("Bär Report", result.Metadata.Title);
+        Assert.Equal(["Ada Ö."], result.Metadata.Authors);
+        Assert.Equal("Q3", result.Metadata.Subject);
+        Assert.Equal("Bär Report body", result.Document.PlainText);
+    }
+
+    [Fact]
+    public void Writer_Emits_Source_Pixel_Dimensions_And_Maps_Alphabetic_Lists_To_Letter_Nfc()
+    {
+        byte[] onePixelPng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ];
+        var resBuilder = new Broiler.Documents.Resources.DocumentConversionContextBuilder(DocumentResourcePolicy.AllowOwnDocuments);
+        InlineImage img = resBuilder.AdmitImage(
+            new InlineImage(onePixelPng, "image/png", 36, 36, "px"),
+            Broiler.Documents.Resources.DocumentResourceProvenance.CallerSupplied,
+            Broiler.Documents.Resources.DocumentResourceDisposition.Embedded);
+
+        var alphaDef = new ListDefinition([new ListLevel { Format = ListNumberFormat.LowerAlphabetic, Template = "%1." }]);
+        var item = RichTextParagraph.Create(
+            InlineImage.PlaceholderText,
+            InlineStyle.Default with { Image = img },
+            ParagraphStyle.Default with { ListKind = ListKind.Numbered, List = new ListReference(alphaDef, 0) });
+
+        using var outStream = new MemoryStream();
+        DocumentWriteResult write = new RtfDocumentCodec().Write(
+            RichTextDocument.FromParagraphs([item]),
+            outStream,
+            new DocumentWriteOptions(resources: resBuilder.Build()));
+
+        Assert.Contains(write.Diagnostics, d => d.Code == "rtf.list.export");
+        string rtf = Encoding.ASCII.GetString(outStream.ToArray());
+        Assert.Contains("\\picw1\\pich1\\picwgoal720\\pichgoal720", rtf);
+        Assert.Contains("\\levelnfc4", rtf);
+    }
+
+    [Fact]
+    public void Legacy_Paragraph_Numbering_Decodes_Uc_Fallbacks_And_Unsupported_CodePages_Stay_Unretained()
+    {
+        for (int cp = 700_000; cp < 700_500; cp++)
+            Assert.False(RtfCodePage.IsFullySupported(cp));
+
+        string rtf = "{\\rtf1\\ansi{\\*\\pn\\pnlvlbody\\pndec{\\pntxtb\\uc2(\\u167??}{\\pntxta )} }Item\\par}";
+        RichTextDocument doc = Read(rtf);
+        ListReference list = Assert.IsType<ListReference>(doc.Paragraphs[0].Style.List);
+        Assert.Equal("(§%1)", list.LevelStyle.Template);
+    }
 }

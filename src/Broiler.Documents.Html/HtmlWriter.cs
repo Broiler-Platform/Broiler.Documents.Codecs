@@ -44,9 +44,14 @@ public static class HtmlWriter
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(destination);
-        DocumentConversionContext resources = (options ?? DocumentWriteOptions.Default).Resources;
+        DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
+        DocumentConversionContext resources = writeOptions.Resources;
 
         var diagnostics = new List<DocumentDiagnostic>();
+        DocumentMetadataReport.Describe(
+            writeOptions.Metadata,
+            DocumentMetadataReport.StatedFields(writeOptions.Metadata),
+            diagnostics);
         if (document.Sections.Any(section => section.Hidden))
             diagnostics.Add(DocumentDiagnostic.Warning("html.section.hidden",
                 "Hidden section visibility was not written; its retained content is exported as visible paragraphs."));
@@ -146,9 +151,28 @@ public static class HtmlWriter
                 if (!written.Add(note))
                     continue;
 
+                string label = notes.Label(note);
+                int childBefore = body.ChildNodes.Count;
                 RichTextParagraph first = note.Paragraphs[0];
-                RichTextParagraph labelled = first.InsertText(0, notes.Label(note) + " ", first.StyleAt(0) with { Note = null, Image = null });
+                RichTextParagraph labelled = first.InsertText(0, label + " ", first.StyleAt(0) with { Note = null, Image = null });
                 AppendParagraphs(document, body, [labelled, .. note.Paragraphs.Skip(1)], notes, resources, diagnostics, inNote: true);
+                for (int childIndex = childBefore; childIndex < body.ChildNodes.Count; childIndex++)
+                {
+                    if (body.ChildNodes[childIndex] is not DomElement noteEl)
+                        continue;
+                    if (childIndex == childBefore)
+                    {
+                        if (note.CustomMark is string custom &&
+                            int.TryParse(custom, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                        {
+                            noteEl.SetAttribute("data-note-custom", "true");
+                        }
+                    }
+                    else
+                    {
+                        noteEl.SetAttribute("data-note-continuation", "true");
+                    }
+                }
             }
         }
 
@@ -496,13 +520,21 @@ public static class HtmlWriter
         }
 
         DomElement img = document.CreateElement("img");
-        img.SetAttribute("src", "data:" + contentType + ";base64," + Convert.ToBase64String(data.Span));
+        img.SetAttribute("src", DataUriParser.FormatBase64(contentType, data.Span));
         img.SetAttribute("alt", image.AltText);
-        if (image.TryGetDisplaySize(out double width, out double height))
+        if (image.Width is double statedWidth && image.Height is double statedHeight)
         {
             img.SetAttribute(
                 "style",
-                "width: " + FormatLength(width) + "; height: " + FormatLength(height));
+                "width: " + FormatLength(statedWidth) + "; height: " + FormatLength(statedHeight));
+        }
+        else if (image.Width is double widthOnly)
+        {
+            img.SetAttribute("style", "width: " + FormatLength(widthOnly));
+        }
+        else if (image.Height is double heightOnly)
+        {
+            img.SetAttribute("style", "height: " + FormatLength(heightOnly));
         }
 
         diagnostics.Add(DocumentDiagnostic.Info(
@@ -512,7 +544,7 @@ public static class HtmlWriter
     }
 
     private static string FormatLength(double value) =>
-        value.ToString("0.###", CultureInfo.InvariantCulture) + "pt";
+        HtmlCss.FormatPoints(value);
 
     private static DomNode CreateRunContainer(
         DomDocument document,

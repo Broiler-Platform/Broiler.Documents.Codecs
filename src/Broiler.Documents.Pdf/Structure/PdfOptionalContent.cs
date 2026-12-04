@@ -120,11 +120,11 @@ internal sealed class PdfOptionalContent
     {
         undecidable = false;
 
-        if (_off.Count == 0 || store.Resolve(entry) is not PdfDictionary dictionary)
+        if (store.Resolve(entry) is not PdfDictionary dictionary)
             return false;
 
         if ((store.Resolve(dictionary["Type"]) as PdfName)?.Value != "OCMD")
-            return _off.Contains(dictionary);
+            return _off.Count > 0 && _off.Contains(dictionary);
 
         // A visibility expression is a nested boolean tree over the groups. It
         // outranks /OCGs and /P where present, so honouring those instead would

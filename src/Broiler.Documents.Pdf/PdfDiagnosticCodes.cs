@@ -370,7 +370,7 @@ public static class PdfDiagnosticCodes
     /// <summary>An inline image was dropped; no image emitter is composed.</summary>
     public const string WriteImageNotComposed = "pdf.write.image-not-composed";
 
-    /// <summary>Line breaking used the built-in approximate metrics rather than real font metrics.</summary>
+    /// <summary>The writer used approximate font metrics for layout or output geometry.</summary>
     public const string WriteMetricsApproximate = "pdf.write.metrics-approximate";
 
     /// <summary>A character is outside the writer's supported encoding and was replaced.</summary>

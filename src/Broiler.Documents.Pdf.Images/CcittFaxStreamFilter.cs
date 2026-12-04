@@ -66,17 +66,18 @@ public sealed class CcittFaxStreamFilter : IPdfStreamFilter
             parameters.GetBoolean("EncodedByteAlign", false),
             parameters.GetBoolean("EndOfLine", false));
 
+        context.CancellationToken.ThrowIfCancellationRequested();
         CcittFaxResult result;
         try
         {
             result = CcittFaxDecoder.Decode(input, options, context.CeilingFor(input.Length));
         }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or OperationCanceledException))
+        catch (Exception ex) when (PdfImageFilterGuard.IsCatchable(ex))
         {
-            // The same boundary the other image filters keep. A fault decoding one
-            // image costs that image, not the document.
-            return PdfFilterResult.Malformed($"The CCITTFaxDecode data could not be decoded ({ex.GetType().Name}).");
+            return PdfImageFilterGuard.Malformed("CCITTFaxDecode", ex);
         }
+
+        context.CancellationToken.ThrowIfCancellationRequested();
 
         return result.Outcome switch
         {

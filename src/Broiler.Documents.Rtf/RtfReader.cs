@@ -389,8 +389,9 @@ public static class RtfReader
             }
             _diagnostics.AddRange(tokenizerDiagnostics);
             _builder = new Accumulator(options.Limits.MaxParagraphCount) { OnWrite = MarkContent };
-            _table = new RtfTableBuilder(_colors);
-            _pageBorders = new RtfPageBorders(_colors);
+            void ReportBorderStyle() => ReportApproximation("rtf.border.style", "An RTF non-solid border style was retained as a single solid rule.");
+            _table = new RtfTableBuilder(_colors, ReportBorderStyle);
+            _pageBorders = new RtfPageBorders(_colors, ReportBorderStyle);
             _maxParagraphs = options.Limits.MaxParagraphCount;
             _maxBinBytes = options.Limits.MaxBinBytes;
             _resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
@@ -570,8 +571,34 @@ public static class RtfReader
             if (_builder.PageBreakPending)
                 ReportEmptyPage();
 
-            return new DocumentReadResult(document, _diagnostics, DocumentReadResult.StatusFrom(_diagnostics),
-                _resources.Build());
+            return new DocumentReadResult(
+                document,
+                _diagnostics,
+                DocumentReadResult.StatusFrom(_diagnostics),
+                _resources.Build(),
+                BuildMetadata());
+        }
+
+        private DocumentMetadata BuildMetadata()
+        {
+            string? title = NullIfWhiteSpace(_infoTitle);
+            string? author = NullIfWhiteSpace(_infoAuthor);
+            string? subject = NullIfWhiteSpace(_infoSubject);
+            if (title is null && author is null && subject is null)
+                return DocumentMetadata.Empty;
+
+            return new DocumentMetadata(
+                title: title,
+                authors: author is null ? null : [author],
+                subject: subject);
+
+            static string? NullIfWhiteSpace(StringBuilder sb)
+            {
+                if (sb.Length == 0)
+                    return null;
+                string trimmed = sb.ToString().Trim();
+                return trimmed.Length == 0 ? null : trimmed;
+            }
         }
 
         /// <summary>
@@ -1019,6 +1046,12 @@ public static class RtfReader
 
             if (_state.Dest == RtfDestination.Info)
             {
+                if (star)
+                {
+                    _state.Dest = RtfDestination.Skip;
+                    return;
+                }
+
                 switch (kw)
                 {
                     case "title":
@@ -1033,8 +1066,19 @@ public static class RtfReader
                         _state.Dest = RtfDestination.InfoSubject;
                         _infoSubject.Clear();
                         return;
+                    case "uc":
+                        _state.UnicodeSkip = token.HasParameter ? Math.Max(0, token.Parameter) : 1;
+                        return;
+                    case "f":
+                        if (token.HasParameter && _fonts.GetCodePage(token.Parameter) is int infoCp)
+                            _state.CodePage = infoCp;
+                        return;
+                    case "plain":
+                        _state.CodePage = _state.DocumentCodePage;
+                        return;
                     default:
-                        _state.Dest = RtfDestination.Skip;
+                        if (_stack.Count > 0 && _stack.Peek().Dest == RtfDestination.Info)
+                            _state.Dest = RtfDestination.Skip;
                         return;
                 }
             }
@@ -1208,13 +1252,33 @@ public static class RtfReader
             switch (_state.Dest)
             {
                 case RtfDestination.Skip:
-                case RtfDestination.Info:
-                case RtfDestination.InfoTitle:
-                case RtfDestination.InfoAuthor:
-                case RtfDestination.InfoSubject:
                 case RtfDestination.Field:
                 case RtfDestination.Generator:
                 case RtfDestination.RevisionTable:
+                    return;
+                case RtfDestination.Info:
+                    if (kw == "uc") _state.UnicodeSkip = token.HasParameter ? Math.Max(0, token.Parameter) : 1;
+                    return;
+                case RtfDestination.InfoTitle:
+                case RtfDestination.InfoAuthor:
+                case RtfDestination.InfoSubject:
+                    switch (kw)
+                    {
+                        case "uc": _state.UnicodeSkip = token.HasParameter ? Math.Max(0, token.Parameter) : 1; break;
+                        case "u": HandleUnicode(token.Parameter); break;
+                        case "f":
+                            if (token.HasParameter && _fonts.GetCodePage(token.Parameter) is int fieldCp)
+                                _state.CodePage = fieldCp;
+                            break;
+                        case "plain": _state.CodePage = _state.DocumentCodePage; break;
+                        case "emdash": EmitChar('\u2014'); break;
+                        case "endash": EmitChar('\u2013'); break;
+                        case "lquote": EmitChar('\u2018'); break;
+                        case "rquote": EmitChar('\u2019'); break;
+                        case "ldblquote": EmitChar('\u201C'); break;
+                        case "rdblquote": EmitChar('\u201D'); break;
+                        case "tab": EmitChar('\t'); break;
+                    }
                     return;
                 case RtfDestination.FieldInstruction:
                     if (kw == "uc") _state.UnicodeSkip = token.HasParameter ? Math.Max(0, token.Parameter) : 1;
@@ -1748,23 +1812,8 @@ public static class RtfReader
         /// Word writes a form's fixed lines. Nought is single spacing. LibreOffice
         /// takes a negative multiple by its size, and so does this.
         /// </remarks>
-        private void ApplyLineSpacing()
-        {
-            long amount = _state.LineSpacing;
-            _state.Para = amount == 0
-                ? _state.Para with { LineSpacing = 1f, LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f }
-                : _state.MultipleLineSpacing
-                    ? _state.Para with
-                    {
-                        LineSpacing = (float)Math.Min(Math.Abs(amount) / 240d, 100d), LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f,
-                    }
-                    : _state.Para with
-                    {
-                        LineSpacing = 1f,
-                        LineHeightRule = amount < 0 ? LineHeightRule.Exact : LineHeightRule.AtLeast,
-                        LineHeight = Math.Min(ParagraphStyle.MaxLineHeight, Math.Abs(amount) / 20f),
-                    };
-        }
+        private void ApplyLineSpacing() =>
+            _state.Para = RtfStyleSheet.ApplyLineSpacing(_state.Para, _state.LineSpacing, _state.MultipleLineSpacing);
 
         private void HandleControlSymbol(char symbol)
         {
@@ -1984,13 +2033,13 @@ public static class RtfReader
                     foreach (char character in text.AsSpan(skipped))
                         _state.Field?.Instruction.Append(character <= 255 ? RtfCodePage.DecodeByte((byte)character, _state.CodePage) : character);
                     break;
-                case RtfDestination.InfoTitle: _infoTitle.Append(text); break;
+                case RtfDestination.InfoTitle: AppendInfoText(_infoTitle, text); break;
                 // writerfilter collects the text of \title, \author and the
                 // other info fields, but text between them, in \info itself,
                 // is a run of body text to it, and opens the first section.
                 case RtfDestination.Info: if (text.Length > 0) MarkContent(); break;
-                case RtfDestination.InfoAuthor: _infoAuthor.Append(text); break;
-                case RtfDestination.InfoSubject: _infoSubject.Append(text); break;
+                case RtfDestination.InfoAuthor: AppendInfoText(_infoAuthor, text); break;
+                case RtfDestination.InfoSubject: AppendInfoText(_infoSubject, text); break;
                 case RtfDestination.Generator: _generator.Append(text); break;
                 case RtfDestination.RevisionTable: HandleRevisionTableText(text); break;
                 case RtfDestination.Normal:
@@ -2007,6 +2056,71 @@ public static class RtfReader
                 case RtfDestination.ShapePropertyName: _shapePropertyName.Append(text); break;
                 case RtfDestination.ShapePropertyValue: _shapePropertyValue.Append(text); break;
                 default: break; // Skip / Field container: drop.
+            }
+        }
+
+        private void AppendInfoText(StringBuilder target, string text)
+        {
+            int i = 0;
+            while (_pendingUnicodeSkip > 0 && i < text.Length)
+            {
+                i++;
+                _pendingUnicodeSkip--;
+            }
+
+            if (i >= text.Length)
+                return;
+
+            Span<char> chars = stackalloc char[2];
+            Span<byte> bytes = stackalloc byte[2];
+            for (; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch <= 0xFF)
+                {
+                    if (RtfCodePage.IsDbcsCodePage(_state.CodePage))
+                    {
+                        if (_leadByte != 0)
+                        {
+                            byte lead = _leadByte;
+                            _leadByte = 0;
+                            if (RtfCodePage.EncodingFor(_state.CodePage) is { } enc)
+                            {
+                                bytes[0] = lead;
+                                bytes[1] = (byte)ch;
+                                int count = enc.GetChars(bytes, chars);
+                                for (int c = 0; c < count; c++)
+                                    target.Append(chars[c]);
+                            }
+                            continue;
+                        }
+
+                        if (RtfCodePage.IsDbcsLeadByte(_state.CodePage, (byte)ch))
+                        {
+                            if (i + 1 < text.Length && text[i + 1] <= 0xFF)
+                            {
+                                bytes[0] = (byte)ch;
+                                bytes[1] = (byte)text[++i];
+                                if (RtfCodePage.EncodingFor(_state.CodePage) is { } enc)
+                                {
+                                    int count = enc.GetChars(bytes, chars);
+                                    for (int c = 0; c < count; c++)
+                                        target.Append(chars[c]);
+                                }
+                                continue;
+                            }
+                            _leadByte = (byte)ch;
+                            continue;
+                        }
+                    }
+
+                    ReportCodePageIfNeeded((byte)ch);
+                    target.Append(RtfCodePage.DecodeByte((byte)ch, _state.CodePage));
+                }
+                else
+                {
+                    target.Append(ch);
+                }
             }
         }
 
@@ -2300,23 +2414,8 @@ public static class RtfReader
         /// </summary>
         private static bool TakesAssociatedFont(bool complexRun, bool doubleByteRun) => !complexRun && !doubleByteRun;
 
-        private static InlineStyle ApplyCharacterStyle(InlineStyle current, RtfStyle charStyle)
-        {
-            InlineStyle result = current;
-            if (charStyle.FontFamily is not null) result = result with { FontFamily = charStyle.FontFamily };
-            if (charStyle.FontSize.HasValue) result = result with { FontSize = charStyle.FontSize.Value };
-            if (charStyle.Bold.HasValue) result = result with { Bold = charStyle.Bold.Value };
-            if (charStyle.Italic.HasValue) result = result with { Italic = charStyle.Italic.Value };
-            if (charStyle.Underline.HasValue) result = result with { Underline = charStyle.Underline.Value };
-            if (charStyle.Strikethrough.HasValue) result = result with { Strikethrough = charStyle.Strikethrough.Value };
-            if (charStyle.Foreground.HasValue && !charStyle.Foreground.Value.IsEmpty) result = result with { Foreground = charStyle.Foreground.Value };
-            if (charStyle.Background.HasValue && !charStyle.Background.Value.IsEmpty) result = result with { Background = charStyle.Background.Value };
-            if (charStyle.Capitalization.HasValue && charStyle.Capitalization.Value != TextCapitalization.None) result = result with { Capitalization = charStyle.Capitalization.Value };
-            if (charStyle.Hidden.HasValue) result = result with { Hidden = charStyle.Hidden.Value };
-            // What the style's own entry states the run does not get unless it
-            // repeats it (RtfStyleOwnFormatting).
-            return charStyle.Own.Reset(result);
-        }
+        private static InlineStyle ApplyCharacterStyle(InlineStyle current, RtfStyle charStyle) =>
+            charStyle.Own.Reset(RtfStyleSheet.ApplyInlineFormatting(current, charStyle));
 
         private void CommitFont()
         {
@@ -2448,9 +2547,9 @@ public static class RtfReader
             var geometry = new PageGeometry(
                 width / 20d,
                 height / 20d,
-                ((_sectionLeft ?? _marginLeft) + leftGutter) / 20d,
-                ((_sectionRight ?? _marginRight) + rightGutter) / 20d,
-                (TopMarginTwips + topGutter) / 20d,
+                ((long)(_sectionLeft ?? _marginLeft) + leftGutter) / 20d,
+                ((long)(_sectionRight ?? _marginRight) + rightGutter) / 20d,
+                ((long)TopMarginTwips + topGutter) / 20d,
                 BottomMarginTwips / 20d,
                 _headerDistance / 20d,
                 _footerDistance / 20d)
@@ -2757,6 +2856,8 @@ public static class RtfReader
                     encoded = bytes.ToArray();
                 else if (EmfRasterizer.IsEmf(data) && EmfRasterizer.RenderPng(data) is byte[] png)
                     (encoded, contentType) = (png, "image/png");
+                else if (WmfRasterizer.IsWmf(data) && WmfRasterizer.RenderPng(data) is byte[] wmfPng)
+                    (encoded, contentType) = (wmfPng, "image/png");
             }
             if (encoded is null || contentType is null)
             {
@@ -2764,7 +2865,7 @@ public static class RtfReader
                 return null;
             }
 
-            var resource = BImageResource.FromEncoded(encoded, contentType);
+            var resource = DocumentImageFormats.CreateEncodedResource(encoded, contentType);
             var request = new DocumentResourceRequest(resource, DocumentResourceProvenance.ReadFromSource,
                 DocumentResourceDisposition.Embedded, null, "RTF");
             if (!_resources.TryAdmit(request, DocumentResourceOperations.ExtractToModel, out DocumentResourceId id, out string? denial))
@@ -3920,6 +4021,8 @@ public static class RtfReader
     private sealed class Accumulator(int maxParagraphs)
     {
         private readonly List<RichTextParagraph> _paragraphs = [];
+        private readonly List<Segment> _segments = [];
+        private int _length;
 
         /// <summary>The paragraph a shape met right now would be anchored to.</summary>
         public int ParagraphCount => _paragraphs.Count;
@@ -3930,12 +4033,11 @@ public static class RtfReader
             if (_paragraphs.Count > 0)
                 _paragraphs[^1] = _paragraphs[^1].WithParagraphStyle(_paragraphs[^1].Style with { SpacingAfter = spacing });
         }
-        public bool HasPendingText => _current.Length > 0;
+        public bool HasPendingText => _length > 0;
 
         /// <summary>Called whenever text, a paragraph mark or a break is written.</summary>
         public Action? OnWrite { get; init; }
         private readonly int _maxParagraphs = maxParagraphs;
-        private RichTextParagraph _current = RichTextParagraph.Create(string.Empty, InlineStyle.Default, ParagraphStyle.Default);
 
         public bool LimitHit { get; private set; }
 
@@ -3960,7 +4062,7 @@ public static class RtfReader
         /// </summary>
         public void BreakColumn(ParagraphStyle style)
         {
-            if (_current.Length > 0)
+            if (_length > 0)
                 EndParagraph(style);
 
             ColumnBreakPending = true;
@@ -3983,15 +4085,15 @@ public static class RtfReader
         /// </remarks>
         public bool BreakPage(ParagraphStyle style)
         {
-            bool displaced = PageBreakPending && _current.Length == 0;
+            bool displaced = PageBreakPending && _length == 0;
             // A break before any text of its paragraph is that paragraph's own,
             // and Writer keeps its space above at the top of the page; the part
             // of a paragraph a break cut off starts at the page's top (soffice
             // 24.2: "A\par\pard\sb480\page B" and "A\par\sect\sectd\pard\sb480 B"
             // set B 24 points down, "\pard\sb480 A\page B" sets B at the top).
-            _pageBreakKeepsSpaceAbove = _current.Length == 0;
-            SplitByPageBreak = _current.Length > 0 ? _paragraphs.Count : -1;
-            if (_current.Length > 0 || (_paragraphs.Count == 0 && !PageBreakPending))
+            _pageBreakKeepsSpaceAbove = _length == 0;
+            SplitByPageBreak = _length > 0 ? _paragraphs.Count : -1;
+            if (_length > 0 || (_paragraphs.Count == 0 && !PageBreakPending))
                 EndParagraph(style);
 
             PageBreakPending = true;
@@ -4004,7 +4106,13 @@ public static class RtfReader
             // Once the paragraph cap is hit, drop further text so memory stays bounded.
             if (LimitHit || text.Length == 0)
                 return;
-            _current = _current.InsertText(_current.Length, text, style);
+
+            _length += text.Length;
+            if (_segments.Count > 0 && _segments[^1].Style.Equals(style))
+                _segments[^1].Append(text);
+            else
+                _segments.Add(new Segment(text, style));
+
             OnWrite?.Invoke();
         }
 
@@ -4018,8 +4126,9 @@ public static class RtfReader
                 return;
             }
 
-            _paragraphs.Add(_current.WithParagraphStyle(Spend(style)).WithMarkStyle(mark));
-            _current = RichTextParagraph.Create(string.Empty, InlineStyle.Default, style);
+            _paragraphs.Add(BuildParagraph(Spend(style), mark));
+            _segments.Clear();
+            _length = 0;
             OnWrite?.Invoke();
         }
 
@@ -4042,7 +4151,7 @@ public static class RtfReader
 
         public void EndPendingParagraph(ParagraphStyle style)
         {
-            if (_current.Length > 0)
+            if (_length > 0)
                 EndParagraph(style);
         }
 
@@ -4055,13 +4164,66 @@ public static class RtfReader
         /// </summary>
         public RichTextDocument Build(ParagraphStyle finalStyle, InlineStyle finalMark, bool keepEmptyLast)
         {
-            if (!LimitHit && _current.Length == 0 && _paragraphs.Count > 0 && keepEmptyLast &&
+            if (!LimitHit && _length == 0 && _paragraphs.Count > 0 && keepEmptyLast &&
                 _paragraphs.Count < _maxParagraphs)
-                _paragraphs.Add(_current.WithParagraphStyle(Spend(finalStyle)).WithMarkStyle(finalMark));
-            else if (!LimitHit && (_current.Length > 0 || _paragraphs.Count == 0))
-                _paragraphs.Add(_current.WithParagraphStyle(Spend(finalStyle)));
+                _paragraphs.Add(RichTextParagraph.Create(string.Empty, InlineStyle.Default, Spend(finalStyle)).WithMarkStyle(finalMark));
+            else if (!LimitHit && (_length > 0 || _paragraphs.Count == 0))
+                _paragraphs.Add(BuildParagraph(Spend(finalStyle), default));
 
+            _segments.Clear();
+            _length = 0;
             return RichTextDocument.FromParagraphs(_paragraphs);
+        }
+
+        private RichTextParagraph BuildParagraph(ParagraphStyle style, InlineStyle mark)
+        {
+            if (_segments.Count == 0)
+                return RichTextParagraph.Create(string.Empty, InlineStyle.Default, style).WithMarkStyle(mark);
+            if (_segments.Count == 1)
+                return RichTextParagraph.Create(_segments[0].GetText(), _segments[0].Style, style).WithMarkStyle(mark);
+
+            return MergeSegments(_segments, 0, _segments.Count).WithParagraphStyle(style).WithMarkStyle(mark);
+        }
+
+        private static RichTextParagraph MergeSegments(List<Segment> segments, int start, int count)
+        {
+            if (count == 1)
+                return RichTextParagraph.Create(segments[start].GetText(), segments[start].Style);
+
+            int half = count / 2;
+            RichTextParagraph left = MergeSegments(segments, start, half);
+            RichTextParagraph right = MergeSegments(segments, start + half, count - half);
+            return left.Append(right);
+        }
+
+        private sealed class Segment(string text, InlineStyle style)
+        {
+            private string _text = text;
+            private StringBuilder? _buffer;
+
+            public InlineStyle Style { get; } = style;
+
+            public void Append(string more)
+            {
+                if (_buffer is null)
+                {
+                    _buffer = new StringBuilder(_text.Length + Math.Max(more.Length, 32));
+                    _buffer.Append(_text);
+                }
+
+                _buffer.Append(more);
+            }
+
+            public string GetText()
+            {
+                if (_buffer is not null)
+                {
+                    _text = _buffer.ToString();
+                    _buffer = null;
+                }
+
+                return _text;
+            }
         }
 
         /// <summary>

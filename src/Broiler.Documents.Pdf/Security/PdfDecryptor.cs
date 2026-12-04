@@ -41,6 +41,13 @@ internal sealed class PdfCryptFilter
     public byte[]? FileKey { get; }
 
     public bool IsUsable => Method == PdfCryptMethod.Identity || FileKey is not null;
+
+    public bool HasInvalidAesKeyLength => Method switch
+    {
+        PdfCryptMethod.AesV2 => FileKey is { Length: not 16 },
+        PdfCryptMethod.AesV3 => FileKey is { Length: not 32 },
+        _ => false,
+    };
 }
 
 /// <summary>
@@ -313,6 +320,12 @@ internal sealed class PdfDecryptor
 
     private byte[] Transform(PdfCryptFilter filter, byte[] data, int objectNumber, int generation)
     {
+        if (filter.HasInvalidAesKeyLength)
+        {
+            Malformed("An AES crypt filter's file key has the wrong length for its method. The object data was dropped.");
+            return [];
+        }
+
         _budget.ChargeWork(data.Length / 64 + 1);
 
         return filter.Method switch

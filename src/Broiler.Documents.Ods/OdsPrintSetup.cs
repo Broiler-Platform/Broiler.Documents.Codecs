@@ -39,9 +39,13 @@ internal sealed class OdsPrintSetup
 
     private readonly Dictionary<string, XElement> _masters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, XElement> _layouts = new(StringComparer.Ordinal);
+    private readonly int _maxGroupDepth;
 
-    public OdsPrintSetup(XElement? shared, XElement? content)
+    public bool DepthLimitExceeded { get; private set; }
+
+    public OdsPrintSetup(XElement? shared, XElement? content, int maxGroupDepth = DocumentLimits.DefaultMaxGroupDepth)
     {
+        _maxGroupDepth = Math.Max(1, maxGroupDepth);
         foreach (XElement? root in new[] { shared, content })
         {
             if (root is null)
@@ -128,7 +132,7 @@ internal sealed class OdsPrintSetup
     /// <c>style:header</c>. Several areas share each line, set at a centred
     /// tab in the middle and a right tab at the right edge.
     /// </summary>
-    private static IReadOnlyList<RichTextParagraph> Band(XElement? band, double width, string sheetName, string? title)
+    private IReadOnlyList<RichTextParagraph> Band(XElement? band, double width, string sheetName, string? title)
     {
         if (band is null || (string?)band.Attribute(OdsNamespaces.Style + "display") == "false")
             return [];
@@ -194,7 +198,7 @@ internal sealed class OdsPrintSetup
     /// the sheet's name, the page's number and the page count worked out on
     /// each page, and the text the document saved for the others.
     /// </summary>
-    private static List<(string Text, InlineStyle Style)> Runs(XElement paragraph, string sheetName, string? title)
+    private List<(string Text, InlineStyle Style)> Runs(XElement paragraph, string sheetName, string? title)
     {
         var runs = new List<(string Text, InlineStyle Style)>();
         var text = new StringBuilder();
@@ -206,7 +210,7 @@ internal sealed class OdsPrintSetup
             text.Clear();
         }
 
-        void Walk(XElement element)
+        void Walk(XElement element, int depth)
         {
             foreach (XNode node in element.Nodes())
             {
@@ -219,9 +223,15 @@ internal sealed class OdsPrintSetup
                 if (node is not XElement child)
                     continue;
 
+                if (depth >= _maxGroupDepth)
+                {
+                    DepthLimitExceeded = true;
+                    continue;
+                }
+
                 if (child.Name.Namespace != OdsNamespaces.Text)
                 {
-                    Walk(child);
+                    Walk(child, depth + 1);
                     continue;
                 }
 
@@ -251,13 +261,13 @@ internal sealed class OdsPrintSetup
                         text.Append(' ');
                         break;
                     default:
-                        Walk(child);
+                        Walk(child, depth + 1);
                         break;
                 }
             }
         }
 
-        Walk(paragraph);
+        Walk(paragraph, 0);
         Flush();
         return runs;
     }

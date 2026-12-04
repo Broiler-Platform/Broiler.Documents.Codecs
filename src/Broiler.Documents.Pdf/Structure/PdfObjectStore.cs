@@ -66,6 +66,7 @@ internal sealed class PdfObjectStore
     private readonly PdfFilterPipeline _pipeline;
     private readonly PdfFeatureTally _features = new();
     private readonly Dictionary<int, PdfXrefEntry> _entries = [];
+    private readonly HashSet<int> _freeObjects = [];
     private readonly Dictionary<int, PdfObject> _cache = [];
     private readonly HashSet<int> _resolving = [];
     private readonly Dictionary<int, Dictionary<int, int>> _objectStreamIndex = [];
@@ -227,10 +228,11 @@ internal sealed class PdfObjectStore
                 // Never out of an object stream. The format forbids storing it in
                 // one (§7.5.7), and one could not be read before the key it
                 // describes was known.
-                if (!_entries.TryGetValue(reference.ObjectNumber, out PdfXrefEntry entry) || entry.IsInObjectStream)
+                if (!TryGetEntry(reference, out PdfXrefEntry entry) || entry.IsInObjectStream)
                     return null;
 
-                return TryResolveObjectPosition(entry.Offset, out _, out _, out PdfObject? value)
+                return TryResolveObjectPosition(entry.Offset, out _, out _, out PdfObject? value,
+                    reference.ObjectNumber, reference.Generation)
                     ? value as PdfDictionary
                     : null;
 
@@ -253,7 +255,7 @@ internal sealed class PdfObjectStore
             // object streams among them are expanded now that they can be read.
             ExpandObjectStreams();
         }
-        else if (!HasUsableRoot(_trailers))
+        else if (!RootIsKnownAbsent() && !HasUsableRoot(_trailers))
         {
             RecoverByScanning();
         }
@@ -338,18 +340,20 @@ internal sealed class PdfObjectStore
     // Reads one section: either a classic "xref" table or a cross-reference stream.
     private PdfDictionary? ReadXrefSection(long offset)
     {
-        int position = ToBufferOffset(offset);
-        if (position < 0)
+        bool anyInRange = false;
+        foreach (int position in CandidatePositions(offset))
+        {
+            anyInRange = true;
+            var lexer = new PdfLexer(_data, _budget, position);
+            if (lexer.PeekToken().IsKeyword("xref"))
+                return ReadClassicXref(lexer);
+        }
+
+        if (!anyInRange)
         {
             _diagnostics.Warning(PdfDiagnosticCodes.XrefMalformed, "A cross-reference offset pointed outside the file.");
             return null;
         }
-
-        var lexer = new PdfLexer(_data, _budget.Limits, position);
-        PdfToken token = lexer.PeekToken();
-
-        if (token.IsKeyword("xref"))
-            return ReadClassicXref(lexer);
 
         // Otherwise it must be "n g obj" introducing a cross-reference stream.
         if (!TryResolveObjectPosition(offset, out _, out _, out PdfObject? candidate) || candidate is not PdfStream stream)
@@ -404,11 +408,10 @@ internal sealed class PdfObjectStore
                 if (objectNumber > int.MaxValue)
                     break;
 
-                // 'f' marks a free entry: the object number is unused in this revision.
-                if (kindToken.IsKeyword("f"))
-                    continue;
-
-                AddEntry((int)objectNumber, PdfXrefEntry.Direct((long)offsetToken.Number, (int)generationToken.Number));
+                // A free entry prevents an earlier revision from supplying the object.
+                AddEntry((int)objectNumber, kindToken.IsKeyword("f")
+                    ? null
+                    : PdfXrefEntry.Direct((long)offsetToken.Number, (int)generationToken.Number));
                 _budget.ChargeWork(2);
             }
         }
@@ -427,9 +430,8 @@ internal sealed class PdfObjectStore
             return null;
         }
 
-        // A hybrid-reference file keeps entries the classic table cannot express in
-        // a companion stream. Those entries are loaded first so they win the
-        // first-seen-wins merge, which is what an xref-stream-aware reader must do.
+        // In a hybrid revision the companion stream fills slots absent from the
+        // table. It is read before Prev so it takes precedence over earlier revisions.
         if (ReadOffsetEntry(trailer, "XRefStm") is { } hybrid)
         {
             int position = ToBufferOffset(hybrid);
@@ -513,6 +515,9 @@ internal sealed class PdfObjectStore
 
                 switch (type)
                 {
+                    case 0:
+                        AddEntry((int)objectNumber, null);
+                        break;
                     case 1:
                         AddEntry((int)objectNumber, PdfXrefEntry.Direct(second, (int)Math.Clamp(third, 0, ushort.MaxValue)));
                         break;
@@ -521,7 +526,7 @@ internal sealed class PdfObjectStore
                             AddEntry((int)objectNumber, PdfXrefEntry.Compressed((int)second, (int)third));
                         break;
                     default:
-                        // Type 0 is a free entry; any other type is reserved and skipped.
+                        // Other types are reserved and skipped.
                         break;
                 }
             }
@@ -562,16 +567,24 @@ internal sealed class PdfObjectStore
         return value;
     }
 
-    private void AddEntry(int objectNumber, PdfXrefEntry entry)
+    private void AddEntry(int objectNumber, PdfXrefEntry? entry)
     {
         // First seen wins: the walk starts at the newest revision, so an earlier
         // revision can never displace a later definition of the same object.
-        if (_entries.ContainsKey(objectNumber))
+        if (objectNumber == 0 || _entries.ContainsKey(objectNumber) || _freeObjects.Contains(objectNumber))
             return;
-        if (_entries.Count >= _budget.Limits.MaxObjectCount)
+        if (_entries.Count + _freeObjects.Count >= _budget.Limits.MaxObjectCount)
             throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxObjectCount), _budget.Limits.MaxObjectCount);
-        _entries[objectNumber] = entry;
+        if (entry is PdfXrefEntry live)
+            _entries.Add(objectNumber, live);
+        else
+            _freeObjects.Add(objectNumber);
     }
+
+    private bool RootIsKnownAbsent() =>
+        Trailer["Root"] is PdfReference root &&
+        (_freeObjects.Contains(root.ObjectNumber) ||
+         (_entries.TryGetValue(root.ObjectNumber, out PdfXrefEntry entry) && entry.Generation != root.Generation));
 
     private bool HasUsableRoot(List<PdfDictionary> trailers)
     {
@@ -630,11 +643,13 @@ internal sealed class PdfObjectStore
                 continue;
 
             _budget.ChargeWork(4);
+            found++;
 
             // Later definitions win here: without a cross-reference chain, file
-            // order is the only revision signal available.
-            _entries[objectNumber] = PdfXrefEntry.Direct(headerStart + _headerOffset, generation);
-            found++;
+            // order is the only revision signal available for objects not known to be free.
+            // Store header-relative offset so CandidatePositions resolves directly to headerStart.
+            if (!_freeObjects.Contains(objectNumber))
+                _entries[objectNumber] = PdfXrefEntry.Direct(headerStart - _headerOffset, generation);
         }
     }
 
@@ -666,7 +681,7 @@ internal sealed class PdfObjectStore
         int index = 0;
         foreach (int member in offsets!.Keys)
         {
-            if (!_entries.ContainsKey(member))
+            if (!_entries.ContainsKey(member) && !_freeObjects.Contains(member))
                 _entries[member] = PdfXrefEntry.Compressed(containerNumber, index);
             index++;
         }
@@ -729,7 +744,7 @@ internal sealed class PdfObjectStore
             if (!MatchesAscii(i, "trailer"))
                 continue;
 
-            var lexer = new PdfLexer(_data, _budget.Limits, i + 7);
+            var lexer = new PdfLexer(_data, _budget, i + 7);
             var parser = new PdfObjectParser(lexer, _budget);
             if (parser.ParseObject() is PdfDictionary trailer && trailer.ContainsKey("Root"))
             {
@@ -851,7 +866,9 @@ internal sealed class PdfObjectStore
                 return null;
             }
 
-            value = GetObject(reference.ObjectNumber);
+            value = TryGetEntry(reference, out PdfXrefEntry entry)
+                ? GetObject(reference.ObjectNumber, entry)
+                : null;
         }
 
         return value is PdfNull ? null : value;
@@ -862,13 +879,16 @@ internal sealed class PdfObjectStore
     // into loading, so only direct values are honoured.
     private PdfObject? ResolveDirect(PdfObject? value) => value is PdfReference or PdfNull ? null : value;
 
-    public PdfObject? GetObject(int objectNumber)
+    private bool TryGetEntry(PdfReference reference, out PdfXrefEntry entry) =>
+        _entries.TryGetValue(reference.ObjectNumber, out entry) && entry.Generation == reference.Generation;
+
+    public PdfObject? GetObject(int objectNumber) =>
+        _entries.TryGetValue(objectNumber, out PdfXrefEntry entry) ? GetObject(objectNumber, entry) : null;
+
+    private PdfObject? GetObject(int objectNumber, PdfXrefEntry entry)
     {
         if (_cache.TryGetValue(objectNumber, out PdfObject? cached))
             return cached is PdfNull ? null : cached;
-
-        if (!_entries.TryGetValue(objectNumber, out PdfXrefEntry entry))
-            return null;
 
         if (!_resolving.Add(objectNumber))
         {
@@ -879,6 +899,8 @@ internal sealed class PdfObjectStore
         try
         {
             _budget.ThrowIfCancelled();
+            if (_resolving.Count > _budget.Limits.MaxNestingDepth)
+                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxNestingDepth), _budget.Limits.MaxNestingDepth);
             _budget.ChargeObject();
 
             PdfObject? loaded = entry.IsInObjectStream
@@ -896,31 +918,17 @@ internal sealed class PdfObjectStore
 
     private PdfObject? LoadDirect(int objectNumber, PdfXrefEntry entry)
     {
-        if (!TryResolveObjectPosition(entry.Offset, out int foundNumber, out int generation, out PdfObject? value))
+        if (!TryResolveObjectPosition(entry.Offset, out _, out _, out PdfObject? value, objectNumber, entry.Generation))
         {
-            _diagnostics.Warning(PdfDiagnosticCodes.ObjectMalformed, "An indirect object header could not be parsed.");
+            _diagnostics.Warning(PdfDiagnosticCodes.ObjectMalformed, "An indirect object header did not match its cross-reference entry.");
             return null;
         }
 
-        if (foundNumber != objectNumber)
-        {
-            // The offset points at the wrong object: a broken but repairable file.
-            // Trust the header, not the table, and report it once.
-            _diagnostics.Warning(
-                PdfDiagnosticCodes.XrefMalformed,
-                "A cross-reference entry pointed at a different object number than it declared.");
-        }
-
         // In an encrypted file everything stored directly is ciphertext except
-        // the encryption dictionary, and its key is the one its own header
-        // states - the header being what the table was just overruled by. An
-        // object inside an object stream never arrives here: it was decrypted
-        // with its container.
-        if (_decryptor is not null && value is not null &&
-            objectNumber != _encryptionObject && foundNumber != _encryptionObject)
-        {
-            value = _decryptor.Decrypt(value, foundNumber, generation);
-        }
+        // the encryption dictionary. An object inside an object stream was
+        // already decrypted with its container.
+        if (_decryptor is not null && value is not null && objectNumber != _encryptionObject)
+            value = _decryptor.Decrypt(value, objectNumber, entry.Generation);
 
         return value;
     }
@@ -942,7 +950,7 @@ internal sealed class PdfObjectStore
             return null;
         }
 
-        var lexer = new PdfLexer(payload!, _budget.Limits, offset);
+        var lexer = new PdfLexer(payload!, _budget, offset);
         var parser = new PdfObjectParser(lexer, _budget);
         PdfObject value = parser.ParseObject();
         if (parser.LastObjectWasMalformed)
@@ -983,7 +991,7 @@ internal sealed class PdfObjectStore
         }
 
         offsets = new Dictionary<int, int>(count);
-        var headerLexer = new PdfLexer(payload, _budget.Limits, 0, first);
+        var headerLexer = new PdfLexer(payload, _budget, 0, first);
         for (int i = 0; i < count; i++)
         {
             PdfToken numberToken = headerLexer.ReadToken();
@@ -1006,13 +1014,15 @@ internal sealed class PdfObjectStore
     }
 
     /// <summary>Parses <c>n g obj … endobj</c> at a byte offset.</summary>
-    private bool TryReadIndirectObjectAt(int position, out int objectNumber, out int generation, out PdfObject? value)
+    private bool TryReadIndirectObjectAt(
+        int position, out int objectNumber, out int generation, out PdfObject? value,
+        int? expectedNumber = null, int? expectedGeneration = null)
     {
         objectNumber = 0;
         generation = 0;
         value = null;
 
-        var lexer = new PdfLexer(_data, _budget.Limits, position);
+        var lexer = new PdfLexer(_data, _budget, position);
         PdfToken numberToken = lexer.ReadToken();
         PdfToken generationToken = lexer.ReadToken();
         PdfToken objToken = lexer.ReadToken();
@@ -1020,6 +1030,10 @@ internal sealed class PdfObjectStore
         if (numberToken.Type != PdfTokenType.Integer ||
             generationToken.Type != PdfTokenType.Integer ||
             !objToken.IsKeyword("obj"))
+            return false;
+
+        if ((expectedNumber is int number && numberToken.Number != number) ||
+            (expectedGeneration is int revision && generationToken.Number != revision))
             return false;
 
         objectNumber = (int)Math.Clamp(numberToken.Number, 0, int.MaxValue);
@@ -1063,11 +1077,13 @@ internal sealed class PdfObjectStore
 
         if (length < 0 || !EndstreamFollows(start + length))
         {
-            // A wrong or indirect-and-broken /Length is common. Scanning forward for
-            // "endstream" is bounded by the remaining buffer, so it terminates.
-            int found = IndexOfAscii(start, "endstream");
+            // Recover a wrong /Length within the same limit as a declared stream.
+            int found = FindEndstream(start);
             if (found < 0)
             {
+                if (available > _budget.Limits.MaxSingleStreamBytes)
+                    throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxSingleStreamBytes), _budget.Limits.MaxSingleStreamBytes);
+
                 _diagnostics.Warning(PdfDiagnosticCodes.ObjectMalformed, "A stream had no endstream keyword; it was truncated at the end of the file.");
                 length = available;
             }
@@ -1088,9 +1104,9 @@ internal sealed class PdfObjectStore
         if (length > _budget.Limits.MaxSingleStreamBytes)
             throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxSingleStreamBytes), _budget.Limits.MaxSingleStreamBytes);
 
+        _budget.ChargeWork(length / 64 + 1);
         var raw = new byte[length];
         Array.Copy(_data, start, raw, 0, length);
-        _budget.ChargeWork(length / 64 + 1);
         lexer.Position = Math.Min(_data.Length, start + length);
         return new PdfStream(dictionary, raw);
     }
@@ -1144,11 +1160,13 @@ internal sealed class PdfObjectStore
         long offset,
         out int objectNumber,
         out int generation,
-        out PdfObject? value)
+        out PdfObject? value,
+        int? expectedNumber = null,
+        int? expectedGeneration = null)
     {
         foreach (int position in CandidatePositions(offset))
         {
-            if (TryReadIndirectObjectAt(position, out objectNumber, out generation, out value))
+            if (TryReadIndirectObjectAt(position, out objectNumber, out generation, out value, expectedNumber, expectedGeneration))
                 return true;
         }
 
@@ -1179,7 +1197,7 @@ internal sealed class PdfObjectStore
                     candidate = j;
             }
 
-            var lexer = new PdfLexer(_data, _budget.Limits, candidate + 9);
+            var lexer = new PdfLexer(_data, _budget, candidate + 9);
             PdfToken token = lexer.ReadToken();
             return token.Type == PdfTokenType.Integer ? (long)token.Number : -1;
         }
@@ -1216,12 +1234,23 @@ internal sealed class PdfObjectStore
         return true;
     }
 
-    private int IndexOfAscii(int start, string text)
+    private int FindEndstream(int start)
     {
-        for (int i = Math.Max(0, start); i + text.Length <= _data.Length; i++)
+        const int ChunkSize = 4096;
+        ReadOnlySpan<byte> marker = "endstream"u8;
+        int payloadEnd = start + (int)Math.Min(_budget.Limits.MaxSingleStreamBytes, _data.Length - start);
+        int markerEnd = payloadEnd + Math.Min(2, _data.Length - payloadEnd);
+        int lastCandidate = Math.Min(markerEnd, _data.Length - marker.Length);
+
+        for (int offset = start; offset <= lastCandidate;)
         {
-            if (MatchesAscii(i, text))
-                return i;
+            int candidates = Math.Min(ChunkSize, lastCandidate - offset + 1);
+            _budget.ThrowIfCancelled();
+            _budget.ChargeWork((candidates + 63) / 64);
+            int match = _data.AsSpan(offset, candidates + marker.Length - 1).IndexOf(marker);
+            if (match >= 0)
+                return offset + match;
+            offset += candidates;
         }
 
         return -1;

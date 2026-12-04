@@ -76,9 +76,14 @@ internal sealed class IccTransform : PdfColorTransform
     /// Builds the conversion a profile describes for an intent, or declines
     /// with the construct that stopped it.
     /// </summary>
-    public static PdfColorTransform? TryCreate(IccProfile profile, PdfRenderingIntent intent, out string? declined)
+    public static PdfColorTransform? TryCreate(
+        IccProfile profile,
+        PdfRenderingIntent intent,
+        out string? declined,
+        System.Threading.CancellationToken cancellation = default)
     {
         declined = null;
+        cancellation.ThrowIfCancellationRequested();
         string preferred = intent switch
         {
             PdfRenderingIntent.Perceptual => "A2B0",
@@ -88,10 +93,11 @@ internal sealed class IccTransform : PdfColorTransform
 
         foreach (string signature in (string[])[preferred, "A2B0"])
         {
+            cancellation.ThrowIfCancellationRequested();
             if (!profile.TryTag(signature, out ReadOnlySpan<byte> tag))
                 continue;
 
-            if (!IccLut.TryRead(tag, profile.LabConnection, out IccLut? lut, out declined))
+            if (!IccLut.TryRead(tag, profile.LabConnection, out IccLut? lut, out declined, cancellation))
                 return null;
 
             if (lut!.Inputs != profile.Components)

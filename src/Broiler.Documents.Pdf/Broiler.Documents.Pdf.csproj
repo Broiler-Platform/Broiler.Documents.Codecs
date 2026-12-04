@@ -29,4 +29,8 @@
     <PackageReference Include="Broiler.Documents" />
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Packaging\BoundedStreamReader.cs" Link="Packaging\BoundedStreamReader.cs" />
+    <Compile Include="..\Shared\Text\Windows1252.cs" Link="Text\Windows1252.cs" />
+  </ItemGroup>
 </Project>

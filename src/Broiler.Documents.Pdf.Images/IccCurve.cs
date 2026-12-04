@@ -100,11 +100,7 @@ internal sealed class IccCurve
             return true;
         }
 
-        var samples = new double[count];
-        for (int i = 0; i < count; i++)
-            samples[i] = BinaryPrimitives.ReadUInt16BigEndian(data[(12 + (i * 2))..]) / 65535.0;
-
-        curve = FromSamples(samples);
+        curve = FromSampledBytes(data.Slice(12, (int)count * 2), (int)count, wide: true);
         return true;
     }
 
@@ -118,6 +114,31 @@ internal sealed class IccCurve
         int index = Math.Min((int)position, samples.Length - 2);
         return samples[index] + ((samples[index + 1] - samples[index]) * (position - index));
     });
+
+    /// <summary>
+    /// Evaluates an evenly-spaced 8-bit or 16-bit big-endian sampled curve directly
+    /// into the 4,097-entry table without staging an intermediate <see cref="double"/> array.
+    /// </summary>
+    public static IccCurve FromSampledBytes(ReadOnlySpan<byte> samples, int count, bool wide)
+    {
+        var table = new double[Intervals + 1];
+        int last = count - 1;
+        for (int i = 0; i <= Intervals; i++)
+        {
+            double position = ((double)i / Intervals) * last;
+            int index = Math.Min((int)position, count - 2);
+            double s0 = wide
+                ? BinaryPrimitives.ReadUInt16BigEndian(samples[(index * 2)..]) / 65535.0
+                : samples[index] / 255.0;
+            double s1 = wide
+                ? BinaryPrimitives.ReadUInt16BigEndian(samples[((index + 1) * 2)..]) / 65535.0
+                : samples[index + 1] / 255.0;
+            double y = s0 + ((s1 - s0) * (position - index));
+            table[i] = double.IsFinite(y) ? Math.Clamp(y, 0, 1) : 0;
+        }
+
+        return new IccCurve(table);
+    }
 
     private static bool TryReadParametric(ReadOnlySpan<byte> data, out IccCurve? curve, out int length, out string? declined)
     {

@@ -176,16 +176,10 @@ public sealed class PdfRasterPageWriter : IBPageDocumentWriter
         return header;
     }
 
-    private static string Number(double value) => Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);
+    private static string Number(double value) => PdfSyntaxPrimitives.FormatNumber(value);
 
     /// <summary>A PDF text string: UTF-16BE with its byte order mark, written in hex so no character needs escaping.</summary>
-    private static string TextString(string? text)
-    {
-        var hex = new StringBuilder("<FEFF");
-        foreach (char c in text ?? string.Empty)
-            hex.Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
-        return hex.Append('>').ToString();
-    }
+    private static string TextString(string? text) => PdfSyntaxPrimitives.FormatHexUtf16TextString(text);
 
     /// <summary>Objects, their offsets, and the cross-reference table, over a stream that need not seek.</summary>
     private sealed class PdfFileWriter(Stream output)
@@ -200,8 +194,12 @@ public sealed class PdfRasterPageWriter : IBPageDocumentWriter
 
         public int Allocate() => NextObject++;
 
+        private const long MaxClassicXrefOffset = 9_999_999_999L;
+
         public void BeginObject(int number)
         {
+            if (Position > MaxClassicXrefOffset)
+                throw new InvalidOperationException("The raster PDF spool exceeded the 10-digit classic cross-reference byte-offset limit.");
             _offsets[number] = Position;
             WriteAscii($"{number} 0 obj\n");
         }
@@ -216,6 +214,9 @@ public sealed class PdfRasterPageWriter : IBPageDocumentWriter
         {
             int size = NextObject;
             long xref = Position;
+            if (xref > MaxClassicXrefOffset)
+                throw new InvalidOperationException("The raster PDF spool exceeded the 10-digit classic cross-reference byte-offset limit.");
+
             var table = new StringBuilder();
             table.Append(CultureInfo.InvariantCulture, $"xref\n0 {size}\n0000000000 65535 f \n");
             for (int number = 1; number < size; number++)
@@ -224,6 +225,8 @@ public sealed class PdfRasterPageWriter : IBPageDocumentWriter
                 // entry pointing at offset zero would hide it.
                 if (!_offsets.TryGetValue(number, out long offset))
                     throw new InvalidOperationException($"PDF object {number} was allocated but never written.");
+                if (offset > MaxClassicXrefOffset)
+                    throw new InvalidOperationException("The raster PDF spool exceeded the 10-digit classic cross-reference byte-offset limit.");
                 table.Append(CultureInfo.InvariantCulture, $"{offset:D10} 00000 n \n");
             }
 

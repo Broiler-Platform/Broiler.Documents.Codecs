@@ -38,7 +38,8 @@ internal static class DocxReader
             if (documentXml is null)
                 return new DocumentReadResult(RichTextDocument.Empty, diagnostics, DocumentResultStatus.Rejected);
 
-            DocxCoreBindings.Apply(documentXml, archive, options.Limits);
+            var fieldBudget = new DocxTextExpansionBudget(options.Limits.MaxDocumentBytes, diagnostics);
+            DocxCoreBindings.Apply(documentXml, archive, options.Limits, fieldBudget, diagnostics);
 
             string baseDirectory = DocxPackage.BasePartDirectory(documentPart);
             DocxRelationships documentRelationships = DocxPackage.ReadRelationships(
@@ -63,12 +64,13 @@ internal static class DocxReader
             var resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
             var images = new DocxImageLoader(archive, options.Limits, resources, styles.Theme);
             var reported = new HashSet<string>(StringComparer.Ordinal);
+            var paragraphBudget = new DocxParagraphBudget(options.Limits.MaxParagraphCount);
             // Read before the content, not after it: an anchor states which frame
             // its offsets are measured from, and converting one to the column the
             // model anchors against needs the margins first. The sections come
             // first of all, because a section's properties follow its content.
             DocxSettings settings = ReadSettings(archive, documentRelationships, baseDirectory, options.Limits, diagnostics);
-            DocxDocumentVariables.Apply(documentXml, settings.Root, options.Limits);
+            DocxDocumentVariables.Apply(documentXml, settings.Root, options.Limits, fieldBudget);
             bool gutterAtTop = settings.Root?.Element(DocxNamespaces.Wordprocessing + "gutterAtTop") is XElement atTop && ReadOnOff(atTop);
             DocxSections sections = DocxSections.Read(documentXml.Root?.Element(DocxNamespaces.Wordprocessing + "body"), gutterAtTop);
             PageGeometry? page = ReadPageGeometry(documentXml, sections, diagnostics, gutterAtTop);
@@ -91,6 +93,7 @@ internal static class DocxReader
                 styles,
                 images,
                 options.Limits,
+                paragraphBudget,
                 diagnostics,
                 reported,
                 page,
@@ -106,6 +109,7 @@ internal static class DocxReader
                 styles,
                 images,
                 options.Limits,
+                paragraphBudget,
                 diagnostics,
                 reported,
                 page,
@@ -144,12 +148,13 @@ internal static class DocxReader
                 settings.DisplayBackgroundShape,
                 ReportBackground,
                 fill => images.ReadFillPicture(fill, documentRelationships, ReportBackground)));
+            DocumentMetadata metadata = DocxMetadata.Read(archive, options.Limits, diagnostics);
             return new DocumentReadResult(
                 document,
                 diagnostics,
                 DocumentReadResult.StatusFrom(diagnostics),
                 resources.Build(),
-                DocxMetadata.Read(archive, options.Limits, diagnostics));
+                metadata);
         }
         catch (InvalidDataException ex)
         {
@@ -174,6 +179,7 @@ internal static class DocxReader
         DocxStyles styles,
         DocxImageLoader images,
         DocumentLimits limits,
+        DocxParagraphBudget paragraphBudget,
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> reported,
         PageGeometry? page,
@@ -191,7 +197,7 @@ internal static class DocxReader
             return RichTextDocument.Empty;
         }
 
-        var builder = new DocxDocumentBuilder(limits, diagnostics, reported)
+        var builder = new DocxDocumentBuilder(limits, diagnostics, reported, paragraphBudget)
         {
             WordCompatibilityMode = compatibilityMode,
             SplitPgBreakAndParaMark = splitPgBreakAndParaMark,
@@ -220,13 +226,10 @@ internal static class DocxReader
         int depth)
     {
         DocxDocumentBuilder builder = context.Builder;
-        if (depth > builder.Limits.MaxGroupDepth)
-        {
-            builder.AddDiagnosticOnce(
-                "docx.limit.depth",
-                "DOCX block nesting exceeded MaxGroupDepth; the deepest content was skipped.");
+        if (!AdmitGroupDepth(builder, depth))
             return;
-        }
+        if (depth != context.GroupDepth)
+            context = context with { GroupDepth = depth };
 
         foreach (XElement element in elements)
         {
@@ -311,6 +314,17 @@ internal static class DocxReader
         FlushPendingDropCap(context);
     }
 
+    internal static bool AdmitGroupDepth(DocxDocumentBuilder builder, int depth)
+    {
+        if (depth <= builder.Limits.MaxGroupDepth)
+            return true;
+
+        builder.AddDiagnosticOnce(
+            "docx.limit.depth",
+            "DOCX group nesting exceeded MaxGroupDepth. The deepest content was skipped.");
+        return false;
+    }
+
     /// <summary>
     /// Reads an <c>mc:AlternateContent</c> block: the first <c>mc:Choice</c> the
     /// reader understands, falling back to <c>mc:Fallback</c> (<see cref="DocxAlternateContent.Branch"/>). Only one branch may contribute, or the
@@ -376,6 +390,7 @@ internal static class DocxReader
         DocxStyles styles,
         DocxImageLoader images,
         DocumentLimits limits,
+        DocxParagraphBudget paragraphBudget,
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> reported,
         PageGeometry? page,
@@ -391,8 +406,34 @@ internal static class DocxReader
         IReadOnlyList<XElement> sections = DocxSections.Properties(body);
         var parts = new Dictionary<(string Id, bool IsHeader, PageGeometry? Page), (IReadOnlyList<RichTextParagraph> Paragraphs, IReadOnlyList<DocumentShape> Shapes, IReadOnlyList<DocumentTable> Tables)?>();
         var contents = new List<RunningContent>(sections.Count);
+        var inherited = new XElement?[6];
+        var seenInSection = new bool[6];
+        static int SlotIndex(bool isHeader, PageSelection selection) =>
+            (isHeader ? 0 : 3) + selection switch
+            {
+                PageSelection.First => 1,
+                PageSelection.Even => 2,
+                _ => 0,
+            };
+
         for (int index = 0; index < sections.Count; index++)
         {
+            Array.Clear(seenInSection);
+            bool hasOwnRunningReference = false;
+            foreach (XElement element in sections[index].Elements())
+            {
+                bool isHeader = element.Name == DocxNamespaces.Wordprocessing + "headerReference";
+                if (!isHeader && element.Name != DocxNamespaces.Wordprocessing + "footerReference")
+                    continue;
+                hasOwnRunningReference = true;
+                int slot = SlotIndex(isHeader, SelectionFor((string?)element.Attribute(DocxNamespaces.Wordprocessing + "type")));
+                if (!seenInSection[slot])
+                {
+                    seenInSection[slot] = true;
+                    inherited[slot] = element;
+                }
+            }
+
             // w:titlePg is what makes a `first` reference mean anything, and it is
             // also what makes a band the first page does not name empty there rather
             // than the default one. Read before the references, because a first-page
@@ -410,11 +451,9 @@ internal static class DocxReader
             // header and footer). The first section keeps Word's reading, a
             // first page with no bands.
             if (differentFirstPage && index > 0 &&
-                !sections[index].Elements().Any(element =>
-                    element.Name == DocxNamespaces.Wordprocessing + "headerReference" ||
-                    element.Name == DocxNamespaces.Wordprocessing + "footerReference") &&
-                !ContinuedReferences(sections, index).Any(reference =>
-                    SelectionFor((string?)reference.Attribute(DocxNamespaces.Wordprocessing + "type")) == PageSelection.First))
+                !hasOwnRunningReference &&
+                inherited[1] is null &&
+                inherited[4] is null)
             {
                 differentFirstPage = false;
             }
@@ -427,8 +466,10 @@ internal static class DocxReader
             // landscape page put it 108 points right and 130 points up.
             PageGeometry? sectionPage = DocxSections.ReadPage(sections[index], gutterAtTop) ?? page;
 
-            foreach (XElement reference in ContinuedReferences(sections, index))
+            for (int slot = 0; slot < inherited.Length; slot++)
             {
+                if (inherited[slot] is not XElement reference)
+                    continue;
                 bool isHeader = reference.Name == DocxNamespaces.Wordprocessing + "headerReference";
                 PageSelection selection = SelectionFor((string?)reference.Attribute(DocxNamespaces.Wordprocessing + "type"));
                 if (selection == PageSelection.First && !differentFirstPage)
@@ -471,7 +512,7 @@ internal static class DocxReader
                 if (!parts.TryGetValue((relationshipId, isHeader, sectionPage), out var part))
                 {
                     part = ReadPart(
-                        archive, relationship.Target, numbering, styles, images, limits, diagnostics, reported,
+                        archive, relationship.Target, numbering, styles, images, limits, paragraphBudget, diagnostics, reported,
                         isHeader ? RunningBand.Header : RunningBand.Footer,
                         sectionPage,
                         compatibilityMode,
@@ -548,12 +589,8 @@ internal static class DocxReader
             if (double.TryParse((string?)border.Attribute(w + "sz"), NumberStyles.Float, CultureInfo.InvariantCulture, out double eighths))
                 strokeWidth = Math.Max(strokeWidth, eighths / 8d);
 
-            string? hex = (string?)border.Attribute(w + "color");
-            if (hex is { Length: 6 } && hex != "auto" &&
-                int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
-            {
-                color = new BColor((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
-            }
+            if (DocxValueReader.TryParseHexColor((string?)border.Attribute(w + "color"), out BColor parsedColor))
+                color = parsedColor;
         }
 
         if (space.Count == 0)
@@ -831,6 +868,7 @@ internal static class DocxReader
         DocxStyles styles,
         DocxImageLoader images,
         DocumentLimits limits,
+        DocxParagraphBudget paragraphBudget,
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> reported,
         RunningBand band,
@@ -858,7 +896,7 @@ internal static class DocxReader
             limits,
             diagnostics);
 
-        var builder = new DocxDocumentBuilder(limits, diagnostics, reported)
+        var builder = new DocxDocumentBuilder(limits, diagnostics, reported, paragraphBudget)
         {
             WordCompatibilityMode = compatibilityMode,
             SplitPgBreakAndParaMark = splitPgBreakAndParaMark,
@@ -1236,6 +1274,9 @@ internal static class DocxReader
         DocxReadContext context,
         InlineStyle style)
     {
+        if (!AdmitGroupDepth(context.Builder, context.GroupDepth))
+            return;
+
         foreach (XElement element in elements)
         {
             if (element.Name == DocxNamespaces.Wordprocessing + "pPr")
@@ -1261,13 +1302,13 @@ internal static class DocxReader
             if (element.Name == DocxNamespaces.Wordprocessing + "hyperlink")
             {
                 InlineStyle hyperlinkStyle = ApplyHyperlinkStyle(element, context.Relationships, style, context.Builder);
-                ReadParagraphChildren(element.Elements(), context, hyperlinkStyle);
+                ReadParagraphChildren(element.Elements(), context.ForNestedGroup(), hyperlinkStyle);
                 continue;
             }
 
             if (DocxRevisions.Of(element) is TextRevision revision)
             {
-                ReadParagraphChildren(element.Elements(), context, style with { Revision = revision });
+                ReadParagraphChildren(element.Elements(), context.ForNestedGroup(), style with { Revision = revision });
                 continue;
             }
 
@@ -1276,7 +1317,7 @@ internal static class DocxReader
                 XElement? rubyBase = element.Element(DocxNamespaces.Wordprocessing + "rubyBase");
                 if (rubyBase is not null)
                 {
-                    ReadParagraphChildren(rubyBase.Elements(), context, style);
+                    ReadParagraphChildren(rubyBase.Elements(), context.ForNestedGroup(), style);
                     context.Builder.AddDiagnosticOnce("docx.ruby", "Phonetic guide ruby text was omitted; base text was retained.");
                 }
                 continue;
@@ -1286,7 +1327,7 @@ internal static class DocxReader
             {
                 XElement? content = element.Element(DocxNamespaces.Wordprocessing + "sdtContent");
                 if (content is not null)
-                    ReadParagraphChildren(content.Elements(), context, style);
+                    ReadParagraphChildren(content.Elements(), context.ForNestedGroup(), style);
                 continue;
             }
 
@@ -1295,7 +1336,7 @@ internal static class DocxReader
                 DocxFields.StyleReference((string?)element.Attribute(DocxNamespaces.Wordprocessing + "instr") ?? "", context.Styles)
                     is StyleReferenceField field)
             {
-                ReadParagraphChildren(element.Elements(), context, style with { StyleReference = field });
+                ReadParagraphChildren(element.Elements(), context.ForNestedGroup(), style with { StyleReference = field });
                 continue;
             }
 
@@ -1303,14 +1344,14 @@ internal static class DocxReader
                 DocxFields.Page((string?)element.Attribute(DocxNamespaces.Wordprocessing + "instr") ?? "") is PageField page)
             {
                 if (element.Descendants(DocxNamespaces.Wordprocessing + "t").Any(t => t.Value.Length > 0))
-                    ReadParagraphChildren(element.Elements(), context, style with { PageField = page });
+                    ReadParagraphChildren(element.Elements(), context.ForNestedGroup(), style with { PageField = page });
                 else
                     context.Builder.AppendText(ListNumberer.Format(1, page.Format), style with { PageField = page });
                 continue;
             }
 
             if (element.HasElements)
-                ReadParagraphChildren(element.Elements(), context, style);
+                ReadParagraphChildren(element.Elements(), context.ForNestedGroup(), style);
         }
     }
 
@@ -1355,6 +1396,9 @@ internal static class DocxReader
         InlineStyle style)
     {
         DocxDocumentBuilder builder = context.Builder;
+        if (!AdmitGroupDepth(builder, context.GroupDepth))
+            return;
+
         DocumentNote? awaitingMark = null;
 
         // Text in the result of a field the layout works out again carries it.
@@ -1465,11 +1509,11 @@ internal static class DocxReader
                     if (runs.Count > 0)
                     {
                         foreach (XElement r in runs)
-                            ReadRun(r, context, style);
+                            ReadRun(r, context.ForNestedGroup(), style);
                     }
                     else
                     {
-                        ReadRunContent(rubyBase.Elements(), context, style);
+                        ReadRunContent(rubyBase.Elements(), context.ForNestedGroup(), style);
                     }
                     builder.AddDiagnosticOnce("docx.ruby", "Phonetic guide ruby text was omitted; base text was retained.");
                 }
@@ -1591,7 +1635,7 @@ internal static class DocxReader
             {
                 XElement? branch = DocxAlternateContent.Branch(child);
                 if (branch is not null)
-                    ReadRunContent(branch.Elements(), context, style);
+                    ReadRunContent(branch.Elements(), context.ForNestedGroup(), style);
                 continue;
             }
 
@@ -1603,7 +1647,7 @@ internal static class DocxReader
                 // it reads as its glyph and caption, as LibreOffice draws it.
                 if (child.Element(DocxNamespaces.Wordprocessing + "control") is { } control &&
                     !child.Descendants(DocxNamespaces.Vml + "imagedata").Any() &&
-                    context.Images.ReadControl(control, context.Relationships) is { } activeX)
+                    context.Images.ReadControl(control, context.Relationships, builder) is { } activeX)
                 {
                     // The glyph is drawn in the face LibreOffice falls back to for it.
                     builder.AppendText(activeX.Glyph, style with { FontFamily = "DejaVu Sans", IsFormControl = true });
@@ -1618,7 +1662,7 @@ internal static class DocxReader
                 {
                     XElement? branch = DocxAlternateContent.Branch(alt);
                     if (branch is not null)
-                        ReadRunContent(branch.Elements(), context, style);
+                        ReadRunContent(branch.Elements(), context.ForNestedGroup(), style);
                 }
                 else if (child.Descendants(DocxNamespaces.Vml + "imagedata").Any() || child.Descendants(DocxNamespaces.Vml + "shape").Any())
                     ReadPicture(child, context, style);
@@ -1668,10 +1712,15 @@ internal static class DocxReader
             return null;
         }
 
+        int storyDepth = context.GroupDepth + 1;
+        if (!AdmitGroupDepth(context.Builder, storyDepth))
+            return null;
+
         var builder = new DocxDocumentBuilder(
             context.Builder.Limits,
             context.Builder.Diagnostics,
-            context.Builder.Reported)
+            context.Builder.Reported,
+            context.Builder.ParagraphBudget)
         {
             WordCompatibilityMode = context.Builder.WordCompatibilityMode,
             SplitPgBreakAndParaMark = context.Builder.SplitPgBreakAndParaMark,
@@ -1694,7 +1743,7 @@ internal static class DocxReader
                 notes.LabelsRaised ??= IsRaisedRun(run, context.Styles);
             },
         };
-        ReadBlockContent(note.Elements(), nested, depth: 0);
+        ReadBlockContent(note.Elements(), nested, storyDepth);
 
         RichTextDocument built = builder.Build();
         if (built.Shapes.Count > 0)
@@ -1798,8 +1847,7 @@ internal static class DocxReader
         // type is looked up from the topmost ancestor rather than the document.
         string? typeId = ((string?)shape.Attribute("type"))?.TrimStart('#');
         string? on = (string?)textPath.Attribute("on") ?? (string.IsNullOrEmpty(typeId) ? null :
-            (string?)shape.AncestorsAndSelf().Last().Descendants(DocxNamespaces.Vml + "shapetype")
-                .FirstOrDefault(type => (string?)type.Attribute("id") == typeId)
+            (string?)DocxVmlShapeWalker.FindShapeType(shape, typeId)
                 ?.Element(DocxNamespaces.Vml + "textpath")?.Attribute("on"));
         string? text = (string?)textPath.Attribute("string");
         if (on is not ("t" or "true" or "1") || string.IsNullOrWhiteSpace(text))
@@ -1918,7 +1966,7 @@ internal static class DocxReader
                 new XElement(DocxNamespaces.Drawing + "ext", new XAttribute("cx", (string?)extent?.Attribute("cx") ?? "0"),
                     new XAttribute("cy", (string?)extent?.Attribute("cy") ?? "0")));
         }
-        XElement placement = new(anchor);
+        XElement placement = DocxPackage.CopyElement(anchor);
         if (context.Builder.InTableCell)
             context.Builder.AddDiagnosticOnce("docx.diagram.inline", "A saved diagram in a table cell was approximated using its paragraph anchor; cell-relative placement is not fully retained.");
         if (anchor.Name == DocxNamespaces.WordDrawing + "inline")
@@ -2269,7 +2317,8 @@ internal static class DocxReader
                     GroupNumber = context.GroupNumber,
                 });
             }
-            else if (child.Name == DocxNamespaces.WordGroup + "grpSp" && depth < MaxGroupDepth)
+            else if (child.Name == DocxNamespaces.WordGroup + "grpSp" && depth < DrawingGroupDepthLimit &&
+                context.GroupDepth < context.Builder.Limits.MaxGroupDepth)
             {
                 XElement? transform = child.Element(DocxNamespaces.WordGroup + "grpSpPr")?.Element(DocxNamespaces.Drawing + "xfrm");
                 (double x, double y, double w, double h) = frame.Map(transform);
@@ -2281,7 +2330,7 @@ internal static class DocxReader
                     childHeight > 0 ? h / childHeight : frame.ScaleY,
                     childX,
                     childY);
-                ReadGroupChildren(child, nested, anchor, context, ref read, depth + 1);
+                ReadGroupChildren(child, nested, anchor, context.ForNestedGroup(), ref read, depth + 1);
             }
             else if (child.Name == DocxNamespaces.WordGroup + "grpSp")
             {
@@ -2312,7 +2361,7 @@ internal static class DocxReader
         long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long emu) ? emu : 0;
 
     /// <summary>How deep groups nest before the reader stops following them.</summary>
-    private const int MaxGroupDepth = 16;
+    private const int DrawingGroupDepthLimit = 16;
 
     /// <summary>
     /// One group's coordinate space against the anchor's box: a point of the
@@ -2542,7 +2591,8 @@ internal static class DocxReader
 
         bool read = false;
         bool hasImages = false;
-        foreach (XElement shape in DocxVmlShapeWalker.Shapes(picture, context.PlacementPage, context.Builder.Limits.MaxGroupDepth,
+        foreach (var (shape, depth) in DocxVmlShapeWalker.Shapes(
+            picture, context.PlacementPage, context.Builder.Limits.MaxGroupDepth, context.GroupDepth,
             (code, message) => context.Builder.AddDiagnosticOnce(code, message)))
         {
             Dictionary<string, string> style = DocxVml.ReadStyle((string?)shape.Attribute("style"));
@@ -2553,7 +2603,8 @@ internal static class DocxReader
                 hasImages = true;
                 continue;
             }
-            read |= ReadVmlShapeElement(shape, context);
+            DocxReadContext shapeContext = depth == 0 ? context : context with { GroupDepth = context.GroupDepth + depth };
+            read |= ReadVmlShapeElement(shape, shapeContext);
         }
         // Preserve the established first-image fallback for mixed blocks.
         return read && !hasImages;
@@ -3005,17 +3056,11 @@ internal static class DocxReader
 
         foreach (XElement alt in anchor.Elements(DocxNamespaces.MarkupCompatibility + "AlternateContent"))
         {
-            foreach (XElement choice in alt.Elements(DocxNamespaces.MarkupCompatibility + "Choice"))
-            {
-                if (choice.Element(name) is { } chosen)
-                    return chosen;
-            }
-
-            if (alt.Element(DocxNamespaces.MarkupCompatibility + "Fallback")?.Element(name) is { } fallback)
-                return fallback;
+            if (DocxAlternateContent.Branch(alt)?.Element(name) is { } chosen)
+                return chosen;
         }
 
-        return anchor.Descendants(name).FirstOrDefault();
+        return null;
     }
 
     private static string? PositionOffset(XElement anchor, string axis) =>
@@ -3039,8 +3084,7 @@ internal static class DocxReader
             {
                 if (child.Name == DocxNamespaces.MarkupCompatibility + "AlternateContent")
                 {
-                    foreach (XElement branch in child.Elements(DocxNamespaces.MarkupCompatibility + "Choice")
-                        .Concat(child.Elements(DocxNamespaces.MarkupCompatibility + "Fallback")))
+                    if (DocxAlternateContent.Branch(child) is XElement branch)
                     {
                         foreach (XElement grandChild in branch.Elements())
                             yield return grandChild;
@@ -3603,10 +3647,15 @@ internal static class DocxReader
         if (content is null)
             return RichTextDocument.Empty;
 
+        int storyDepth = context.GroupDepth + 1;
+        if (!AdmitGroupDepth(context.Builder, storyDepth))
+            return RichTextDocument.Empty;
+
         var builder = new DocxDocumentBuilder(
             context.Builder.Limits,
             context.Builder.Diagnostics,
-            context.Builder.Reported)
+            context.Builder.Reported,
+            context.InDiagram ? context.Images.DiagramParagraphBudget : context.Builder.ParagraphBudget)
         {
             WordCompatibilityMode = context.Builder.WordCompatibilityMode,
             SplitPgBreakAndParaMark = context.Builder.SplitPgBreakAndParaMark,
@@ -3614,7 +3663,7 @@ internal static class DocxReader
         var nested = new DocxReadContext(
             context.Relationships, context.Numbering, context.Styles, context.Images, builder,
             context.PlacementPage, context.Band);
-        ReadBlockContent(content.Elements(), nested, depth: 0);
+        ReadBlockContent(content.Elements(), nested, storyDepth);
 
         return builder.Build();
     }

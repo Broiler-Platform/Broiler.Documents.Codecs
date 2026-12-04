@@ -391,25 +391,23 @@ internal sealed class PdfTableGrid
     /// </summary>
     public (int Row, int Column)? CellAt(double x, double y)
     {
-        if (x < Left - EdgeTolerance || x > Right + EdgeTolerance) return null;
-        if (y > Top + EdgeTolerance || y < Bottom - EdgeTolerance) return null;
+        if (!double.IsFinite(x) || x < Left - EdgeTolerance || x > Right + EdgeTolerance) return null;
+        if (!double.IsFinite(y) || y > Top + EdgeTolerance || y < Bottom - EdgeTolerance) return null;
 
         int column = Band(_columns, x, ascending: true);
         int row = Band(_rows, y, ascending: false);
-        return column < 0 || row < 0 ? null : (row, column);
+        return (row, column);
     }
 
     private static int Band(double[] edges, double value, bool ascending)
     {
-        for (int i = 0; i < edges.Length - 1; i++)
+        for (int i = 0; i < edges.Length - 2; i++)
         {
-            double low = ascending ? edges[i] : edges[i + 1];
-            double high = ascending ? edges[i + 1] : edges[i];
-            if (value >= low - EdgeTolerance && value <= high + EdgeTolerance)
+            if (ascending ? value < edges[i + 1] : value > edges[i + 1])
                 return i;
         }
 
-        return -1;
+        return edges.Length - 2;
     }
 
     /// <summary>
@@ -1319,14 +1317,15 @@ internal sealed class PdfTableGrid
 
                 int columnSpan = 1;
                 while (column + columnSpan < width &&
+                       !taken[(row * width) + column + columnSpan] &&
                        !Covers(vertical, columns[column + columnSpan], rows[row + 1], rows[row]))
                 {
                     columnSpan++;
                 }
 
                 int rowSpan = 1;
-                while (row + rowSpan < height && Undivided(
-                           horizontal, rows[row + rowSpan], columns, column, column + columnSpan))
+                while (row + rowSpan < height && CanExtendDown(
+                           row + rowSpan, column, columnSpan, columns, rows, vertical, horizontal, taken))
                 {
                     rowSpan++;
                 }
@@ -1351,17 +1350,23 @@ internal sealed class PdfTableGrid
         grid._rowSpans = rowSpans;
     }
 
-    /// <summary>Whether no rule at <paramref name="at"/> crosses any of these columns.</summary>
-    private static bool Undivided(
-        List<Segment> horizontal,
-        double at,
-        double[] columns,
+    /// <summary>Whether adding this row crosses a rule or an existing cell.</summary>
+    private static bool CanExtendDown(
+        int row,
         int from,
-        int to)
+        int span,
+        double[] columns,
+        double[] rows,
+        List<Segment> vertical,
+        List<Segment> horizontal,
+        bool[] taken)
     {
-        for (int column = from; column < to; column++)
+        int rowStart = row * (columns.Length - 1);
+        for (int column = from; column < from + span; column++)
         {
-            if (Covers(horizontal, at, columns[column], columns[column + 1]))
+            if (taken[rowStart + column] ||
+                Covers(horizontal, rows[row], columns[column], columns[column + 1]) ||
+                (column > from && Covers(vertical, columns[column], rows[row + 1], rows[row])))
                 return false;
         }
 

@@ -151,4 +151,119 @@ public sealed class OdtMetadataTests
         Assert.Equal(DocumentResultStatus.Success, read.Status);
         Assert.Equal("body", read.Document.Paragraphs.Single().Text);
     }
+
+    [Fact]
+    public void Control_Characters_In_Metadata_Are_Sanitized_And_Diagnosed()
+    {
+        using var stream = new MemoryStream();
+        DocumentWriteResult write = new OdtDocumentCodec().Write(
+            RichTextDocument.FromPlainText("body"),
+            stream,
+            new DocumentWriteOptions(metadata: new DocumentMetadata(
+                title: "Quarterly\u0001 report",
+                authors: ["Ada\u0002 Lovelace"])));
+
+        Assert.Contains(write.Diagnostics, d => d.Code == "odt.text.control");
+
+        stream.Position = 0;
+        DocumentReadResult read = new OdtDocumentCodec().Read(stream);
+        Assert.Equal("Quarterly report", read.Metadata.Title);
+        Assert.Equal(["Ada Lovelace"], read.Metadata.Authors);
+    }
+
+    [Fact]
+    public void Read_And_Write_Requests_Honor_Cancellation_Without_Touching_Destination()
+    {
+        var codec = new OdtDocumentCodec();
+        byte[] valid = OdtDocumentCodec.WriteToArray(RichTextDocument.FromPlainText("body"));
+
+        using var readCts = new CancellationTokenSource();
+        var input = DocumentInput.FromStream(new CancellingAfterReadStream(valid, readCts), leaveOpen: false);
+        DocumentReadResult cancelledRead = codec.Read(new DocumentReadRequest(input, cancellationToken: readCts.Token));
+        Assert.Equal(DocumentResultStatus.Rejected, cancelledRead.Status);
+        Assert.Contains(cancelledRead.Diagnostics, d => d.Code == DocumentDiagnosticCodes.Cancelled);
+
+        using var writeCts = new CancellationTokenSource();
+        writeCts.Cancel();
+        using var destination = new MemoryStream();
+        DocumentWriteResult cancelledWrite = codec.Write(new DocumentWriteRequest(
+            RichTextDocument.FromPlainText("body"),
+            destination,
+            cancellationToken: writeCts.Token));
+        Assert.Equal(DocumentResultStatus.Rejected, cancelledWrite.Status);
+        Assert.Contains(cancelledWrite.Diagnostics, d => d.Code == DocumentDiagnosticCodes.Cancelled);
+        Assert.Equal(0, destination.Length);
+    }
+
+    private sealed class CancellingAfterReadStream(byte[] bytes, CancellationTokenSource cts) : Stream
+    {
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_offset >= bytes.Length)
+            {
+                cts.Cancel();
+                return 0;
+            }
+
+            int toCopy = Math.Min(count, bytes.Length - _offset);
+            Buffer.BlockCopy(bytes, _offset, buffer, offset, toCopy);
+            _offset += toCopy;
+            return toCopy;
+        }
+    }
+
+    [Fact]
+    public void Supplementary_Scalar_Across_MaxRunLength_Is_Not_Split_Mid_Surrogate()
+    {
+        DocumentReadResult read = OdtTestPackage.ReadBody(
+            "<text:p>ab&#x1F600;cd</text:p>",
+            options: new DocumentReadOptions(limits: new DocumentLimits(maxRunLength: 3)));
+
+        Assert.Contains(read.Diagnostics, d => d.Code == "odt.limit.run");
+        string text = read.Document.Paragraphs.Single().Text;
+        Assert.Equal("ab", text);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]))
+                Assert.True(i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]));
+            else
+                Assert.False(char.IsLowSurrogate(text[i]));
+        }
+    }
+
+    [Fact]
+    public void Reciprocal_List_Number_Formats_Round_Trip_And_Alphabetic_Narrows_With_Diagnostic()
+    {
+        foreach (ListNumberFormat format in new[] { ListNumberFormat.DecimalZero3, ListNumberFormat.Ordinal, ListNumberFormat.GreekLower })
+        {
+            var definition = new ListDefinition([new ListLevel { Format = format, Template = "%1." }]);
+            var paragraph = RichTextParagraph.Plain("Item").WithParagraphStyle(
+                ParagraphStyle.Default with { ListKind = ListKind.Numbered, List = new ListReference(definition, 0) });
+            byte[] bytes = OdtDocumentCodec.WriteToArray(RichTextDocument.FromParagraphs([paragraph]));
+            using var stream = new MemoryStream(bytes, writable: false);
+            DocumentReadResult read = new OdtDocumentCodec().Read(stream);
+            Assert.Equal(format, read.Document.Paragraphs.Single().Style.List!.Value.Definition.LevelAt(0).Format);
+        }
+
+        var alphabetic = new ListDefinition([new ListLevel { Format = ListNumberFormat.LowerAlphabetic, Template = "%1." }]);
+        var alphaPara = RichTextParagraph.Plain("Item").WithParagraphStyle(
+            ParagraphStyle.Default with { ListKind = ListKind.Numbered, List = new ListReference(alphabetic, 0) });
+        using var narrowedOut = new MemoryStream();
+        DocumentWriteResult writeResult = new OdtDocumentCodec().Write(
+            RichTextDocument.FromParagraphs([alphaPara]),
+            narrowedOut);
+        Assert.Contains(writeResult.Diagnostics, d => d.Code == "odt.list.format");
+    }
 }

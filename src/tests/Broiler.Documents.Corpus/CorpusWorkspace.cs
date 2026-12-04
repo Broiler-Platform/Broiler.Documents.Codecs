@@ -117,8 +117,9 @@ internal sealed class CorpusWorkspace
         if (write.ExitCode != 0)
             return results;
 
+        // The fixed page box keeps the PNG dimensions independent of host font metrics.
         ToolRun render = await _tool.RunAsync(
-                "render", seed, "--out", png, "--continuous",
+                "render", seed, "--out", png, "--dpi", "96",
                 "--page-size", asset.PageSize,
                 "--margin", asset.MarginPoints.ToString(CultureInfo.InvariantCulture),
                 "--quiet")

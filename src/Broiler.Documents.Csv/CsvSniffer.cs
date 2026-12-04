@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Broiler.Documents.Csv;
 
@@ -30,7 +31,7 @@ internal static class CsvSniffer
     /// every candidate. Blank lines are passed over for the same reason.
     /// </para>
     /// </remarks>
-    public static char DetectDelimiter(string text)
+    public static char DetectDelimiter(string text, CancellationToken cancellationToken = default)
     {
         if (CsvSepDirective.TryExtract(text, out char sep, out _))
             return sep;
@@ -42,7 +43,7 @@ internal static class CsvSniffer
 
         foreach (char candidate in CsvDialect.Candidates)
         {
-            List<int> counts = FieldCounts(text, candidate, SampleRecords, out _);
+            List<int> counts = FieldCounts(text, candidate, SampleRecords, out _, cancellationToken);
             (int width, int share) = CommonWidth(counts);
             if (width < 2)
                 continue;
@@ -86,7 +87,7 @@ internal static class CsvSniffer
     public static bool LooksTabular(string text)
     {
         if (CsvSepDirective.TryExtract(text, out char sep, out string remaining))
-            text = remaining;
+            return LooksTabularWith(remaining, sep);
 
         char delimiter = DetectDelimiter(text);
         return LooksTabularWith(text, delimiter);
@@ -110,16 +111,63 @@ internal static class CsvSniffer
         return true;
     }
 
-    private static List<int> FieldCounts(string text, char delimiter, int records, out bool unterminated)
+    /// <summary>
+    /// True when the text reads as a tab-separated grid per IANA
+    /// <c>text/tab-separated-values</c>, where double quotes are literal characters.
+    /// </summary>
+    public static bool LooksTabularTsv(string text)
     {
-        var parser = new CsvParser(text, delimiter);
         var counts = new List<int>();
-        while (counts.Count < records && parser.ReadRecord() is List<string> record)
+        int pos = 0;
+        while (counts.Count < SampleRecords && pos < text.Length)
         {
-            if (record.Count == 1 && record[0].Length == 0)
+            int lineStart = pos;
+            int fields = 1;
+            while (pos < text.Length && text[pos] is not ('\r' or '\n'))
+            {
+                if (text[pos] == '\t')
+                    fields++;
+                pos++;
+            }
+
+            int lineEnd = pos;
+            if (pos < text.Length)
+            {
+                if (text[pos] == '\r' && pos + 1 < text.Length && text[pos + 1] == '\n')
+                    pos += 2;
+                else
+                    pos++;
+            }
+
+            if (fields == 1 && lineEnd == lineStart)
                 continue;
 
-            counts.Add(record.Count);
+            counts.Add(fields);
+        }
+
+        if (counts.Count < 2 || counts[0] < 2)
+            return false;
+
+        foreach (int count in counts)
+        {
+            if (count != counts[0])
+                return false;
+        }
+
+        return true;
+    }
+
+    private static List<int> FieldCounts(string text, char delimiter, int records, out bool unterminated,
+        CancellationToken cancellationToken = default)
+    {
+        var parser = new CsvParser(text, delimiter, cancellationToken);
+        var counts = new List<int>();
+        while (counts.Count < records && parser.TryCountRecord(out int fields, out bool hasText))
+        {
+            if (fields == 1 && !hasText)
+                continue;
+
+            counts.Add(fields);
         }
 
         unterminated = parser.SawUnterminatedQuote;

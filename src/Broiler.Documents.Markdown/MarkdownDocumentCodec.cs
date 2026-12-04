@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Text;
 using Broiler.Documents.Model;
+using Broiler.Documents.Packaging;
+using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Markdown;
 
@@ -24,7 +26,7 @@ public sealed class MarkdownDocumentCodec : DocumentCodec
         ArgumentNullException.ThrowIfNull(request);
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
-        int start = SkipBomAndWhitespace(span);
+        int start = TextPrefixScanner.SkipUtf8BomAndAsciiWhitespace(span);
         string prefix = DecodeUtf8Prefix(span[start..]);
 
         if (StartsWithMarkdownBlock(prefix))
@@ -47,7 +49,7 @@ public sealed class MarkdownDocumentCodec : DocumentCodec
         }
 
         DocumentSourceHints hints = request.Hints;
-        if (Descriptor.MatchesExtension(GetExtension(hints.FileName)) ||
+        if (Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
             Descriptor.MatchesMimeType(hints.MimeType))
         {
             return DocumentProbeResult.Match(
@@ -64,55 +66,27 @@ public sealed class MarkdownDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(source);
         DocumentReadOptions effective = options ?? DocumentReadOptions.Default;
-        MarkdownReadInput input = ReadAllBytes(source, effective.Limits.MaxDocumentBytes);
+        if (effective.GetType() != typeof(DocumentReadOptions))
+            return DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), effective.GetType());
+
+        BoundedReadBuffer input = BoundedStreamReader.Read(source, effective.Limits.MaxDocumentBytes);
         return MarkdownReader.Read(input.Bytes, effective, input.Truncated);
     }
 
     public override DocumentWriteResult Write(
         RichTextDocument document,
         Stream destination,
-        DocumentWriteOptions? options = null) =>
-        MarkdownWriter.Write(document, destination, options);
+        DocumentWriteOptions? options = null)
+    {
+        DocumentWriteOptions effective = options ?? DocumentWriteOptions.Default;
+        if (effective.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), effective.GetType());
+
+        return MarkdownWriter.Write(document, destination, effective);
+    }
 
     public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null) =>
         MarkdownWriter.WriteToArray(document, options);
-
-    private static MarkdownReadInput ReadAllBytes(Stream source, long maxBytes)
-    {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        long total = 0;
-
-        while (true)
-        {
-            int read = source.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                return new MarkdownReadInput(buffer.ToArray(), Truncated: false);
-
-            if (total + read > maxBytes)
-            {
-                int allowed = (int)Math.Max(0, maxBytes - total);
-                if (allowed > 0)
-                    buffer.Write(chunk, 0, allowed);
-                return new MarkdownReadInput(buffer.ToArray(), Truncated: true);
-            }
-
-            buffer.Write(chunk, 0, read);
-            total += read;
-        }
-    }
-
-    private static int SkipBomAndWhitespace(ReadOnlySpan<byte> span)
-    {
-        int i = 0;
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-            i = 3;
-
-        while (i < span.Length && (span[i] == (byte)' ' || span[i] == (byte)'\t' || span[i] == (byte)'\r' || span[i] == (byte)'\n'))
-            i++;
-
-        return i;
-    }
 
     private static string DecodeUtf8Prefix(ReadOnlySpan<byte> bytes)
     {
@@ -159,9 +133,4 @@ public sealed class MarkdownDocumentCodec : DocumentCodec
         prefix.Contains("__", StringComparison.Ordinal) ||
         prefix.Contains("[", StringComparison.Ordinal) && prefix.Contains("](", StringComparison.Ordinal) ||
         prefix.Contains("`", StringComparison.Ordinal);
-
-    private static string? GetExtension(string? fileName) =>
-        string.IsNullOrEmpty(fileName) ? null : Path.GetExtension(fileName);
-
-    private readonly record struct MarkdownReadInput(byte[] Bytes, bool Truncated);
 }

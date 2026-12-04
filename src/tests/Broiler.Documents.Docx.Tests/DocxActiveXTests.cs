@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 
 namespace Broiler.Documents.Docx.Tests;
@@ -49,9 +50,72 @@ public sealed class DocxActiveXTests
     }
 
     [Fact]
+    public void Repeated_Controls_Reuse_Their_Admitted_Parts()
+    {
+        const string controlType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/control";
+        const string binaryType = "http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary";
+        const string packageNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
+        string xml = "<ax:ocx xmlns:ax='http://schemas.microsoft.com/office/2006/activeX' " +
+            "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' " +
+            "ax:classid='" + CheckBoxClassId + "' ax:persistence='persistStorage' r:id='binary'/>";
+        string firstRelationships = Relationships(Relationship("binary", binaryType, "first.bin"));
+        string secondRelationships = Relationships(Relationship("binary", binaryType, "second.bin"));
+        var parts = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["word/_rels/document.xml.rels"] = Relationships(Relationship("first", controlType, "activeX/first.xml") +
+                Relationship("second", controlType, "activeX/second.xml")),
+            ["word/activeX/first.xml"] = xml,
+            ["word/activeX/second.xml"] = xml,
+            ["word/activeX/_rels/first.xml.rels"] = firstRelationships,
+            ["word/activeX/_rels/second.xml.rels"] = secondRelationships,
+        };
+        byte[] first = CompoundFile(MorphData("1", "First"));
+        byte[] second = CompoundFile(MorphData("0", "Second"));
+        var binary = new Dictionary<string, byte[]>
+        {
+            ["word/activeX/first.bin"] = first,
+            ["word/activeX/second.bin"] = second,
+        };
+        string body = string.Concat(new[] { "first", "first", "second" }.Select(id =>
+            "<w:p><w:r><w:object><w:control r:id='" + id + "'/></w:object></w:r></w:p>"));
+        byte[] package = DocxTestPackage.FromBody(body, parts, binary, compression: CompressionLevel.Optimal);
+        long firstAllowance = first.LongLength + Encoding.UTF8.GetByteCount(xml + firstRelationships);
+        long bothAllowances = firstAllowance + second.LongLength + Encoding.UTF8.GetByteCount(xml + secondRelationships);
+        Assert.True(package.LongLength < firstAllowance);
+
+        var complete = ReadWithin(bothAllowances);
+        var limited = ReadWithin(firstAllowance);
+
+        Assert.Equal(["☒ First", "☒ First", "☐ Second"], complete.Document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.DoesNotContain(complete.Diagnostics, diagnostic => diagnostic.Code == "docx.control.limit");
+        Assert.Equal(["☒ First", "☒ First", ""], limited.Document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.Single(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.control.limit");
+
+        DocumentReadResult ReadWithin(long maxBytes)
+        {
+            using var stream = new MemoryStream(package, writable: false);
+            return new DocxDocumentCodec().Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: maxBytes)));
+        }
+
+        static string Relationships(string content) => "<Relationships xmlns='" + packageNamespace + "'>" + content + "</Relationships>";
+        static string Relationship(string id, string type, string target) =>
+            "<Relationship Id='" + id + "' Type='" + type + "' Target='" + target + "'/>";
+    }
+
+    [Fact]
     public void A_Control_Of_Another_Class_Is_Not_Read()
     {
         Assert.Null(DocxActiveX.Read("{8BD21D10-EC42-11CE-9E0D-00AA006002F3}", CompoundFile(MorphData("1", "Yes"))));
+    }
+
+    [Fact]
+    public void The_Compound_Chain_Walk_Requires_Its_Designated_Terminator()
+    {
+        Assert.Equal([0, 2, 1], DocxActiveX.ReadSectorChain(0, [2, -2, 1], 3));
+        Assert.Empty(Assert.IsType<List<int>>(DocxActiveX.ReadSectorChain(-2, [], 0)));
+        Assert.Null(DocxActiveX.ReadSectorChain(0, [2, -2, 1], 2));
+        Assert.Null(DocxActiveX.ReadSectorChain(0, [1, -1], 2));
+        Assert.Null(DocxActiveX.ReadSectorChain(0, [1, 0], 2));
     }
 
     [Fact]

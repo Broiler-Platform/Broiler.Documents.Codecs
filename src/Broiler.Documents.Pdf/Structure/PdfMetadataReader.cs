@@ -200,10 +200,12 @@ internal static class PdfMetadataReader
             return null;
         }
 
-        PdfStreamDecodeResult decoded = store.Filters.Decode(stream, store.Resolve, store.Budget);
-        XmpReadResult? result = decoded.Succeeded && decoded.Data is { } packet
+        PdfStreamDecodeResult decoded = store.Filters.DecodeXmp(stream, store.Resolve, store.Budget);
+        XmpReadResult? result = decoded.Data is { } packet
             ? XmpReader.Read(packet, store.Budget.Limits.MaxXmpBytes)
-            : null;
+            : decoded.DiagnosticCode == PdfDiagnosticCodes.MetadataXmpUnusable
+                ? new XmpReadResult(XmpReadOutcome.TooLarge, XmpMetadata.Empty, failure: nameof(PdfLimits.MaxXmpBytes))
+                : null;
 
         // Reported whatever the outcome: the raw packet is dropped either way, and
         // that is what this code has always meant.
@@ -303,65 +305,19 @@ internal static class PdfMetadataReader
     }
 
     /// <summary>The filter chain as canonical names, in the order it is applied.</summary>
-    private static string DescribeFilters(PdfObjectStore store, PdfObject? filter)
-    {
-        var names = new List<string>(2);
-
-        switch (store.Resolve(filter))
-        {
-            case PdfName single:
-                names.Add(PdfFilterNames.Canonicalize(single.Value));
-                break;
-            case PdfArray array:
-                foreach (PdfObject entry in array)
-                {
-                    if (store.Resolve(entry) is PdfName name)
-                        names.Add(PdfFilterNames.Canonicalize(name.Value));
-                }
-
-                break;
-        }
-
-        return string.Join("+", names);
-    }
+    private static string DescribeFilters(PdfObjectStore store, PdfObject? filter) =>
+        PdfFilterPipeline.DescribeFilters(filter, store.Resolve);
 
     /// <summary>
-    /// Decodes a PDF text string: UTF-16 with a byte-order mark, otherwise
-    /// PDFDocEncoding, whose printable range coincides with Latin-1 for every
-    /// code point this release maps.
+    /// Decodes a PDF text string: UTF-16 or UTF-8 with a byte-order mark, otherwise
+    /// PDFDocEncoding.
     /// </summary>
     private static string? ReadText(PdfObjectStore store, PdfDictionary? dictionary, string key)
     {
         if (dictionary is null || store.Resolve(dictionary[key]) is not PdfString value)
             return null;
 
-        byte[] bytes = value.Bytes;
-        if (bytes.Length == 0)
-            return string.Empty;
-
-        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
-            return Decode(bytes, 2, bigEndian: true);
-        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
-            return Decode(bytes, 2, bigEndian: false);
-
-        var builder = new StringBuilder(bytes.Length);
-        foreach (byte b in bytes)
-            builder.Append(PdfDocEncoding.ToChar(b));
-        return builder.ToString();
-    }
-
-    private static string Decode(byte[] bytes, int offset, bool bigEndian)
-    {
-        var builder = new StringBuilder((bytes.Length - offset) / 2);
-        for (int i = offset; i + 1 < bytes.Length; i += 2)
-        {
-            int unit = bigEndian
-                ? (bytes[i] << 8) | bytes[i + 1]
-                : (bytes[i + 1] << 8) | bytes[i];
-            builder.Append((char)unit);
-        }
-
-        return builder.ToString();
+        return PdfTextString.Decode(value.Bytes);
     }
 
     /// <summary>
@@ -451,14 +407,19 @@ internal static class PdfMetadataReader
         if (span.Length >= 20 && !TryDigits(span, 18, 2, out offsetMinutes))
             return false;
 
-        if (offsetHours > 14 || offsetMinutes > 59)
+        if (offsetHours > 14 || offsetMinutes > 59 || (offsetHours == 14 && offsetMinutes != 0))
             return false;
 
         var offset = new TimeSpan(offsetHours, offsetMinutes, 0);
         if (sign == '-')
             offset = -offset;
 
-        date = DocumentDate.WithOffset(new DateTimeOffset(year, month, day, hour, minute, second, offset));
+        var local = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Unspecified);
+        long utcTicks = local.Ticks - offset.Ticks;
+        if (utcTicks < DateTime.MinValue.Ticks || utcTicks > DateTime.MaxValue.Ticks)
+            return false;
+
+        date = DocumentDate.WithOffset(new DateTimeOffset(local, offset));
         return true;
     }
 
@@ -500,6 +461,7 @@ internal static class PdfDocEncoding
     {
         >= 0x18 and <= 0x1F => LowRange[value - 0x18],
         >= 0x80 and <= 0x9F => HighRange[value - 0x80],
+        0xA0 => '€',
         _ => (char)value,
     };
 

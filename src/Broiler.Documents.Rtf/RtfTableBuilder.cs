@@ -39,6 +39,7 @@ internal sealed class RtfTableBuilder
     private const double DefaultBorderWidth = 0.5;
 
     private readonly RtfColorTable _colors;
+    private readonly Action? _onApproximatedBorderStyle;
 
     // The row definition in effect: the cells \cellx has closed so far, and the
     // properties the next \cellx will close with.
@@ -79,7 +80,11 @@ internal sealed class RtfTableBuilder
     private int _cellStart = -1;
     private int _cellEnd;
 
-    public RtfTableBuilder(RtfColorTable colors) => _colors = colors;
+    public RtfTableBuilder(RtfColorTable colors, Action? onApproximatedBorderStyle = null)
+    {
+        _colors = colors;
+        _onApproximatedBorderStyle = onApproximatedBorderStyle;
+    }
 
     /// <summary>True from the table's first paragraph until <see cref="Finish"/>.</summary>
     public bool IsOpen => _tableStart >= 0;
@@ -233,58 +238,14 @@ internal sealed class RtfTableBuilder
     private void ApplyBorderWord(string keyword, int parameter, bool hasParameter)
     {
         Border border = _next.Get(_side);
-        switch (keyword)
-        {
-            case "brdrw":
-                if (hasParameter)
-                    border.Width = Math.Clamp(parameter, 0, MaxBorderTwips) / 20d;
-                break;
-            case "brdrcf":
-                if (hasParameter)
-                    border.Color = _colors.Get(parameter);
-                break;
-            case "brdrnone":
-            case "brdrnil":
-            case "brdrtbl":
-                border.Drawn = false;
-                break;
-            case "brdrsp":
-            case "brdrart":
-                break;
-            default:
-                border.Drawn = true;
-                break;
-        }
-
+        RtfPageBorders.ApplyBorderWord(keyword, parameter, hasParameter, _colors, ref border.Drawn, ref border.Width, ref border.Color, _onApproximatedBorderStyle);
         _next.Set(_side, border);
     }
 
     private void ApplyRowBorderWord(string keyword, int parameter, bool hasParameter)
     {
         Border border = _rowBorders.Get(_rowSide);
-        switch (keyword)
-        {
-            case "brdrw":
-                if (hasParameter)
-                    border.Width = Math.Clamp(parameter, 0, MaxBorderTwips) / 20d;
-                break;
-            case "brdrcf":
-                if (hasParameter)
-                    border.Color = _colors.Get(parameter);
-                break;
-            case "brdrnone":
-            case "brdrnil":
-            case "brdrtbl":
-                border.Drawn = false;
-                break;
-            case "brdrsp":
-            case "brdrart":
-                break;
-            default:
-                border.Drawn = true;
-                break;
-        }
-
+        RtfPageBorders.ApplyBorderWord(keyword, parameter, hasParameter, _colors, ref border.Drawn, ref border.Width, ref border.Color, _onApproximatedBorderStyle);
         _rowBorders.Set(_rowSide, border);
     }
 
@@ -364,6 +325,11 @@ internal sealed class RtfTableBuilder
         _tableStart = -1;
         _cellStart = -1;
 
+        TablePosition? pos = _isPositioned
+            ? new TablePosition(_hAnchor, _posX, _vAnchor, _posY, _hAlign, _vAlign, _leftFromText, _rightFromText, _topFromText, _bottomFromText, _allowOverlap)
+            : null;
+        ResetPositioning();
+
         if (rows.Count == 0 || end <= start)
             return null;
 
@@ -436,7 +402,7 @@ internal sealed class RtfTableBuilder
             }
         }
 
-        // Resolve Vertical Merges
+        // Resolve Vertical Merges across consecutive rows, following active origins.
         for (int r = 1; r < rowCellDrafts.Count; r++)
         {
             for (int c = 0; c < rowCellDrafts[r].Count; c++)
@@ -445,16 +411,13 @@ internal sealed class RtfTableBuilder
                 if (current.IsMergedAway) continue;
                 if (current.VerticalMerge == MergeKind.Merged)
                 {
-                    current.IsRowSpanContinuation = true;
-                    // Find origin above
-                    for (int prevR = r - 1; prevR >= 0; prevR--)
+                    var above = rowCellDrafts[r - 1].FirstOrDefault(cd => !cd.IsMergedAway && cd.ColumnIndex == current.ColumnIndex);
+                    CellBuilderDraft? origin = above is null ? null : (above.MergeOrigin ?? above);
+                    if (origin is not null)
                     {
-                        var above = rowCellDrafts[prevR].FirstOrDefault(cd => !cd.IsMergedAway && cd.ColumnIndex == current.ColumnIndex);
-                        if (above is not null)
-                        {
-                            above.RowSpan++;
-                            break;
-                        }
+                        current.IsRowSpanContinuation = true;
+                        current.MergeOrigin = origin;
+                        origin.RowSpan++;
                     }
                 }
             }
@@ -487,11 +450,23 @@ internal sealed class RtfTableBuilder
         }
 
         int gap = rows[0].Gap;
-        TablePosition? pos = _isPositioned
-            ? new TablePosition(_hAnchor, _posX, _vAnchor, _posY, _hAlign, _vAlign, _leftFromText, _rightFromText, _topFromText, _bottomFromText, _allowOverlap)
-            : null;
-
         return new DocumentTable(start, end - start, built, widths, gap < 0 ? 0 : gap / 20d, position: pos);
+    }
+
+    private void ResetPositioning()
+    {
+        _isPositioned = false;
+        _hAnchor = TableAnchor.Text;
+        _vAnchor = TableAnchor.Text;
+        _posX = 0;
+        _posY = 0;
+        _hAlign = TableAlignment.None;
+        _vAlign = TableAlignment.None;
+        _leftFromText = 0;
+        _rightFromText = 0;
+        _topFromText = 0;
+        _bottomFromText = 0;
+        _allowOverlap = true;
     }
 
     /// <summary>
@@ -534,7 +509,7 @@ internal sealed class RtfTableBuilder
         var grid = new List<int>(edges);
         var widths = new List<double>(grid.Count - 1);
         for (int i = 1; i < grid.Count; i++)
-            widths.Add((grid[i] - grid[i - 1]) / 20d);
+            widths.Add(((long)grid[i] - grid[i - 1]) / 20d);
 
         placement = new List<List<(int Column, int Span)>>(rows.Count);
         foreach (RowDraft row in rows)
@@ -703,6 +678,7 @@ internal sealed class RtfTableBuilder
         public MergeKind VerticalMerge { get; set; } = verticalMerge;
         public bool IsMergedAway { get; set; }
         public bool IsRowSpanContinuation { get; set; }
+        public CellBuilderDraft? MergeOrigin { get; set; }
     }
 
     private readonly record struct CellDraft(int ParagraphIndex, int ParagraphCount);

@@ -20,7 +20,8 @@ internal static class DocxTestPackage
     public static byte[] FromBody(
         string bodyXml,
         IReadOnlyDictionary<string, string>? extraParts = null,
-        IReadOnlyDictionary<string, byte[]>? binaryParts = null)
+        IReadOnlyDictionary<string, byte[]>? binaryParts = null,
+        CompressionLevel compression = CompressionLevel.NoCompression)
     {
         string documentXml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
@@ -61,7 +62,7 @@ internal static class DocxTestPackage
                 binary[part.Key] = part.Value;
         }
 
-        return Zip(binary);
+        return Zip(binary, compression);
     }
 
     /// <summary>
@@ -264,14 +265,14 @@ internal static class DocxTestPackage
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
 
-    private static byte[] Zip(IReadOnlyDictionary<string, byte[]> parts)
+    private static byte[] Zip(IReadOnlyDictionary<string, byte[]> parts, CompressionLevel compression)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (KeyValuePair<string, byte[]> part in parts)
             {
-                ZipArchiveEntry entry = archive.CreateEntry(part.Key, CompressionLevel.NoCompression);
+                ZipArchiveEntry entry = archive.CreateEntry(part.Key, compression);
                 using Stream stream = entry.Open();
                 stream.Write(part.Value, 0, part.Value.Length);
             }

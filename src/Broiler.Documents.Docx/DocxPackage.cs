@@ -1,7 +1,9 @@
+global using DocxRelationship = Broiler.Documents.Packaging.OpcRelationship;
+global using DocxRelationships = Broiler.Documents.Packaging.OpcRelationships;
+
 using System;
 using System.Collections.Generic;
 using System.IO.Compression;
-using System.Linq;
 using System.Xml.Linq;
 using Broiler.Documents.Packaging;
 
@@ -14,20 +16,20 @@ namespace Broiler.Documents.Docx;
 /// </summary>
 internal static class DocxPackage
 {
-    public static ZipArchiveEntry? FindEntry(ZipArchive archive, string path)
-    {
-        string normalized = path.TrimStart('/').Replace('\\', '/');
-        return archive.Entries.FirstOrDefault(entry => entry.FullName.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
-    }
+    public static ZipArchiveEntry? FindEntry(ZipArchive archive, string path) =>
+        OpcPackage.FindEntry(archive, path);
 
     /// <summary>
     /// Loads a package entry as XML within the read limits, with any ISO/IEC
     /// 29500 Strict namespace renamed to its Transitional equivalent, so every
     /// part reaches the reader under the names it asks for.
     /// </summary>
-    public static XDocument? LoadEntryXml(ZipArchiveEntry entry, DocumentLimits limits, List<DocumentDiagnostic> diagnostics, string diagnosticCode)
+    public static XDocument? LoadEntryXml(ZipArchiveEntry entry, DocumentLimits limits, List<DocumentDiagnostic> diagnostics, string diagnosticCode) =>
+        LoadEntryXml(entry, limits.MaxBinBytes, diagnostics, diagnosticCode);
+
+    internal static XDocument? LoadEntryXml(ZipArchiveEntry entry, long maxBytes, List<DocumentDiagnostic> diagnostics, string diagnosticCode)
     {
-        XDocument? xml = DocumentPackage.LoadEntryXml(entry, limits.MaxBinBytes, diagnostics, diagnosticCode, "A DOCX XML part");
+        XDocument? xml = DocumentPackage.LoadEntryXml(entry, maxBytes, diagnostics, diagnosticCode, "A DOCX XML part");
         if (xml is not null &&
             DocxStrict.Normalize(xml) &&
             !diagnostics.Exists(diagnostic => diagnostic.Code == StrictDiagnosticCode))
@@ -42,120 +44,57 @@ internal static class DocxPackage
 
     private const string StrictDiagnosticCode = "docx.strict";
 
-    public static DocxRelationships ReadRelationships(ZipArchive archive, string path, string baseDirectory,
-        DocumentLimits limits, List<DocumentDiagnostic> diagnostics)
+    /// <summary>Copies an XML subtree using the LINQ to XML reader's iterative load.</summary>
+    internal static XElement CopyElement(XElement source)
     {
-        ZipArchiveEntry? entry = FindEntry(archive, path);
-        if (entry is null)
-            return DocxRelationships.Empty;
-
-        XDocument? rels = LoadEntryXml(entry, limits, diagnostics, "docx.relationships");
-        if (rels?.Root is null)
-            return DocxRelationships.Empty;
-
-        var relationships = new List<DocxRelationship>();
-        foreach (XElement element in rels.Root.Elements(DocxNamespaces.PackageRelationships + "Relationship"))
-        {
-            string? id = (string?)element.Attribute("Id");
-            string? type = (string?)element.Attribute("Type");
-            string? target = (string?)element.Attribute("Target");
-            if (string.IsNullOrWhiteSpace(id) ||
-                string.IsNullOrWhiteSpace(type) ||
-                string.IsNullOrWhiteSpace(target))
-            {
-                continue;
-            }
-
-            bool external = string.Equals((string?)element.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase);
-            string resolved = external ? target : NormalizePackagePath(baseDirectory, target);
-
-            // A Strict package states its relationship types under the Strict
-            // names, in a part whose own namespace is the unchanged OPC one.
-            relationships.Add(new DocxRelationship(id, DocxStrict.ToTransitional(type), resolved, external));
-        }
-
-        return new DocxRelationships(relationships);
+        using var reader = source.CreateReader(ReaderOptions.None);
+        return XElement.Load(reader, LoadOptions.PreserveWhitespace);
     }
+
+    internal static XElement CopyElementAs(XName name, XElement? source)
+    {
+        if (source is null)
+            return new XElement(name);
+        XElement copy = CopyElement(source);
+        copy.Name = name;
+        return copy;
+    }
+
+    public static DocxRelationships ReadRelationships(
+        ZipArchive archive,
+        string path,
+        string baseDirectory,
+        DocumentLimits limits,
+        List<DocumentDiagnostic> diagnostics,
+        long? maxExpandedBytes = null) =>
+        OpcPackage.ReadRelationships(
+            archive,
+            path,
+            baseDirectory,
+            limits,
+            diagnostics,
+            "docx.relationships",
+            "A DOCX XML part",
+            maxExpandedBytes is long maxBytes
+                ? (entry, requestLimits, notices, code) => LoadEntryXml(entry, Math.Min(maxBytes, requestLimits.MaxBinBytes), notices, code)
+                : LoadEntryXml,
+            DocxStrict.ToTransitional);
 
     /// <summary>The path of the relationships part that belongs to <paramref name="partPath"/>.</summary>
-    public static string RelationshipsPartPath(string partPath)
-    {
-        string normalized = partPath.TrimStart('/').Replace('\\', '/');
-        int slash = normalized.LastIndexOf('/');
-        if (slash < 0)
-            return "_rels/" + normalized + ".rels";
+    public static string RelationshipsPartPath(string partPath) =>
+        OpcPackage.RelationshipsPartPath(partPath);
 
-        return normalized[..slash] + "/_rels/" + normalized[(slash + 1)..] + ".rels";
-    }
+    public static string BasePartDirectory(string partPath) =>
+        OpcPackage.BasePartDirectory(partPath);
 
-    public static string BasePartDirectory(string partPath)
-    {
-        string normalized = partPath.TrimStart('/').Replace('\\', '/');
-        int slash = normalized.LastIndexOf('/');
-        return slash < 0 ? string.Empty : normalized[..slash];
-    }
-
-    public static string NormalizePackagePath(string baseDirectory, string target)
-    {
-        target = target.Replace('\\', '/');
-        if (target.StartsWith('/'))
-            return target.TrimStart('/');
-
-        var parts = new List<string>();
-        if (!string.IsNullOrEmpty(baseDirectory))
-            parts.AddRange(baseDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries));
-
-        foreach (string part in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part == ".")
-                continue;
-            if (part == "..")
-            {
-                if (parts.Count > 0)
-                    parts.RemoveAt(parts.Count - 1);
-                continue;
-            }
-
-            parts.Add(part);
-        }
-
-        return string.Join("/", parts);
-    }
+    public static string NormalizePackagePath(string baseDirectory, string target) =>
+        OpcPackage.NormalizePackagePath(baseDirectory, target);
 
     /// <summary>
     /// Resolves the path of a part referenced by relationship type, falling back
     /// to the conventional file name beside the main document when the
     /// relationship is absent.
     /// </summary>
-    public static string ResolvePartPath(DocxRelationships relationships, string relationshipType, string baseDirectory, string conventionalName)
-    {
-        foreach (DocxRelationship relationship in relationships.All)
-        {
-            if (relationship.Type.Equals(relationshipType, StringComparison.Ordinal) && !relationship.TargetModeExternal)
-                return relationship.Target;
-        }
-
-        return NormalizePackagePath(baseDirectory, conventionalName);
-    }
+    public static string ResolvePartPath(DocxRelationships relationships, string relationshipType, string baseDirectory, string conventionalName) =>
+        OpcPackage.ResolvePartPath(relationships, relationshipType, baseDirectory, conventionalName);
 }
-
-internal sealed class DocxRelationships
-{
-    private readonly Dictionary<string, DocxRelationship> _byId;
-
-    public DocxRelationships(IEnumerable<DocxRelationship> relationships)
-    {
-        All = [.. relationships];
-        _byId = new Dictionary<string, DocxRelationship>(StringComparer.Ordinal);
-        foreach (DocxRelationship relationship in All)
-            _byId[relationship.Id] = relationship;
-    }
-
-    public static DocxRelationships Empty { get; } = new([]);
-
-    public IReadOnlyList<DocxRelationship> All { get; }
-
-    public bool TryGet(string id, out DocxRelationship? relationship) => _byId.TryGetValue(id, out relationship);
-}
-
-internal sealed record DocxRelationship(string Id, string Type, string Target, bool TargetModeExternal);

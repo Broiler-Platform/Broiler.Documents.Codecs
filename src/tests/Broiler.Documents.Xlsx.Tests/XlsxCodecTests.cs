@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Xml.Linq;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Xunit;
@@ -318,6 +319,140 @@ public sealed class XlsxCodecTests
         Assert.Equal(2, readResult.Document.Tables.Count);
         Assert.Equal("Summary", readResult.Document.Tables[0].Name);
         Assert.Equal("Disclaimer", readResult.Document.Tables[1].Name);
+    }
+
+    [Fact]
+    public void Rectangular_Merge_Filters_Explicit_Covered_Cells_In_Source_Order()
+    {
+        XlsxReadResult result = ReadWorksheetMarkup("""
+            <sheetData>
+              <row r="4"><c r="C4"><v>1</v></c><c r="E4"><v>2</v></c></row>
+              <row r="2"><c r="B2"><v>3</v></c><c><v>4</v></c><c r="E2"><v>5</v></c></row>
+              <row r="3"><c r="D3"><v>6</v></c></row>
+              <row r="5"><c r="C5"><v>7</v></c></row>
+            </sheetData>
+            <mergeCells><mergeCell ref="B2:D4"/></mergeCells>
+            """);
+
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        Assert.Collection(sheet.Rows,
+            row =>
+            {
+                Assert.Equal(3, row.RowIndex);
+                Assert.Equal(new CellAddress(3, 4), Assert.Single(row.Cells).Address);
+            },
+            row =>
+            {
+                Assert.Equal(1, row.RowIndex);
+                Assert.Collection(row.Cells,
+                    cell =>
+                    {
+                        Assert.Equal(new CellAddress(1, 1), cell.Address);
+                        Assert.Equal(3d, cell.Value.Number);
+                        Assert.Equal(3, cell.ColumnSpan);
+                        Assert.Equal(3, cell.RowSpan);
+                    },
+                    cell => Assert.Equal(new CellAddress(1, 4), cell.Address));
+            },
+            row =>
+            {
+                Assert.Equal(2, row.RowIndex);
+                Assert.Empty(row.Cells);
+            },
+            row => Assert.Equal(new CellAddress(4, 2), Assert.Single(row.Cells).Address));
+    }
+
+    [Fact]
+    public void Overlapping_Merges_Keep_Coverage_And_Last_Anchor_Span()
+    {
+        XlsxReadResult result = ReadWorksheetMarkup("""
+            <sheetData>
+              <row r="1"><c r="A1"><v>1</v></c><c r="C1"><v>2</v></c></row>
+              <row r="2"><c r="B2"><v>3</v></c></row>
+              <row r="4"><c r="D4"><v>4</v></c><c r="E4"><v>5</v></c></row>
+              <row r="5"><c r="H5"><v>6</v></c></row>
+            </sheetData>
+            <mergeCells>
+              <mergeCell ref="A1:C3"/>
+              <mergeCell ref="B2:D4"/>
+              <mergeCell ref="A1:B2"/>
+              <mergeCell ref="G5:H5"/>
+            </mergeCells>
+            """);
+
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        SpreadsheetCell anchor = Assert.Single(sheet.Rows[0].Cells);
+        Assert.Equal(new CellAddress(0, 0), anchor.Address);
+        Assert.Equal(2, anchor.ColumnSpan);
+        Assert.Equal(2, anchor.RowSpan);
+        Assert.Empty(sheet.Rows[1].Cells);
+        Assert.Equal(new CellAddress(3, 4), Assert.Single(sheet.Rows[2].Cells).Address);
+        Assert.Empty(sheet.Rows[3].Cells);
+    }
+
+    [Fact]
+    public void Intersecting_Merges_Keep_The_First_Root_In_Document_Order()
+    {
+        XlsxReadResult result = ReadWorksheetMarkup("""
+            <sheetData>
+              <row r="2"><c r="A2"><v>1</v></c></row>
+              <row r="1"><c r="B1"><v>2</v></c></row>
+              <row r="3"><c r="D3"><v>3</v></c></row>
+            </sheetData>
+            <mergeCells><mergeCell ref="A2:C3"/><mergeCell ref="B1:B3"/></mergeCells>
+            """);
+
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        Assert.Equal(1d, sheet["A2"]?.Value.Number);
+        Assert.Equal(2d, sheet["B1"]?.Value.Number);
+        DocumentTable table = Assert.Single(result.Document.Tables);
+        TableCell sourceFirst = Assert.Single(table.Rows[0].Cells);
+        Assert.Same(sourceFirst, table.ToGrid().GetMergedRoot(1, 1).RootCell);
+    }
+
+    [Fact]
+    public void Sparse_Merges_Keep_Their_Spans_At_Worksheet_Edges()
+    {
+        XlsxReadResult result = ReadWorksheetMarkup("""
+            <sheetData>
+              <row r="1"><c r="A1"><v>1</v></c></row>
+              <row r="2000"><c r="A2000"><v>2</v></c><c r="B2000"><v>3</v></c></row>
+              <row r="1048575"><c r="XFC1048575"><v>4</v></c></row>
+              <row r="1048576"><c r="XFD1048576"><v>5</v></c></row>
+            </sheetData>
+            <mergeCells>
+              <mergeCell ref="A1:A2000"/>
+              <mergeCell ref="XFC1048575:XFD1048576"/>
+              <mergeCell ref="XFC1048575:XFE1048576"/>
+            </mergeCells>
+            """);
+
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        Assert.Equal(4, sheet.Rows.Count);
+        Assert.Equal(2000, Assert.Single(sheet.Rows[0].Cells).RowSpan);
+        Assert.Equal(new CellAddress(1999, 1), Assert.Single(sheet.Rows[1].Cells).Address);
+        SpreadsheetCell edge = Assert.Single(sheet.Rows[2].Cells);
+        Assert.Equal(2, edge.RowSpan);
+        Assert.Equal(2, edge.ColumnSpan);
+        Assert.Empty(sheet.Rows[3].Cells);
+    }
+
+    private XlsxReadResult ReadWorksheetMarkup(string markup)
+    {
+        using var stream = new MemoryStream();
+        RichTextDocument seed = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("Seed")]);
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(seed, stream).Status);
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            const string SheetPart = "xl/worksheets/sheet1.xml";
+            zip.GetEntry(SheetPart)!.Delete();
+            using Stream replacement = zip.CreateEntry(SheetPart).Open();
+            XElement.Parse("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+                + markup + "</worksheet>").Save(replacement);
+        }
+
+        stream.Position = 0;
+        return Assert.IsType<XlsxReadResult>(_codec.Read(stream));
     }
 
     [Fact]
@@ -657,5 +792,246 @@ public sealed class XlsxCodecTests
         Assert.Equal(1, rCol1!.OutlineLevel);
         Assert.True(rCol1.Collapsed);
         Assert.True(rCol1.Hidden);
+    }
+
+    [Fact]
+    public void Malformed_Root_Relationships_Reports_Diagnostic_Without_Unhandled_XmlException()
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            ZipArchiveEntry rels = archive.CreateEntry("_rels/.rels");
+            using (var writer = new StreamWriter(rels.Open(), Encoding.UTF8))
+                writer.Write("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship");
+
+            ZipArchiveEntry wb = archive.CreateEntry("xl/workbook.xml");
+            using (var writer = new StreamWriter(wb.Open(), Encoding.UTF8))
+                writer.Write("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheets/></workbook>");
+        }
+
+        stream.Position = 0;
+        var result = Assert.IsType<XlsxReadResult>(_codec.Read(stream));
+        Assert.Contains(result.Diagnostics, d => d.Code == XlsxDiagnosticCodes.RelationshipsInvalid);
+    }
+
+    [Fact]
+    public void NonSeekable_Stream_Exceeding_MaxDocumentBytes_Throws_LimitExceeded()
+    {
+        var workbook = new SpreadsheetWorkbook(
+            [new SpreadsheetWorksheet("S1", [new SpreadsheetRow(0, [new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Payload"))])])]);
+        using var buffer = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(workbook.ToRichTextDocument(), buffer).Status);
+
+        using var nonSeekable = new NonSeekableReadStream(buffer.ToArray());
+        var options = new DocumentReadOptions(limits: new DocumentLimits(maxDocumentBytes: 32));
+        Assert.Throws<DocumentLimitExceededException>(() => _codec.Read(nonSeekable, options));
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("javascript:alert('Sheet1!A1')")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("report.pdf")]
+    [InlineData("../secret.xlsx")]
+    public void Disallowed_Cell_Hyperlinks_Are_Omitted_On_Write(string disallowed)
+    {
+        var cell = new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Click"))
+        {
+            Hyperlink = new CellHyperlink(disallowed, "Unsafe"),
+        };
+        var workbook = new SpreadsheetWorkbook([new SpreadsheetWorksheet("Links", [new SpreadsheetRow(0, [cell])])]);
+
+        using var stream = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(workbook.ToRichTextDocument(), stream).Status);
+
+        stream.Position = 0;
+        var result = Assert.IsType<XlsxReadResult>(_codec.Read(stream));
+        SpreadsheetCell readCell = Assert.Single(result.Workbook.Sheets)[0, 0]!;
+        Assert.Equal("Click", readCell.Value.Text);
+        Assert.Null(readCell.Hyperlink);
+    }
+
+    [Fact]
+    public void Missing_Worksheet_Part_Reports_Partial_Alongside_Readable_Sheet_And_Rejected_When_None_Survive()
+    {
+        var wb = new SpreadsheetWorkbook([
+            new SpreadsheetWorksheet("Keep", [new SpreadsheetRow(0, [new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Alive"))])]),
+            new SpreadsheetWorksheet("Lost", [new SpreadsheetRow(0, [new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Gone"))])]),
+        ]);
+        using var partialStream = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(wb.ToRichTextDocument(), partialStream).Status);
+        using (var zip = new ZipArchive(partialStream, ZipArchiveMode.Update, leaveOpen: true))
+            zip.GetEntry("xl/worksheets/sheet2.xml")!.Delete();
+
+        partialStream.Position = 0;
+        var partialResult = Assert.IsType<XlsxReadResult>(_codec.Read(partialStream));
+        Assert.Equal(DocumentResultStatus.Partial, partialResult.Status);
+        Assert.Contains(partialResult.Diagnostics, d => d.Code == XlsxDiagnosticCodes.MissingWorksheet);
+        SpreadsheetWorksheet surviving = Assert.Single(partialResult.Workbook.Sheets);
+        Assert.Equal("Keep", surviving.Name);
+        Assert.Equal("Alive", surviving[0, 0]?.Value.Text);
+
+        using var rejectedStream = new MemoryStream(partialStream.ToArray());
+        using (var zip = new ZipArchive(rejectedStream, ZipArchiveMode.Update, leaveOpen: true))
+            zip.GetEntry("xl/worksheets/sheet1.xml")!.Delete();
+
+        rejectedStream.Position = 0;
+        var rejectedResult = Assert.IsType<XlsxReadResult>(_codec.Read(rejectedStream));
+        Assert.Equal(DocumentResultStatus.Rejected, rejectedResult.Status);
+        Assert.Contains(rejectedResult.Diagnostics, d => d.Code == XlsxDiagnosticCodes.MissingWorksheet);
+    }
+
+    [Fact]
+    public void Shared_Formulas_Translate_Relative_And_Mixed_References_And_Preserve_Quoted_Literals()
+    {
+        XlsxReadResult result = ReadWorksheetMarkup("""
+            <sheetData>
+              <row r="1">
+                <c r="A1"><v>10</v></c>
+                <c r="B1"><f t="shared" ref="B1:C2" si="0">A1+$D$1+E$1+$F1+LEN("A1")</f><v>15</v></c>
+                <c r="C1"><f t="shared" si="0"/><v>25</v></c>
+              </row>
+              <row r="2">
+                <c r="A2"><v>20</v></c>
+                <c r="B2"><f t="shared" si="0"/><v>35</v></c>
+                <c r="C2"><f t="shared" si="0"/><v>45</v></c>
+                <c r="D2"><f t="shared" si="99"/><v>99</v></c>
+              </row>
+            </sheetData>
+            """);
+
+        Assert.Equal(DocumentResultStatus.Partial, result.Status);
+        Assert.Contains(result.Diagnostics, d => d.Code == XlsxDiagnosticCodes.SharedFormulaInvalid);
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        Assert.Equal("=A1+$D$1+E$1+$F1+LEN(\"A1\")", sheet["B1"]?.Formula);
+        Assert.Equal("=B1+$D$1+F$1+$F1+LEN(\"A1\")", sheet["C1"]?.Formula);
+        Assert.Equal("=A2+$D$1+E$1+$F2+LEN(\"A1\")", sheet["B2"]?.Formula);
+        Assert.Equal("=B2+$D$1+F$1+$F2+LEN(\"A1\")", sheet["C2"]?.Formula);
+        Assert.Null(sheet["D2"]?.Formula);
+        Assert.Equal(99d, sheet["D2"]?.Value.Number);
+    }
+
+    [Fact]
+    public void BuiltIn_DateTime_Format_22_And_General_Horizontal_Alignment_Follow_SpreadsheetML_Rules()
+    {
+        using var stream = new MemoryStream();
+        RichTextDocument seed = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("Seed")]);
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(seed, stream).Status);
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            zip.GetEntry("xl/styles.xml")!.Delete();
+            using (Stream stylesStream = zip.CreateEntry("xl/styles.xml").Open())
+            {
+                XElement.Parse("""
+                    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                      <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+                      <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+                      <borders count="1"><border><left/><right/><top/><bottom/></border></borders>
+                      <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+                      <cellXfs count="3">
+                        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+                        <xf numFmtId="22" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="general"/></xf>
+                        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left"/></xf>
+                      </cellXfs>
+                    </styleSheet>
+                    """).Save(stylesStream);
+            }
+
+            zip.GetEntry("xl/worksheets/sheet1.xml")!.Delete();
+            using (Stream sheetStream = zip.CreateEntry("xl/worksheets/sheet1.xml").Open())
+            {
+                XElement.Parse("""
+                    <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                      <sheetData>
+                        <row r="1">
+                          <c r="A1" s="1"><v>45366.5</v></c>
+                          <c r="B1" s="0" t="b"><v>1</v></c>
+                          <c r="C1" s="0" t="e"><v>#DIV/0!</v></c>
+                          <c r="D1" s="2"><v>42</v></c>
+                          <c r="E1" s="0" t="inlineStr"><is><t>Hello</t></is></c>
+                        </row>
+                      </sheetData>
+                    </worksheet>
+                    """).Save(sheetStream);
+            }
+        }
+
+        stream.Position = 0;
+        var result = Assert.IsType<XlsxReadResult>(_codec.Read(stream));
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        Assert.Equal("2024-03-15 12:00", sheet["A1"]?.CachedText);
+        Assert.Equal(45366.5d, sheet["A1"]?.Value.Number);
+        Assert.Equal(TextAlignment.Right, sheet["A1"]?.Alignment);
+        Assert.Equal(TextAlignment.Center, sheet["B1"]?.Alignment);
+        Assert.Equal(TextAlignment.Center, sheet["C1"]?.Alignment);
+        Assert.Equal(TextAlignment.Left, sheet["D1"]?.Alignment);
+        Assert.Equal(TextAlignment.Left, sheet["E1"]?.Alignment);
+    }
+
+    [Fact]
+    public void Request_Overloads_Honor_Cancellation_And_Leave_Destination_Untouched()
+    {
+        var wb = new SpreadsheetWorkbook([
+            new SpreadsheetWorksheet("S1", [new SpreadsheetRow(0, [new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Data"))])])
+        ]);
+        using var written = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(wb.ToRichTextDocument(), written).Status);
+        byte[] bytes = written.ToArray();
+
+        using var cts = new System.Threading.CancellationTokenSource();
+        var input = DocumentInput.FromStream(new CancellingReadStream(bytes, cts), leaveOpen: false);
+        DocumentReadResult cancelledRead = _codec.Read(new DocumentReadRequest(input, cancellationToken: cts.Token));
+        Assert.Equal(DocumentResultStatus.Rejected, cancelledRead.Status);
+        Assert.Contains(cancelledRead.Diagnostics, d => d.Code == DocumentDiagnosticCodes.Cancelled);
+
+        using var writeCts = new System.Threading.CancellationTokenSource();
+        writeCts.Cancel();
+        using var dest = new MemoryStream();
+        DocumentWriteResult cancelledWrite = _codec.Write(new DocumentWriteRequest(wb.ToRichTextDocument(), dest, cancellationToken: writeCts.Token));
+        Assert.Equal(DocumentResultStatus.Rejected, cancelledWrite.Status);
+        Assert.Equal(0, dest.Length);
+    }
+
+    private sealed class CancellingReadStream(byte[] bytes, System.Threading.CancellationTokenSource cts) : Stream
+    {
+        private int _offset;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_offset >= bytes.Length)
+                return 0;
+            int n = Math.Min(16, Math.Min(count, bytes.Length - _offset));
+            Array.Copy(bytes, _offset, buffer, offset, n);
+            _offset += n;
+            cts.Cancel();
+            return n;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class NonSeekableReadStream(byte[] bytes) : Stream
+    {
+        private readonly MemoryStream _inner = new(bytes, writable: false);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

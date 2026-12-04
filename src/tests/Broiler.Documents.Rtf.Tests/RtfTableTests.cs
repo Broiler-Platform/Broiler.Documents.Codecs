@@ -28,6 +28,59 @@ public sealed class RtfTableTests
         document.Paragraphs.Select(paragraph => paragraph.Text);
 
     [Fact]
+    public void Writing_Nested_Tables_Reports_One_Warning_And_Preserves_All_Cell_Text()
+    {
+        string[] text = ["Outer before", "Inner left", "Inner right café", "Outer after", "Second inner 表"];
+        var firstNested = new DocumentTable(1, 2,
+            [new TableRow([new TableCell(1, 1, 0), new TableCell(2, 1, 1)])]);
+        var secondNested = new DocumentTable(4, 1, [new TableRow([new TableCell(4, 1, 0)])]);
+        var outer = new DocumentTable(0, text.Length, [new TableRow([
+            new TableCell(0, 4, 0, tables: [firstNested]),
+            new TableCell(4, 1, 1, tables: [secondNested]),
+        ])]);
+        var document = RichTextDocument.FromParagraphs(text.Select(RichTextParagraph.Plain).ToArray()).WithTables([outer]);
+        var codec = new RtfDocumentCodec();
+        using var output = new MemoryStream();
+
+        DocumentWriteResult write = codec.Write(document, output);
+
+        Assert.Equal(DocumentResultStatus.Partial, write.Status);
+        DocumentDiagnostic warning = Assert.Single(write.Diagnostics);
+        Assert.Equal("rtf.table.nested", warning.Code);
+        Assert.Equal(DocumentDiagnosticSeverity.Warning, warning.Severity);
+        output.Position = 0;
+        var roundTrip = codec.Read(output).Document;
+        Assert.Equal(text, Texts(roundTrip));
+        TableRow row = Assert.Single(Assert.Single(roundTrip.Tables).Rows);
+        Assert.Equal(2, row.Cells.Count);
+        Assert.All(row.Cells, cell => Assert.Empty(cell.Tables));
+
+        using var flattened = new MemoryStream();
+        DocumentWriteResult flatWrite = codec.Write(roundTrip, flattened);
+        Assert.Equal(DocumentResultStatus.Success, flatWrite.Status);
+        Assert.DoesNotContain(flatWrite.Diagnostics, diagnostic => diagnostic.Code == warning.Code);
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue - 1, (long)int.MaxValue)]
+    [InlineData(int.MaxValue, (long)int.MaxValue + 1)]
+    public void A_Column_Keeps_The_Distance_Between_Its_Signed_Edges(int right, long widthTwips)
+    {
+        var builder = new RtfTableBuilder(new RtfColorTable());
+        builder.HandleDefinitionWord("trowd", 0, hasParameter: false);
+        builder.HandleDefinitionWord("trleft", -1, hasParameter: true);
+        builder.HandleDefinitionWord("cellx", right, hasParameter: true);
+        builder.NoteParagraph(0);
+        builder.EndCell(1);
+        builder.EndRow();
+
+        DocumentTable table = Assert.IsType<DocumentTable>(builder.Finish());
+        Assert.Equal(widthTwips / 20d, Assert.Single(table.ColumnWidths));
+        TableCell cell = Assert.Single(Assert.Single(table.Rows).Cells);
+        Assert.Equal((0, 1), (cell.ColumnIndex, cell.ColumnSpan));
+    }
+
+    [Fact]
     public void Reads_A_Table_Whose_Cells_And_Row_Close_Inside_Groups()
     {
         // The shape of fdo66565.rtf: the whole table in a group, each cell's
@@ -296,5 +349,59 @@ public sealed class RtfTableTests
         Assert.Equal(200.0, Math.Round(readTable.ColumnWidths[1]));
         Assert.Single(readTable.Rows);
         Assert.Equal(2, readTable.Rows[0].Cells.Count);
+    }
+
+    [Fact]
+    public void Three_Row_And_Neighboring_Vertical_Merges_Resolve_And_Floating_State_Does_Not_Leak()
+    {
+        string rtf =
+            "{\\rtf1" +
+            "\\trowd\\tpvpg\\tphmrg\\tposx200\\tposy400" +
+            "\\clvmgf\\cellx1000\\clvmgf\\cellx2000\\intbl Span3\\cell PairA\\cell\\row" +
+            "\\trowd\\clvmrg\\cellx1000\\clvmrg\\cellx2000\\intbl\\cell\\cell\\row" +
+            "\\trowd\\clvmrg\\cellx1000\\clvmgf\\cellx2000\\intbl\\cell PairB\\cell\\row" +
+            "\\trowd\\cellx1000\\clvmrg\\cellx2000\\intbl After3\\cell\\cell\\row" +
+            "\\pard Between\\par" +
+            "\\trowd\\cellx1500\\intbl PlainTable\\cell\\row\\pard\\par}";
+
+        RichTextDocument doc = Read(rtf);
+        Assert.Equal(2, doc.Tables.Count);
+
+        DocumentTable first = doc.Tables[0];
+        Assert.NotNull(first.Position);
+        Assert.Equal(3, first.Rows[0].Cells[0].RowSpan);
+        Assert.True(first.Rows[1].Cells[0].IsRowSpanContinuation);
+        Assert.True(first.Rows[2].Cells[0].IsRowSpanContinuation);
+        Assert.False(first.Rows[3].Cells[0].IsRowSpanContinuation);
+        Assert.Equal(1, first.Rows[3].Cells[0].RowSpan);
+
+        Assert.Equal(2, first.Rows[0].Cells[1].RowSpan);
+        Assert.Equal(2, first.Rows[2].Cells[1].RowSpan);
+        Assert.True(first.Rows[3].Cells[1].IsRowSpanContinuation);
+
+        DocumentTable second = doc.Tables[1];
+        Assert.Null(second.Position);
+    }
+
+    [Fact]
+    public void Non_Solid_Borders_Report_Approximation_And_Oversized_Border_Width_Clamps_On_Write()
+    {
+        DocumentReadResult read = RtfReader.Read(
+            Encoding.ASCII.GetBytes("{\\rtf1\\trowd\\clbrdrt\\brdrdash\\brdrw20\\cellx1000\\intbl A\\cell\\row\\pard\\par}"));
+        Assert.Contains(read.Diagnostics, d => d.Code == "rtf.border.style");
+
+        var wideBorder = new TableBorder(BColor.Black, 6.0, TableBorderStyle.Dashed);
+        var table = new DocumentTable(
+            0,
+            1,
+            [new TableRow([new TableCell(0, 1, 0, borders: new CellBorders(wideBorder, wideBorder, wideBorder, wideBorder))])],
+            [100]);
+        var doc = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("Cell")]).WithTables([table]);
+
+        using var outStream = new MemoryStream();
+        DocumentWriteResult write = new RtfDocumentCodec().Write(doc, outStream);
+        Assert.Contains(write.Diagnostics, d => d.Code == "rtf.border.width");
+        string rtfOut = Encoding.ASCII.GetString(outStream.ToArray());
+        Assert.Contains("\\brdrdash\\brdrw75", rtfOut);
     }
 }

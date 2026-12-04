@@ -5,27 +5,35 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
-using System.Xml;
+using System.Threading;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Documents.Packaging;
+using Broiler.Documents.SpreadsheetInterop;
 
 namespace Broiler.Documents.Ods;
 
 internal static class OdsWriter
 {
-    private static readonly DateTimeOffset ZipTimestamp = new(new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-
     public static DocumentWriteResult Write(DocumentWriteRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CancellationToken cancellationToken = request.CancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
 
-        long startPos = request.Destination.CanSeek ? request.Destination.Position : 0;
         SpreadsheetWorkbook workbook = SpreadsheetWorkbook.FromRichTextDocument(request.Document);
+        cancellationToken.ThrowIfCancellationRequested();
+
         var diagnostics = new List<DocumentDiagnostic>();
         var diagnosticOnce = new HashSet<string>(StringComparer.Ordinal);
+        DocumentMetadataReport.Describe(
+            request.Options.Metadata,
+            DocumentMetadataReport.StatedFields(request.Options.Metadata),
+            diagnostics);
 
-        using (var archive = new ZipArchive(request.Destination, ZipArchiveMode.Create, leaveOpen: true))
+        using var staged = new MemoryStream();
+        using (var archive = new ZipArchive(staged, ZipArchiveMode.Create, leaveOpen: true))
         {
             // 1. mimetype (MUST be first entry, uncompressed)
             WriteMimeType(archive);
@@ -37,24 +45,21 @@ internal static class OdsWriter
             WriteStylesXml(archive);
 
             // 4. content.xml
-            WriteContentXml(archive, workbook, diagnostics, diagnosticOnce);
+            WriteContentXml(archive, workbook, diagnostics, diagnosticOnce, cancellationToken);
 
             // 5. settings.xml (view settings, freeze panes, gridlines)
-            WriteSettingsXml(archive, workbook);
+            WriteSettingsXml(archive, workbook, cancellationToken);
         }
 
-        long bytesWritten = request.Destination.CanSeek ? Math.Max(0, request.Destination.Position - startPos) : 0;
-        return new DocumentWriteResult(bytesWritten, diagnostics, DocumentWriteResult.StatusFrom(diagnostics));
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] packageBytes = staged.GetBuffer();
+        int packageLength = checked((int)staged.Length);
+        request.Destination.Write(packageBytes, 0, packageLength);
+        return new DocumentWriteResult(packageLength, diagnostics, DocumentWriteResult.StatusFrom(diagnostics));
     }
 
-    private static void WriteMimeType(ZipArchive archive)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry("mimetype", CompressionLevel.NoCompression);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        byte[] bytes = Encoding.ASCII.GetBytes(OdsNamespaces.PackageMediaType);
-        stream.Write(bytes, 0, bytes.Length);
-    }
+    private static void WriteMimeType(ZipArchive archive) =>
+        DocumentPackage.WriteStoredEntry(archive, "mimetype", Encoding.ASCII.GetBytes(OdsNamespaces.PackageMediaType));
 
     private static void WriteManifestXml(ZipArchive archive, SpreadsheetWorkbook workbook)
     {
@@ -80,7 +85,7 @@ internal static class OdsWriter
         WriteXmlEntry(archive, "META-INF/manifest.xml", new XDocument(root));
     }
 
-    private static void WriteSettingsXml(ZipArchive archive, SpreadsheetWorkbook workbook)
+    private static void WriteSettingsXml(ZipArchive archive, SpreadsheetWorkbook workbook, CancellationToken cancellationToken)
     {
         if (workbook.Sheets.All(s => s.ShowGridlines && s.FrozenRows == 0 && s.FrozenColumns == 0 && s.SplitRows == 0 && s.SplitColumns == 0))
             return;
@@ -90,6 +95,7 @@ internal static class OdsWriter
 
         foreach (var sheet in workbook.Sheets)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var sheetEntry = new XElement(OdsNamespaces.Config + "config-item-map-entry",
                 new XAttribute(OdsNamespaces.Config + "name", sheet.Name),
                 new XElement(OdsNamespaces.Config + "config-item",
@@ -182,7 +188,8 @@ internal static class OdsWriter
         ZipArchive archive,
         SpreadsheetWorkbook workbook,
         List<DocumentDiagnostic> diagnostics,
-        HashSet<string> diagnosticOnce)
+        HashSet<string> diagnosticOnce,
+        CancellationToken cancellationToken)
     {
         var styles = new OdsWriteStyles(() => AddDiagnosticOnce(diagnostics, diagnosticOnce,
             OdsDiagnosticCodes.NumberFormatUnsupported, "An unsupported number format was omitted."));
@@ -190,6 +197,25 @@ internal static class OdsWriter
 
         // Content validations
         var valMap = new Dictionary<(string SheetName, int Row, int Col), string>();
+        var validationTargets = new Dictionary<string, HashSet<CellAddress>>(StringComparer.Ordinal);
+        foreach (SpreadsheetWorksheet sheet in workbook.Sheets)
+        {
+            if (sheet.DataValidations?.Any(validation => validation.Ranges.Count > 0) == true)
+                validationTargets.TryAdd(sheet.Name, []);
+        }
+        foreach (SpreadsheetWorksheet sheet in workbook.Sheets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!validationTargets.TryGetValue(sheet.Name, out HashSet<CellAddress>? targets))
+                continue;
+
+            foreach (SpreadsheetRow row in sheet.Rows)
+            {
+                foreach (SpreadsheetCell cell in row.Cells)
+                    targets.Add(new CellAddress(row.RowIndex, cell.Address.Column));
+            }
+        }
+
         var contentValidationsElem = new XElement(OdsNamespaces.Table + "content-validations");
         int valCounter = 0;
 
@@ -244,16 +270,8 @@ internal static class OdsWriter
 
                 contentValidationsElem.Add(cvElem);
 
-                foreach (var r in dv.Ranges)
-                {
-                    for (int row = r.StartRow; row <= r.EndRow; row++)
-                    {
-                        for (int col = r.StartCol; col <= r.EndCol; col++)
-                        {
-                            valMap[(sheet.Name, row, col)] = valName;
-                        }
-                    }
-                }
+                foreach (CellRangeAddress range in dv.Ranges)
+                    AssignValidation(valMap, validationTargets[sheet.Name], sheet.Name, range, valName);
             }
         }
 
@@ -328,13 +346,15 @@ internal static class OdsWriter
             }
 
             // Track covered cells from merges
-            var covered = new HashSet<CellAddress>();
+            var coverage = new MergeCoverage();
             var rowStack = new Stack<XElement>();
             rowStack.Push(tableElem);
             int currentRowDepth = 0;
 
             foreach (SpreadsheetRow row in sheet.Rows)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                coverage.StartRow(row.RowIndex);
                 int targetDepth = row.OutlineLevel;
                 while (currentRowDepth < targetDepth)
                 {
@@ -357,13 +377,13 @@ internal static class OdsWriter
                 if (row.Hidden)
                     rowElem.Add(new XAttribute(OdsNamespaces.Table + "visibility", "collapse"));
 
-                int column = 0;
+                long column = 0;
                 foreach (SpreadsheetCell cell in row.Cells.OrderBy(cell => cell.Address.Column))
                 {
                     while (column < cell.Address.Column)
-                        AppendEmptySlot(rowElem, covered.Contains(new CellAddress(row.RowIndex, column++)));
+                        AppendEmptySlot(rowElem, coverage.Contains(column++));
 
-                    if (column != cell.Address.Column || covered.Contains(cell.Address))
+                    if (column != cell.Address.Column || coverage.Contains(column))
                         continue;
 
                     column++;
@@ -378,16 +398,7 @@ internal static class OdsWriter
                         cellElem.Add(new XAttribute(OdsNamespaces.Table + "number-rows-spanned", cell.RowSpan));
 
                     if (cell.ColumnSpan > 1 || cell.RowSpan > 1)
-                    {
-                        for (int r = 0; r < cell.RowSpan; r++)
-                        {
-                            for (int c = 0; c < cell.ColumnSpan; c++)
-                            {
-                                if (r != 0 || c != 0)
-                                    covered.Add(new CellAddress(cell.Address.Row + r, cell.Address.Column + c));
-                            }
-                        }
-                    }
+                        coverage.Add(cell);
 
                     if (!string.IsNullOrEmpty(cell.Formula))
                     {
@@ -423,7 +434,7 @@ internal static class OdsWriter
                     }
 
                     string rawText = !string.IsNullOrEmpty(cell.CachedText) ? cell.CachedText : (cell.Value.Text ?? string.Empty);
-                    if (cell.Hyperlink is { } hl)
+                    if (cell.Hyperlink is { } hl && SpreadsheetHyperlinks.IsAllowedTarget(hl.Target))
                     {
                         if (rawText.Contains('\n'))
                         {
@@ -476,7 +487,7 @@ internal static class OdsWriter
                         if (!string.IsNullOrEmpty(cell.Note.Author))
                             annotation.Add(new XElement(OdsNamespaces.Dc + "creator", XmlText(cell.Note.Author, diagnostics, diagnosticOnce)));
                         if (cell.Note.Timestamp is { } ts)
-                            annotation.Add(new XElement(OdsNamespaces.Dc + "date", ts.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)));
+                            annotation.Add(new XElement(OdsNamespaces.Dc + "date", ts.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)));
                         string[] noteLines = (cell.Note.Text ?? string.Empty).Split('\n');
                         foreach (string noteLine in noteLines)
                             annotation.Add(new XElement(OdsNamespaces.Text + "p", XmlText(noteLine.TrimEnd('\r'), diagnostics, diagnosticOnce)));
@@ -486,7 +497,7 @@ internal static class OdsWriter
                     rowElem.Add(cellElem);
                 }
 
-                while (covered.Contains(new CellAddress(row.RowIndex, column++)))
+                while (coverage.Contains(column++))
                     AppendEmptySlot(rowElem, covered: true);
 
                 rowStack.Peek().Add(rowElem);
@@ -506,11 +517,13 @@ internal static class OdsWriter
                     if (cf.Ranges.Count == 0 || cf.Rules.Count == 0)
                         continue;
 
-                    string target = string.Join(" ", cf.Ranges.Select(r => $"{sheet.Name}.{r.Format()}"));
+                    string target = string.Join(" ", cf.Ranges.Select(r => OdfAddress.FormatRange(sheet.Name, r)));
                     var cfElem = new XElement(OdsNamespaces.Calcext + "conditional-format",
                         new XAttribute(OdsNamespaces.Calcext + "target-range-address", target));
 
-                    string firstCell = cf.Ranges.Count > 0 ? $"{sheet.Name}.{cf.Ranges[0].Start.Format()}" : $"{sheet.Name}.A1";
+                    string firstCell = cf.Ranges.Count > 0
+                        ? OdfAddress.FormatCell(sheet.Name, cf.Ranges[0].Start)
+                        : OdfAddress.FormatCell(sheet.Name, new CellAddress(0, 0));
 
                     foreach (ConditionalFormatRule rule in cf.Rules)
                     {
@@ -558,7 +571,7 @@ internal static class OdsWriter
         {
             if (sheet.AutoFilter is { } af)
             {
-                string targetRange = $"{sheet.Name}.{af.Range.Start.Format()}:{sheet.Name}.{af.Range.End.Format()}";
+                string targetRange = OdfAddress.FormatRange(sheet.Name, af.Range);
                 var dbRangeElem = new XElement(OdsNamespaces.Table + "database-range",
                     new XAttribute(OdsNamespaces.Table + "name", $"__Anonymous_Sheet_DB__{dbRangeIdx++}"),
                     new XAttribute(OdsNamespaces.Table + "target-range-address", targetRange),
@@ -604,22 +617,85 @@ internal static class OdsWriter
         WriteXmlEntry(archive, "content.xml", new XDocument(root));
     }
 
+    private static void AssignValidation(
+        Dictionary<(string SheetName, int Row, int Col), string> assignments,
+        HashSet<CellAddress> targets,
+        string sheetName,
+        CellRangeAddress range,
+        string validation)
+    {
+        long rows = (long)range.EndRow - range.StartRow + 1;
+        long columns = (long)range.EndCol - range.StartCol + 1;
+
+        // Visit the smaller of the range and the instantiated addresses.
+        // Store only assignments that can be used during serialization.
+        if (columns <= targets.Count / rows)
+        {
+            for (long row = range.StartRow; row <= range.EndRow; row++)
+            {
+                for (long column = range.StartCol; column <= range.EndCol; column++)
+                {
+                    if (targets.Contains(new CellAddress((int)row, (int)column)))
+                        assignments[(sheetName, (int)row, (int)column)] = validation;
+                }
+            }
+            return;
+        }
+
+        foreach (CellAddress target in targets)
+        {
+            if (range.Contains(target))
+                assignments[(sheetName, target.Row, target.Column)] = validation;
+        }
+    }
+
+    /// <summary>Coverage cursor for rows written in address order.</summary>
+    private sealed class MergeCoverage
+    {
+        private readonly List<VerticalSpan> _continuing = [];
+        private readonly List<VerticalSpan> _nextRow = [];
+        private int _nextSpan;
+        private long _coveredThrough;
+
+        public void StartRow(int row)
+        {
+            _continuing.AddRange(_nextRow);
+            _continuing.RemoveAll(span => span.LastRow < row);
+            if (_nextRow.Count > 0)
+            {
+                _continuing.Sort(static (left, right) => left.FirstColumn.CompareTo(right.FirstColumn));
+                _nextRow.Clear();
+            }
+            _nextSpan = 0;
+            _coveredThrough = -1;
+        }
+
+        public bool Contains(long column)
+        {
+            while (_nextSpan < _continuing.Count && _continuing[_nextSpan].FirstColumn <= column)
+            {
+                _coveredThrough = Math.Max(_coveredThrough, _continuing[_nextSpan].LastColumn);
+                _nextSpan++;
+            }
+            return column <= _coveredThrough;
+        }
+
+        public void Add(SpreadsheetCell cell)
+        {
+            long lastColumn = (long)cell.Address.Column + cell.ColumnSpan - 1;
+            _coveredThrough = Math.Max(_coveredThrough, lastColumn);
+            if (cell.RowSpan > 1)
+                _nextRow.Add(new VerticalSpan(cell.Address.Column, lastColumn, (long)cell.Address.Row + cell.RowSpan - 1));
+        }
+
+        private readonly record struct VerticalSpan(int FirstColumn, long LastColumn, long LastRow);
+    }
+
     private static void AppendEmptySlot(XElement row, bool covered) =>
         row.Add(new XElement(OdsNamespaces.Table + (covered ? "covered-table-cell" : "table-cell")));
 
-    private static void WriteXmlEntry(ZipArchive archive, string entryName, XDocument document)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        using var writer = XmlWriter.Create(stream, new XmlWriterSettings
-        {
-            Encoding = new UTF8Encoding(false),
-            OmitXmlDeclaration = false,
-            Indent = false
-        });
-        document.WriteTo(writer);
-    }
+    private static void WriteXmlEntry(ZipArchive archive, string entryName, XDocument document) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteXmlEntry(archive, entryName, document, CompressionLevel.Optimal);
 
     private static void AddDiagnosticOnce(List<DocumentDiagnostic> diagnostics, HashSet<string> seen, string code, string message)
     {
@@ -629,46 +705,10 @@ internal static class OdsWriter
 
     private static string XmlText(string value, List<DocumentDiagnostic> diagnostics, HashSet<string> seen)
     {
-        int first = -1;
-        for (int i = 0; i < value.Length; i++)
-        {
-            if (!XmlConvert.IsXmlChar(value[i]))
-            {
-                first = i;
-                break;
-            }
-        }
-
-        if (first < 0)
-            return value;
-
-        var clean = new StringBuilder(value.Length);
-        clean.Append(value, 0, first);
-
-        for (int i = first; i < value.Length; i++)
-        {
-            char character = value[i];
-
-            if (char.IsHighSurrogate(character) &&
-                i + 1 < value.Length &&
-                char.IsLowSurrogate(value[i + 1]))
-            {
-                clean.Append(character).Append(value[i + 1]);
-                i++;
-                continue;
-            }
-
-            if (XmlConvert.IsXmlChar(character))
-            {
-                clean.Append(character);
-            }
-            else
-            {
-                AddDiagnosticOnce(diagnostics, seen, OdsDiagnosticCodes.ControlCharacterDropped, "A control character that XML cannot represent was dropped.");
-            }
-        }
-
-        return clean.ToString();
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+        if (dropped)
+            AddDiagnosticOnce(diagnostics, seen, OdsDiagnosticCodes.ControlCharacterDropped, "A control character that XML cannot represent was dropped.");
+        return clean;
     }
 
     private static string FormatOdsCondition(ConditionalFormatRule rule) => rule.Type switch

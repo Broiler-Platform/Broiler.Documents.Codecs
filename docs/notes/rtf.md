@@ -81,12 +81,13 @@ results retain their cached text. Export writes live character-style references 
 `\pict` and `\object`/`\*\objdata` are skipped and reported once as
 `rtf.embedded` - or once as `document.capability.not-composed` when the caller
 asked for embedded decoding, since that caller is owed an answer to what it
-asked rather than a note about the document. Also skipped: `\info`
-`\annotation` `\colorschememapping` `\latentstyles` `\datastore` `\themedata`
-`\generator` `\pntext`, and any unknown ignorable destination introduced by
-`\*` - except `\*\shpinst`, which the reader understands (a shape arrives as
-`{\*\shpinst …}`). `\stylesheet` is read, not skipped. `\binN` binary data is
-skipped at the tokenizer (reported as `rtf.bin` when it exceeds `MaxBinBytes`).
+asked rather than a note about the document. `\info` reads `\title`, `\author`
+and `\subject` into `DocumentMetadata` and skips other info subgroups. Also
+skipped: `\annotation` `\colorschememapping` `\latentstyles` `\datastore`
+`\themedata` `\generator` `\pntext`, and any unknown ignorable destination
+introduced by `\*` - except `\*\shpinst`, which the reader understands (a shape
+arrives as `{\*\shpinst …}`). `\stylesheet` is read, not skipped. `\binN` binary
+data is skipped at the tokenizer (reported as `rtf.bin` when it exceeds `MaxBinBytes`).
 
 A `\pict` whose bytes are a recognised raster image becomes an inline picture.
 An `\emfblip` Enhanced Metafile (`fdo39053.rtf`, a diagram with no PNG
@@ -534,7 +535,8 @@ mode, so `AsciiOnly=false` is reported once as
   too). Either word reads back, so the flag round-trips. A page or column break
   on a header, footer or shape paragraph is not written (`rtf.pagebreak.dropped`).
 - **Pictures** are written as a `\pict` destination - `\pngblip` or
-  `\jpegblip`, sized with `\picwgoal`/`\pichgoal` - so they survive into Word
+  `\jpegblip`, sized with `\picw`/`\pich` source dimensions and
+  `\picwgoal`/`\pichgoal` target dimensions - so they survive into Word
   and WordPad. Other image formats are dropped (`rtf.image.format`); a picture
   the caller's resource policy keeps out of the output is left out
   (`rtf.image.omitted`, naming the denial). Because the reader skips `\pict`,
@@ -542,7 +544,10 @@ mode, so `AsciiOnly=false` is reported once as
   format that round-trips pictures.
 - **Tables** are written natively (`\trowd ... \cell ... \row`), preserving the
   cell grid, column widths, borders, shading, cell padding, horizontal and
-  vertical merges, and floating table positioning.
+  vertical merges, and floating table positioning. A table nested in a cell
+  becomes text in the outer cell, with its nested grid lost. The writer emits
+  `rtf.table.nested` once and returns `Partial` with the written RTF.
+  Use DOCX or ODT when the nested grid must survive.
 - **Shapes** are written as a `\shp` group at the head of the anchored
   paragraph, carrying box, fill, outline and text - all the reader takes back.
   A floating picture is instead written into its paragraph
@@ -582,6 +587,7 @@ caller asked for that this codec does not do.
 | `rtf.list` | Warning | Read | An unsupported or incomplete list definition could not be fully imported. Once per read. |
 | `rtf.shape.line` | Info | Read | A legacy drawing-object slanted line was not read. Modern `shapeType` 20 lines retain their geometry. Once per read. |
 | `rtf.shape.table` | Warning | Write | Tables inside a text box are written as paragraphs. Their text is retained, but their cell layout is not written. Once per write. |
+| `rtf.table.nested` | Warning | Write | Nested table text is written in the outer cell. The nested grid is omitted. Once per write. |
 | `rtf.shape.padding` | Warning | Write | Text-box inner padding was not written; the text and outer frame are retained. Once per write. |
 | `rtf.shape.flow` | Warning | Write | Linked text frames, minimum-width sizing, vertical text alignment or explicit overflow were not written; frame text is retained. |
 | `rtf.fill.extended` | Warning | Write | Bitmap and hatch fills, centred gradients, gradient borders or page-fill bounds were approximated. |
@@ -603,6 +609,10 @@ caller asked for that this codec does not do.
 | `rtf.image.omitted` | Warning | Write | The caller's resource policy did not permit a picture into the output; the message names the denial. |
 | `rtf.image.anchored` | Warning | Write | A floating picture was written into its paragraph; its position beside the text was not kept. |
 | `rtf.shape.page` | Warning | Write | A shape anchored to a page by number was written beside its paragraph with `\shpbypage`; RTF can measure from the page but not name it. A shape measured from the page its paragraph is on (`DocumentShape.OffsetFromPage`) is written with `\shpbypage` too, and is not reported: that is exactly what RTF says. |
+| `rtf.border.style` | Warning | Read | A non-solid cell or page border style (such as dashed, dotted, or double) was retained as a single solid rule. Once per read. |
+| `rtf.border.width` | Warning | Write | A cell border wider than 75 twips (3.75 pt) was clamped to RTF's maximum border width. Once per write. |
+| `rtf.underline.pattern` | Warning | Read | An RTF underline pattern was retained as a single continuous underline. Once per read. |
+| `rtf.strike.double` | Warning | Read | An RTF double strikethrough was retained as a single rule. Once per read. |
 | `document.capability.not-composed` | Warning | Write | Something the caller asked for that this codec does not compose: `AsciiOnly=false` on a write. |
 
 ## Standards and rights

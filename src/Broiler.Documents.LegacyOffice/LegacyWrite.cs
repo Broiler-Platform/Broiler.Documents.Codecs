@@ -10,6 +10,23 @@ internal sealed class LegacyWriteException(string code, string message) : Except
     internal string Code { get; } = code;
 }
 
+internal sealed class LegacyWriteDiagnostics(string prefix, List<DocumentDiagnostic> diagnostics)
+{
+    private readonly HashSet<string> _warnings = new(StringComparer.Ordinal);
+
+    internal void Warn(string code, string message)
+    {
+        if (_warnings.Add(code))
+            diagnostics.Add(DocumentDiagnostic.Warning(prefix + code, message));
+    }
+
+    internal static void Check(string prefix, bool condition, string code, string message)
+    {
+        if (!condition)
+            throw new LegacyWriteException(prefix + code, message);
+    }
+}
+
 internal static class LegacyWrite
 {
     internal static async ValueTask<DocumentWriteResult> Run(DocumentWriteRequest request,

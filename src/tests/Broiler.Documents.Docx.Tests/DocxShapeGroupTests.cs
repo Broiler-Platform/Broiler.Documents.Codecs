@@ -148,6 +148,25 @@ public sealed class DocxShapeGroupTests
     }
 
     [Fact]
+    public void Nested_Drawing_Groups_Respect_The_Requested_Depth()
+    {
+        string shallow = Box("2", 0, 0, 1270000, 635000, "007929");
+        string deep = "<wpg:grpSp><wpg:grpSpPr/><wpg:grpSp><wpg:grpSpPr/>" +
+            Box("3", 0, 0, 1270000, 635000, "5EAD35") + "</wpg:grpSp></wpg:grpSp>";
+        string body = "<w:p>" + Group(Transform(0, 0, 2540000, 1270000, 0, 0, 2540000, 1270000), shallow + deep) +
+            "<w:r><w:t>body</w:t></w:r></w:p>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 1)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+
+        Assert.Equal(BColor.FromArgb(0x00, 0x79, 0x29), Assert.Single(limited.Document.Shapes).Fill!.Start);
+        Assert.Equal("body", limited.Document.PlainText);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.shape.group");
+        Assert.Equal(2, admitted.Document.Shapes.Count);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.shape.group");
+    }
+
+    [Fact]
     public void A_Groups_Boxes_Keep_Its_Anchor_Stacking()
     {
         RichTextDocument document = Read(Group(

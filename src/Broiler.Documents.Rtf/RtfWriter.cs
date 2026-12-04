@@ -45,7 +45,12 @@ public static class RtfWriter
                 "This writer emits non-ASCII characters as \\uN? escapes only; raw high bytes are not implemented, so AsciiOnly=false was not honoured."));
         }
 
-        DocumentConversionContext resources = (options ?? DocumentWriteOptions.Default).Resources;
+        DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
+        DocumentConversionContext resources = writeOptions.Resources;
+        DocumentMetadataReport.Describe(
+            writeOptions.Metadata,
+            DocumentMetadataReport.StatedFields(writeOptions.Metadata),
+            diagnostics);
         var reported = new HashSet<string>(StringComparer.Ordinal);
         if (document.PageBackground?.HasExtendedPaint == true || System.Linq.Enumerable.Any(document.Shapes, shape => shape.Fill?.HasExtendedPaint == true))
             AddOnce(diagnostics, reported, "rtf.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
@@ -96,6 +101,18 @@ public static class RtfWriter
             section.FootnotesEnding.Count > 0))
             AddOnce(diagnostics, reported, "rtf.sections", "Some section properties were omitted.");
 
+        Dictionary<int, List<DocumentShape>>? shapesByParagraph = null;
+        if (document.Shapes.Count > 0)
+        {
+            shapesByParagraph = new Dictionary<int, List<DocumentShape>>();
+            foreach (DocumentShape shape in document.Shapes)
+            {
+                if (!shapesByParagraph.TryGetValue(shape.ParagraphIndex, out List<DocumentShape>? anchored))
+                    shapesByParagraph[shape.ParagraphIndex] = anchored = [];
+                anchored.Add(shape);
+            }
+        }
+
         DocumentSection? currentSection = null;
         for (int i = 0; i < document.Paragraphs.Count; i++)
         {
@@ -131,7 +148,7 @@ public static class RtfWriter
 
             if (DocumentTable.StartingAt(document.Tables, i) is DocumentTable table)
             {
-                WriteTable(sb, document, table, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
+                WriteTable(sb, document, table, shapesByParagraph, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
                 i = table.ParagraphEnd - 1;
                 continue;
             }
@@ -145,9 +162,9 @@ public static class RtfWriter
                 breaks = breaks with { PageBreakBefore = false, ColumnBreakBefore = false };
             WritePageBreak(sb, breaks, first: i == 0);
             sb.Append(' ');
-            foreach (DocumentShape shape in document.Shapes)
+            if (shapesByParagraph is not null && shapesByParagraph.TryGetValue(i, out List<DocumentShape>? anchoredShapes))
             {
-                if (shape.ParagraphIndex == i)
+                foreach (DocumentShape shape in anchoredShapes)
                     WriteShape(sb, shape, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
             }
 
@@ -430,27 +447,22 @@ public static class RtfWriter
         if (geometry is null || !geometry.IsUsable)
             return;
 
-        Append(sb, "paperw", geometry.Width);
-        Append(sb, "paperh", geometry.Height);
-        Append(sb, "margl", geometry.MarginLeft);
-        Append(sb, "margr", geometry.MarginRight);
-        Append(sb, "margt", geometry.MarginTop);
-        Append(sb, "margb", geometry.MarginBottom);
+        AppendTwips(sb, "paperw", geometry.Width);
+        AppendTwips(sb, "paperh", geometry.Height);
+        AppendTwips(sb, "margl", geometry.MarginLeft);
+        AppendTwips(sb, "margr", geometry.MarginRight);
+        AppendTwips(sb, "margt", geometry.MarginTop);
+        AppendTwips(sb, "margb", geometry.MarginBottom);
         if (geometry.HeaderDistance > 0)
-            Append(sb, "headery", geometry.HeaderDistance);
+            AppendTwips(sb, "headery", geometry.HeaderDistance);
         if (geometry.FooterDistance > 0)
-            Append(sb, "footery", geometry.FooterDistance);
+            AppendTwips(sb, "footery", geometry.FooterDistance);
         if (geometry.HasColumns)
         {
             sb.Append("\\cols").Append(geometry.ColumnCount.ToString(CultureInfo.InvariantCulture));
-            Append(sb, "colsx", geometry.ColumnGap);
+            AppendTwips(sb, "colsx", geometry.ColumnGap);
         }
     }
-
-    /// <summary>One control word carrying a length, converted from points to twips.</summary>
-    private static void Append(StringBuilder sb, string word, double points) =>
-        sb.Append('\\').Append(word)
-            .Append(((long)Math.Round(points * 20)).ToString(CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Writes the header and footer destinations, before the body.
@@ -520,6 +532,7 @@ public static class RtfWriter
         StringBuilder sb,
         RichTextDocument document,
         DocumentTable table,
+        Dictionary<int, List<DocumentShape>>? shapesByParagraph,
         RtfWriteLists lists,
         DocumentStyleDefaults defaults,
         ResourceTable<string> fonts,
@@ -529,6 +542,13 @@ public static class RtfWriter
         HashSet<string> reported)
     {
         int leftTwips = (int)Math.Round(table.LeftIndent * 20);
+        double[]? prefixWidths = null;
+        if (table.ColumnWidths.Count > 0)
+        {
+            prefixWidths = new double[table.ColumnWidths.Count + 1];
+            for (int i = 0; i < table.ColumnWidths.Count; i++)
+                prefixWidths[i + 1] = prefixWidths[i] + table.ColumnWidths[i];
+        }
 
         foreach (TableRow row in table.Rows)
         {
@@ -597,10 +617,10 @@ public static class RtfWriter
                 if (!cell.Shading.IsEmpty && cell.Shading.A > 0)
                     sb.Append($"\\clcbpat{colors.IndexOf(cell.Shading)}");
 
-                WriteCellBorder(sb, "clbrdrt", cell.Borders.Top, colors);
-                WriteCellBorder(sb, "clbrdrb", cell.Borders.Bottom, colors);
-                WriteCellBorder(sb, "clbrdrl", cell.Borders.Left, colors);
-                WriteCellBorder(sb, "clbrdrr", cell.Borders.Right, colors);
+                WriteCellBorder(sb, "clbrdrt", cell.Borders.Top, colors, diagnostics, reported);
+                WriteCellBorder(sb, "clbrdrb", cell.Borders.Bottom, colors, diagnostics, reported);
+                WriteCellBorder(sb, "clbrdrl", cell.Borders.Left, colors, diagnostics, reported);
+                WriteCellBorder(sb, "clbrdrr", cell.Borders.Right, colors, diagnostics, reported);
 
                 if (cell.Padding is TableCellPadding p)
                 {
@@ -610,7 +630,7 @@ public static class RtfWriter
                     sb.Append($"\\clpadr{(int)Math.Round(p.Right * 20)}\\clpadfr3");
                 }
 
-                int rightTwips = CalculateRightTwips(table, leftTwips, cell.ColumnIndex + (cell.ColumnSpan > 1 ? 1 : cell.ColumnSpan));
+                int rightTwips = CalculateRightTwips(prefixWidths, leftTwips, cell.ColumnIndex + (cell.ColumnSpan > 1 ? 1 : cell.ColumnSpan));
                 sb.Append($"\\cellx{rightTwips}");
 
                 if (cell.ColumnSpan > 1)
@@ -618,7 +638,7 @@ public static class RtfWriter
                     for (int i = 1; i < cell.ColumnSpan; i++)
                     {
                         sb.Append("\\clmrg");
-                        int colRight = CalculateRightTwips(table, leftTwips, cell.ColumnIndex + i + 1);
+                        int colRight = CalculateRightTwips(prefixWidths, leftTwips, cell.ColumnIndex + i + 1);
                         sb.Append($"\\cellx{colRight}");
                     }
                 }
@@ -633,6 +653,12 @@ public static class RtfWriter
                 }
                 else
                 {
+                    if (cell.Tables.Count > 0)
+                    {
+                        AddOnce(diagnostics, reported, "rtf.table.nested",
+                            "Nested table text was written in the outer cell. The nested table grid was not written.");
+                    }
+
                     for (int p = cell.ParagraphIndex; p < cell.ParagraphEnd; p++)
                     {
                         RichTextParagraph paragraph = document.Paragraphs[p];
@@ -640,9 +666,9 @@ public static class RtfWriter
                         WriteParagraphProperties(sb, paragraph.Style, colors, diagnostics, reported);
                         lists.WriteReference(sb, p);
                         sb.Append(' ');
-                        foreach (DocumentShape shape in document.Shapes)
+                        if (shapesByParagraph is not null && shapesByParagraph.TryGetValue(p, out List<DocumentShape>? cellShapes))
                         {
-                            if (shape.ParagraphIndex == p)
+                            foreach (DocumentShape shape in cellShapes)
                                 WriteShape(sb, shape, lists, defaults, fonts, colors, resources, diagnostics, reported);
                         }
                         WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
@@ -664,7 +690,13 @@ public static class RtfWriter
         }
     }
 
-    private static void WriteCellBorder(StringBuilder sb, string sideWord, TableBorder border, ResourceTable<BColor> colors)
+    private static void WriteCellBorder(
+        StringBuilder sb,
+        string sideWord,
+        TableBorder border,
+        ResourceTable<BColor> colors,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> reported)
     {
         if (!border.IsVisible)
         {
@@ -679,20 +711,21 @@ public static class RtfWriter
             TableBorderStyle.Double => "\\brdrdb",
             _ => "\\brdrs",
         };
-        int widthTwips = Math.Max(1, (int)Math.Round(border.Width * 20));
+        int requestedTwips = (int)Math.Round(border.Width * 20);
+        if (requestedTwips > 75)
+            AddOnce(diagnostics, reported, "rtf.border.width", "A cell border wider than 75 twips (3.75 pt) was clamped to RTF's maximum border width.");
+        int widthTwips = Math.Clamp(requestedTwips, 1, 75);
         sb.Append($"\\{sideWord}{styleWord}\\brdrw{widthTwips}");
         if (!border.Color.IsEmpty && border.Color.A > 0)
             sb.Append($"\\brdrcf{colors.IndexOf(border.Color)}");
     }
 
-    private static int CalculateRightTwips(DocumentTable table, int leftTwips, int columnEnd)
+    private static int CalculateRightTwips(double[]? prefixWidths, int leftTwips, int columnEnd)
     {
-        if (table.ColumnWidths.Count > 0)
+        if (prefixWidths is not null)
         {
-            double widthSum = 0;
-            for (int i = 0; i < columnEnd && i < table.ColumnWidths.Count; i++)
-                widthSum += table.ColumnWidths[i];
-            return leftTwips + (int)Math.Round(widthSum * 20);
+            int idx = Math.Clamp(columnEnd, 0, prefixWidths.Length - 1);
+            return leftTwips + (int)Math.Round(prefixWidths[idx] * 20);
         }
 
         return leftTwips + (columnEnd * 2000);
@@ -1147,6 +1180,12 @@ public static class RtfWriter
         string blip)
     {
         sb.Append("{\\pict").Append(blip);
+        if (DocumentImageFormats.ReadPixelDimensions(payload.Span) is (int pixelWidth, int pixelHeight) &&
+            pixelWidth > 0 && pixelHeight > 0)
+        {
+            sb.Append("\\picw").Append(pixelWidth);
+            sb.Append("\\pich").Append(pixelHeight);
+        }
 
         // A resolved size covers the auto cases too: a picture that states only
         // one dimension, or neither, still has a size once its intrinsic pixels

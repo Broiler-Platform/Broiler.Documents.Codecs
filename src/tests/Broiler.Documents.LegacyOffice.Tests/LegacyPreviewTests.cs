@@ -56,6 +56,32 @@ public sealed class LegacyPreviewTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Host_Selection_Enforces_The_Forward_Only_Compound_Input_Limit(bool exactLimit)
+    {
+        var catalog = new DocumentCodecCatalog([new XlsDocumentCodec()]);
+        byte[] bytes = Workbook(2);
+        var options = new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: exactLimit ? bytes.Length : bytes.Length - 1));
+        using var input = DocumentInput.FromStream(new ForwardOnly(bytes), leaveOpen: false);
+
+        var selected = LegacyOfficeClassifier.ReadIfCompoundFile(catalog, new DocumentReadRequest(input, options));
+
+        Assert.NotNull(selected);
+        if (exactLimit)
+        {
+            Assert.Equal(DocumentResultStatus.Success, selected.Result.Status);
+            Assert.Equal(2, Assert.Single(selected.Result.Document.Tables).Rows.Count);
+        }
+        else
+        {
+            Assert.Null(selected.Codec);
+            Assert.Equal(DocumentResultStatus.Rejected, selected.Result.Status);
+            Assert.Equal(DocumentDiagnosticCodes.InputTooLarge, Assert.Single(selected.Result.Diagnostics).Code);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Measures_Ordinary_And_Large_Valid_Inputs(bool spreadsheet)

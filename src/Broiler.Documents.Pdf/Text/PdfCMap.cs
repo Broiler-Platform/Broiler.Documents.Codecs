@@ -19,13 +19,17 @@ namespace Broiler.Documents.Pdf.Text;
 /// <para>
 /// Every mapping is charged against the document's CMap-entry budget, so a file
 /// declaring millions of <c>bfrange</c> entries is rejected rather than absorbed.
+/// Each range candidate examined during lookup is charged to the work budget.
 /// </para>
 /// </remarks>
 internal sealed class PdfCMap
 {
     private readonly List<CodespaceRange> _codespaces = [];
-    private readonly Dictionary<uint, string> _singles = [];
+    private readonly Dictionary<(uint Code, int ByteLength), string> _singles = [];
     private readonly List<BfRange> _ranges = [];
+    private readonly Dictionary<(uint Code, int ByteLength), uint> _cidSingles = [];
+    private readonly List<CidRange> _cidRanges = [];
+    private PdfCMap? _cidBase;
 
     private PdfCMap()
     {
@@ -37,9 +41,13 @@ internal sealed class PdfCMap
     /// <summary>True when the map carries no code-to-text information.</summary>
     public bool IsEmpty => _singles.Count == 0 && _ranges.Count == 0;
 
+    public bool HasCidMappings => ReferenceEquals(this, IdentityTwoByte) ||
+        _cidSingles.Count != 0 || _cidRanges.Count != 0 || _cidBase is not null;
+
     /// <summary>The number of bytes the code starting at <paramref name="offset"/> occupies.</summary>
-    public int CodeLengthAt(byte[] data, int offset)
+    public int CodeLengthAt(byte[] data, int offset, PdfWorkBudget budget)
     {
+        int probes = 0;
         // Codespace ranges are matched shortest-first, which is the format's own
         // rule and also the only order that terminates on malformed overlaps.
         for (int length = 1; length <= 4 && offset + length <= data.Length; length++)
@@ -47,6 +55,7 @@ internal sealed class PdfCMap
             uint code = ReadCode(data, offset, length);
             foreach (CodespaceRange range in _codespaces)
             {
+                ChargeLookupProbe(budget, ref probes);
                 if (range.ByteLength == length && code >= range.Low && code <= range.High)
                     return length;
             }
@@ -58,17 +67,19 @@ internal sealed class PdfCMap
         return _codespaces.Count == 0 ? 1 : Math.Min(_codespaces[0].ByteLength, Math.Max(1, data.Length - offset));
     }
 
-    public bool TryMap(uint code, out string text)
+    public bool TryMap(uint code, int byteLength, PdfWorkBudget budget, out string text)
     {
-        if (_singles.TryGetValue(code, out string? mapped))
+        if (_singles.TryGetValue((code, byteLength), out string? mapped))
         {
             text = mapped;
             return true;
         }
 
+        int probes = 0;
         foreach (BfRange range in _ranges)
         {
-            if (code < range.Low || code > range.High)
+            ChargeLookupProbe(budget, ref probes);
+            if (range.ByteLength != byteLength || code < range.Low || code > range.High)
                 continue;
 
             if (range.Destinations is { } destinations)
@@ -89,6 +100,32 @@ internal sealed class PdfCMap
 
         text = string.Empty;
         return false;
+    }
+
+    public uint? MapCid(uint code, int byteLength, PdfWorkBudget budget)
+    {
+        if (ReferenceEquals(this, IdentityTwoByte))
+            return byteLength == 2 ? code : null;
+
+        if (_cidSingles.TryGetValue((code, byteLength), out uint cid))
+            return cid;
+
+        int probes = 0;
+        foreach (CidRange range in _cidRanges)
+        {
+            ChargeLookupProbe(budget, ref probes);
+            if (range.ByteLength == byteLength && code >= range.Low && code <= range.High)
+                return range.FirstCid + (code - range.Low);
+        }
+
+        return _cidBase?.MapCid(code, byteLength, budget);
+    }
+
+    private static void ChargeLookupProbe(PdfWorkBudget budget, ref int probes)
+    {
+        budget.ChargeWork(1);
+        if ((++probes & 0xFF) == 0)
+            budget.ThrowIfCancelled();
     }
 
     /// <summary>
@@ -128,13 +165,14 @@ internal sealed class PdfCMap
     /// Parses a CMap program. <paramref name="resolveUseCMap"/> loads a map named
     /// by <c>usecmap</c>; it is bounded by the caller so the chain cannot recurse.
     /// </summary>
-    public static PdfCMap Parse(byte[] data, PdfWorkBudget budget, Func<string, PdfCMap?>? resolveUseCMap = null)
+    public static PdfCMap Parse(
+        byte[] data, PdfWorkBudget budget, Func<string, PdfCMap?>? resolveUseCMap = null, PdfCMap? inherited = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(budget);
 
         var map = new PdfCMap();
-        var lexer = new PdfLexer(data, budget.Limits);
+        var lexer = new PdfLexer(data, budget);
         var operands = new List<PdfToken>();
 
         while (true)
@@ -164,6 +202,12 @@ internal sealed class PdfCMap
                 case "beginbfrange":
                     ReadBfRanges(map, lexer, budget);
                     break;
+                case "begincidchar":
+                    ReadCidMappings(map, lexer, budget, isRange: false);
+                    break;
+                case "begincidrange":
+                    ReadCidMappings(map, lexer, budget, isRange: true);
+                    break;
                 case "usecmap":
                     ApplyUseCMap(map, operands, resolveUseCMap);
                     break;
@@ -172,6 +216,9 @@ internal sealed class PdfCMap
             operands.Clear();
             budget.ChargeWork(2);
         }
+
+        if (inherited is not null && map._cidBase is null)
+            map.Inherit(inherited);
 
         if (map._codespaces.Count == 0)
         {
@@ -185,7 +232,7 @@ internal sealed class PdfCMap
 
     private static void ApplyUseCMap(PdfCMap map, List<PdfToken> operands, Func<string, PdfCMap?>? resolve)
     {
-        if (resolve is null)
+        if (resolve is null || map._cidBase is not null)
             return;
 
         for (int i = operands.Count - 1; i >= 0; i--)
@@ -197,11 +244,48 @@ internal sealed class PdfCMap
             if (parent is null)
                 return;
 
-            map._codespaces.AddRange(parent._codespaces);
-            foreach (KeyValuePair<uint, string> entry in parent._singles)
-                map._singles.TryAdd(entry.Key, entry.Value);
-            map._ranges.AddRange(parent._ranges);
+            map.Inherit(parent);
             return;
+        }
+    }
+
+    private void Inherit(PdfCMap parent)
+    {
+        _codespaces.AddRange(parent._codespaces);
+        foreach (var entry in parent._singles)
+            _singles.TryAdd(entry.Key, entry.Value);
+        _ranges.AddRange(parent._ranges);
+        _cidBase = parent;
+    }
+
+    private static void ReadCidMappings(PdfCMap map, PdfLexer lexer, PdfWorkBudget budget, bool isRange)
+    {
+        while (true)
+        {
+            PdfToken low = lexer.ReadToken();
+            if (low.Type != PdfTokenType.HexString || low.Bytes is not { Length: >= 1 and <= 4 } lowBytes)
+                return;
+
+            PdfToken high = isRange ? lexer.ReadToken() : low;
+            if (high.Type != PdfTokenType.HexString || high.Bytes is not { } highBytes ||
+                highBytes.Length != lowBytes.Length)
+                return;
+
+            PdfToken destination = lexer.ReadToken();
+            if (destination.Type != PdfTokenType.Integer)
+                return;
+
+            uint lowCode = ToCode(lowBytes);
+            uint highCode = ToCode(highBytes);
+            if (highCode < lowCode || destination.Number is < 0 or > ushort.MaxValue ||
+                highCode - lowCode > ushort.MaxValue - destination.Number)
+                continue;
+
+            budget.ChargeCMapEntries((int)(highCode - lowCode + 1));
+            if (isRange)
+                map._cidRanges.Add(new CidRange(lowBytes.Length, lowCode, highCode, (uint)destination.Number));
+            else
+                map._cidSingles[(lowCode, lowBytes.Length)] = (uint)destination.Number;
         }
     }
 
@@ -241,7 +325,8 @@ internal sealed class PdfCMap
             if (text is null)
                 return;
 
-            map._singles[ToCode(source.Bytes ?? [])] = text;
+            if (source.Bytes is { Length: >= 1 and <= 4 } sourceBytes)
+                map._singles[(ToCode(sourceBytes), sourceBytes.Length)] = text;
             budget.ChargeCMapEntries(1);
         }
     }
@@ -258,8 +343,12 @@ internal sealed class PdfCMap
             if (high.Type != PdfTokenType.HexString)
                 return;
 
-            uint lowCode = ToCode(low.Bytes ?? []);
-            uint highCode = ToCode(high.Bytes ?? []);
+            if (low.Bytes is not { Length: >= 1 and <= 4 } lowBytes ||
+                high.Bytes is not { } highBytes || highBytes.Length != lowBytes.Length)
+                return;
+
+            uint lowCode = ToCode(lowBytes);
+            uint highCode = ToCode(highBytes);
             if (highCode < lowCode)
                 (lowCode, highCode) = (highCode, lowCode);
 
@@ -285,7 +374,7 @@ internal sealed class PdfCMap
                         break;
                 }
 
-                map._ranges.Add(new BfRange(lowCode, highCode, string.Empty, [.. destinations]));
+                map._ranges.Add(new BfRange(lowBytes.Length, lowCode, highCode, string.Empty, [.. destinations]));
                 budget.ChargeCMapEntries(destinations.Count);
                 continue;
             }
@@ -294,7 +383,7 @@ internal sealed class PdfCMap
             if (baseText is null)
                 return;
 
-            map._ranges.Add(new BfRange(lowCode, highCode, baseText, null));
+            map._ranges.Add(new BfRange(lowBytes.Length, lowCode, highCode, baseText, null));
 
             // A range costs one entry against the budget per code it can produce:
             // the mapping is lazy, but the promise it makes is not.
@@ -311,18 +400,8 @@ internal sealed class PdfCMap
         _ => null,
     };
 
-    private static string Utf16BigEndian(byte[] bytes)
-    {
-        if (bytes.Length == 0)
-            return string.Empty;
-        if (bytes.Length == 1)
-            return ((char)bytes[0]).ToString();
-
-        var builder = new StringBuilder(bytes.Length / 2);
-        for (int i = 0; i + 1 < bytes.Length; i += 2)
-            builder.Append((char)((bytes[i] << 8) | bytes[i + 1]));
-        return builder.ToString();
-    }
+    private static string Utf16BigEndian(byte[] bytes) =>
+        Structure.PdfTextString.DecodeUtf16BigEndian(bytes);
 
     private static uint ToCode(byte[] bytes)
     {
@@ -331,6 +410,8 @@ internal sealed class PdfCMap
             code = (code << 8) | bytes[i];
         return code;
     }
+
+    private readonly record struct CidRange(int ByteLength, uint Low, uint High, uint FirstCid);
 
     private readonly struct CodespaceRange(int byteLength, uint low, uint high)
     {
@@ -341,8 +422,10 @@ internal sealed class PdfCMap
         public uint High { get; } = high;
     }
 
-    private readonly struct BfRange(uint low, uint high, string baseText, string[]? destinations)
+    private readonly struct BfRange(int byteLength, uint low, uint high, string baseText, string[]? destinations)
     {
+        public int ByteLength { get; } = byteLength;
+
         public uint Low { get; } = low;
 
         public uint High { get; } = high;

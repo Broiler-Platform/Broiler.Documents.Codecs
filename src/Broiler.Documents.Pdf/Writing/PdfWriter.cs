@@ -42,9 +42,10 @@ internal sealed class PdfWriter
 
     private readonly PdfWriteOptions _options;
     private readonly PdfCodecServices _services;
+    private readonly IPdfFontMetricsProvider _fontMetrics;
     private readonly PdfDiagnosticSink _diagnostics;
     private readonly List<long> _offsets = [];
-    private readonly MemoryStream _buffer = new();
+    private readonly MemoryStream _buffer;
     private readonly CancellationToken _cancellationToken;
 
     /// <summary>The page the layout used, which the MediaBox has to agree with.</summary>
@@ -59,8 +60,11 @@ internal sealed class PdfWriter
     {
         _options = options;
         _services = services;
+        _fontMetrics = services.FontMetrics is PdfFontServiceMetricsAdapter adapter
+            ? adapter.TrackWriteUsage() : services.FontMetrics;
         _diagnostics = diagnostics;
         _cancellationToken = cancellationToken;
+        _buffer = new OutputBuffer(options.PdfLimits.MaxOutputBytes, options.PdfLimits.MaxOutputBytes);
     }
 
     public static PdfWriteResult Write(
@@ -78,13 +82,14 @@ internal sealed class PdfWriter
         var diagnostics = new PdfDiagnosticSink(options.PdfLimits.MaxDiagnostics);
         var writer = new PdfWriter(options, services, diagnostics, cancellationToken);
 
-        byte[] bytes;
+        byte[] buffer;
+        int byteLength;
         int pageCount;
         try
         {
             // Everything that can reject the document happens before a byte reaches
             // the destination: layout, policy, encoding, and the output budget.
-            (bytes, pageCount) = writer.Build(document);
+            (buffer, byteLength, pageCount) = writer.Build(document);
         }
         catch (PdfLimitExceededException e)
         {
@@ -100,8 +105,8 @@ internal sealed class PdfWriter
         long written = 0;
         try
         {
-            destination.Write(bytes, 0, bytes.Length);
-            written = bytes.Length;
+            destination.Write(buffer, 0, byteLength);
+            written = byteLength;
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or NotSupportedException)
         {
@@ -133,19 +138,10 @@ internal sealed class PdfWriter
     }
 
 
-    private (byte[] Bytes, int PageCount) Build(RichTextDocument document)
+    private (byte[] Buffer, int ByteLength, int PageCount) Build(RichTextDocument document)
     {
         PdfUriPolicy policy = _options.UriPolicy ?? _services.UriPolicy;
-        IPdfFontMetricsProvider metrics = _services.FontMetrics;
-
-        if (metrics.IsApproximate)
-        {
-            _diagnostics.Info(
-                PdfDiagnosticCodes.WriteMetricsApproximate,
-                "Line breaking used the built-in approximate metric model. Pagination is deterministic and reproducible, but glyph advances in a viewer will differ slightly from the measured ones.");
-        }
-
-        var layout = new PdfPageLayout(_options, metrics, policy, _diagnostics, _cancellationToken);
+        var layout = new PdfPageLayout(_options, _fontMetrics, policy, _diagnostics, _cancellationToken);
         List<PdfLayoutPage> pages = _options.PaginatedArtifact is not null
             ? layout.BuildFromArtifact(_options.PaginatedArtifact, document)
             : layout.Build(document);
@@ -153,9 +149,6 @@ internal sealed class PdfWriter
         // document's when it states one.
         _pageSetup = layout.SetupFor(document);
         _pageBackground = document.PageBackground;
-
-        if (pages.Count > _options.PdfLimits.MaxPageCount)
-            throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxPageCount), _options.PdfLimits.MaxPageCount);
 
         var fonts = new FontTable();
         foreach (PdfLayoutPage page in pages)
@@ -220,10 +213,14 @@ internal sealed class PdfWriter
         WriteXref(objectCount);
         WriteTrailer(objectCount, infoObject, xrefOffset);
 
-        if (_buffer.Length > _options.PdfLimits.MaxOutputBytes)
-            throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxOutputBytes), _options.PdfLimits.MaxOutputBytes);
+        if (_fontMetrics.IsApproximate)
+        {
+            _diagnostics.Info(
+                PdfDiagnosticCodes.WriteMetricsApproximate,
+                "The PDF write used approximate font metrics. Positions and glyph advances may differ from those in a viewer.");
+        }
 
-        return (_buffer.ToArray(), pages.Count);
+        return (_buffer.GetBuffer(), (int)_buffer.Length, pages.Count);
     }
 
     // ---- document objects -----------------------------------------------------
@@ -322,7 +319,10 @@ internal sealed class PdfWriter
 
     private byte[] BuildContentStream(PdfLayoutPage page, FontTable fonts)
     {
-        var content = new MemoryStream();
+        // The output ceiling applies to the encoded stream when compression is enabled.
+        using MemoryStream content = _options.CompressStreams
+            ? new MemoryStream()
+            : PageOutputBuffer();
 
         // The page's own colour is the bottom layer of all.
         PdfPageSetup setup = page.Setup ?? _pageSetup;
@@ -342,8 +342,8 @@ internal sealed class PdfWriter
             if (run.Background.IsEmpty || run.Background.A == 0)
                 continue;
 
-            double descent = _services.FontMetrics.GetDescent(run.Font) / 1000d * run.FontSize;
-            double ascent = _services.FontMetrics.GetAscent(run.Font) / 1000d * run.FontSize;
+            double descent = _fontMetrics.GetDescent(run.Font) / 1000d * run.FontSize;
+            double ascent = _fontMetrics.GetAscent(run.Font) / 1000d * run.FontSize;
             AppendAscii(content, FillColor(run.Background));
             AppendAscii(content, Rectangle(run.X, run.Baseline - descent, run.Width, ascent + descent));
         }
@@ -423,8 +423,8 @@ internal sealed class PdfWriter
             return;
         }
 
-        double descent = _services.FontMetrics.GetDescent(run.Font) / 1000d * run.FontSize;
-        double ascent = _services.FontMetrics.GetAscent(run.Font) / 1000d * run.FontSize;
+        double descent = _fontMetrics.GetDescent(run.Font) / 1000d * run.FontSize;
+        double ascent = _fontMetrics.GetAscent(run.Font) / 1000d * run.FontSize;
 
         BeginObject(objectNumber);
         var builder = new StringBuilder("<< /Type /Annot /Subtype /Link /Rect [")
@@ -570,7 +570,7 @@ internal sealed class PdfWriter
             return normalized.ToString();
         }
 
-        byte[] digest = SHA256.HashData(_buffer.ToArray());
+        byte[] digest = SHA256.HashData(_buffer.GetBuffer().AsSpan(0, (int)_buffer.Length));
         var hex = new StringBuilder(32);
         for (int i = 0; i < 16; i++)
             hex.Append(digest[i].ToString("X2", CultureInfo.InvariantCulture));
@@ -859,41 +859,12 @@ internal sealed class PdfWriter
     /// anything else takes the UTF-16BE form the format defines, so a title with
     /// non-Latin characters survives even though page text does not yet.
     /// </summary>
-    private static byte[] EncodeTextString(string text)
+    private static byte[] EncodeTextString(string text) =>
+        PdfSyntaxPrimitives.EncodeTextString(text);
+
+    private byte[] Deflate(byte[] data)
     {
-        bool latin = true;
-        foreach (char c in text)
-        {
-            if (c > 0xFF)
-            {
-                latin = false;
-                break;
-            }
-        }
-
-        if (latin)
-        {
-            var bytes = new byte[text.Length];
-            for (int i = 0; i < text.Length; i++)
-                bytes[i] = (byte)text[i];
-            return bytes;
-        }
-
-        var utf16 = new byte[(text.Length * 2) + 2];
-        utf16[0] = 0xFE;
-        utf16[1] = 0xFF;
-        for (int i = 0; i < text.Length; i++)
-        {
-            utf16[2 + (i * 2)] = (byte)(text[i] >> 8);
-            utf16[3 + (i * 2)] = (byte)text[i];
-        }
-
-        return utf16;
-    }
-
-    private static byte[] Deflate(byte[] data)
-    {
-        using var output = new MemoryStream();
+        using var output = PageOutputBuffer();
         using (var compressor = new System.IO.Compression.ZLibStream(
                    output,
                    System.IO.Compression.CompressionLevel.Optimal,
@@ -903,6 +874,42 @@ internal sealed class PdfWriter
         }
 
         return output.ToArray();
+    }
+
+    private OutputBuffer PageOutputBuffer() =>
+        new(_options.PdfLimits.MaxOutputBytes - _buffer.Length, _options.PdfLimits.MaxOutputBytes);
+
+    private sealed class OutputBuffer(long ceiling, long outputLimit) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            CheckWrite(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            CheckWrite(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            CheckWrite(1);
+            base.WriteByte(value);
+        }
+
+        private void CheckWrite(int count)
+        {
+            long end = Position + count;
+            if (end > ceiling)
+                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxOutputBytes), outputLimit);
+
+            // Limit MemoryStream's capacity growth as well as its logical length.
+            if (end > Capacity && end <= Array.MaxLength)
+                Capacity = (int)Math.Min(Math.Min(ceiling, Array.MaxLength),
+                    Math.Max(end, Math.Max(256, 2L * Capacity)));
+        }
     }
 
     /// <summary>The fonts a document uses, and the resource name each gets.</summary>

@@ -37,6 +37,7 @@ internal sealed class OdtImageLoader(
     private readonly OdtManifest _manifest = manifest;
     private readonly DocumentLimits _limits = limits;
     private readonly DocumentConversionContextBuilder _resources = resources;
+    private GeneratedImageBudget _generatedBudget = new(limits);
     private enum LoadResult { Success, Missing, Limit, Format, External, Blank }
     private readonly Dictionary<string, (PicturePart? Part, LoadResult Result)> _parts = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Lazy<BImageResource> AudioPreview = new(CreateAudioPreview);
@@ -180,7 +181,7 @@ internal sealed class OdtImageLoader(
                 new DocumentResourceRequest(
                     picture.Resource,
                     DocumentResourceProvenance.ReadFromSource,
-                    DocumentResourceDisposition.Embedded,
+                    part.Disposition,
                     picture.Name,
                     "ODT"),
                 DocumentResourceOperations.ExtractToModel,
@@ -212,9 +213,9 @@ internal sealed class OdtImageLoader(
         if (folder.Length == 0 || OdtPackage.FindEntry(_archive, folder + "/content.xml") is not ZipArchiveEntry entry)
             return null;
         XDocument? content = OdtPackage.LoadEntryXml(entry, _limits, [], "odt.xml");
-        if (content?.Root is not XElement root || OdtChartPreview.Render(root, width, height) is not byte[] png)
+        if (content?.Root is not XElement root || OdtChartPreview.Render(root, width, height) is not byte[] png || !_generatedBudget.TryReserve(png.LongLength))
             return null;
-        return new PicturePart(png, "image/png", Path.GetFileName(folder));
+        return new PicturePart(png, "image/png", Path.GetFileName(folder)) { Disposition = DocumentResourceDisposition.Generated };
     }
 
     /// <summary>True when the frame's <c>draw:object</c> names a package folder the manifest declares a formula.</summary>
@@ -459,8 +460,9 @@ internal sealed class OdtImageLoader(
         }
 
         byte[] data = bytes.ToArray();
-        return Decode(data, DocumentImageFormats.ContentTypeForSignature(data),
+        PicturePart? part = Decode(data, DocumentImageFormats.ContentTypeForSignature(data),
             Path.GetFileNameWithoutExtension(name), diagnostics, out result);
+        return part is null ? null : part with { Disposition = DocumentResourceDisposition.Linked };
     }
 
     private PicturePart? ReadPackageEntry(ZipArchive archive, string path, IOdtImageDiagnostics diagnostics, out LoadResult result)
@@ -585,7 +587,9 @@ internal sealed class OdtImageLoader(
             sb.Append('=');
         string encoded = sb.ToString();
 
-        if ((long)encoded.Length / 4 * 3 > _limits.MaxBinBytes)
+        int padding = encoded.EndsWith("==", StringComparison.Ordinal) ? 2 : encoded.EndsWith('=') ? 1 : 0;
+        long exactBytes = encoded.Length == 0 ? 0 : ((long)encoded.Length / 4 * 3) - padding;
+        if (exactBytes > _limits.MaxBinBytes)
         {
             diagnostics.AddDiagnosticOnce(
                 "odt.image.limit",
@@ -680,6 +684,8 @@ internal sealed class OdtImageLoader(
     {
         /// <summary>How LibreOffice ranks the source format among a frame's alternatives.</summary>
         public int Quality { get; init; }
+
+        public DocumentResourceDisposition Disposition { get; init; } = DocumentResourceDisposition.Embedded;
     }
 }
 

@@ -87,19 +87,14 @@ internal static class MarkdownInlineParser
 
                 if (imageHref.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!DataUriParser.TryParse(imageHref, out string mediaType, out ReadOnlyMemory<byte> data, out _))
+                    if (!DataUriParser.TryParse(imageHref, limits.MaxBinBytes,
+                        out string mediaType, out ReadOnlyMemory<byte> data, out bool exceededLimit))
                     {
                         diagnostics.Add(DocumentDiagnostic.Warning(
-                            "markdown.image.malformed",
-                            "An embedded Markdown image data URI was malformed and could not be decoded."));
-                        foreach (MarkdownSegment segment in Parse(description, style, diagnostics, limits, resources))
-                            Add(segments, segment.Text, segment.Style);
-                    }
-                    else if (data.Length > limits.MaxBinBytes)
-                    {
-                        diagnostics.Add(DocumentDiagnostic.Warning(
-                            "markdown.image.limit",
-                            "A Markdown embedded image exceeded MaxBinBytes and was skipped."));
+                            exceededLimit ? "markdown.image.limit" : "markdown.image.malformed",
+                            exceededLimit
+                                ? "A Markdown embedded image exceeded MaxBinBytes and was skipped."
+                                : "An embedded Markdown image data URI was malformed and could not be decoded."));
                         foreach (MarkdownSegment segment in Parse(description, style, diagnostics, limits, resources))
                             Add(segments, segment.Text, segment.Style);
                     }
@@ -108,7 +103,7 @@ internal static class MarkdownInlineParser
                         BImageResource? resource = null;
                         try
                         {
-                            resource = BImageResource.FromEncoded(data, mediaType);
+                            resource = DocumentImageFormats.CreateEncodedResource(data, mediaType);
                         }
                         catch (Exception ex)
                         {

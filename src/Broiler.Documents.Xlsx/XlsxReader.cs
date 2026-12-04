@@ -4,87 +4,83 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Text;
+using System.Threading;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
 using Broiler.Graphics.Color;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Documents.Packaging;
+using Broiler.Documents.SpreadsheetInterop;
 
 namespace Broiler.Documents.Xlsx;
 
-internal sealed record XlsxRelationship(string Id, string Type, string Target);
-
 internal static class XlsxReader
 {
-    private static readonly Dictionary<int, string> BuiltinNumberFormats = new()
-    {
-        { 0, "General" },
-        { 1, "0" },
-        { 2, "0.00" },
-        { 3, "#,##0" },
-        { 4, "#,##0.00" },
-        { 9, "0%" },
-        { 10, "0.00%" },
-        { 11, "0.00E+00" },
-        { 12, "# ?/?" },
-        { 13, "# ??/??" },
-        { 14, "yyyy-mm-dd" },
-        { 15, "d-mmm-yy" },
-        { 16, "d-mmm" },
-        { 17, "mmm-yy" },
-        { 18, "h:mm AM/PM" },
-        { 19, "h:mm:ss AM/PM" },
-        { 20, "h:mm" },
-        { 21, "h:mm:ss" },
-        { 22, "yyyy-mm-dd hh:mm" },
-        { 37, "#,##0 ;(#,##0)" },
-        { 38, "#,##0 ;[Red](#,##0)" },
-        { 39, "#,##0.00;(#,##0.00)" },
-        { 40, "#,##0.00;[Red](#,##0.00)" },
-        { 44, "_($* #,##0.00_)" },
-        { 45, "mm:ss" },
-        { 46, "[h]:mm:ss" },
-        { 47, "mm:ss.0" },
-        { 48, "##0.0E+0" },
-        { 49, "@" }
-    };
+    private const int MaxWorksheetRows = 1_048_576;
+    private const int MaxWorksheetColumns = 16_384;
 
-    public static XlsxReadResult Read(Stream stream, DocumentReadOptions options)
+    public static XlsxReadResult Read(Stream stream, DocumentReadOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();
+        var diagnosticOnce = new HashSet<string>(StringComparer.Ordinal);
 
-        if (stream.CanSeek && stream.Length > options.Limits.MaxDocumentBytes)
+        MemoryStream? bufferedStream = null;
+        if (stream.CanSeek)
         {
-            throw new DocumentLimitExceededException(
-                $"Document size {stream.Length} bytes exceeds limit of {options.Limits.MaxDocumentBytes} bytes.");
+            long remaining = stream.Length - stream.Position;
+            if (remaining > options.Limits.MaxDocumentBytes)
+            {
+                throw new DocumentLimitExceededException(
+                    $"Document size {remaining} bytes exceeds limit of {options.Limits.MaxDocumentBytes} bytes.");
+            }
+        }
+        else
+        {
+            BoundedReadBuffer input = BoundedStreamReader.Read(stream, options.Limits.MaxDocumentBytes, cancellationToken);
+            if (input.Truncated)
+            {
+                throw new DocumentLimitExceededException(
+                    $"Document size exceeds limit of {options.Limits.MaxDocumentBytes} bytes.");
+            }
+            bufferedStream = new MemoryStream(input.Bytes, writable: false);
         }
 
         ZipArchive archive;
         try
         {
-            archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            archive = new ZipArchive(bufferedStream ?? stream, ZipArchiveMode.Read, leaveOpen: bufferedStream is null);
         }
         catch (InvalidDataException ex)
         {
+            bufferedStream?.Dispose();
             diagnostics.Add(DocumentDiagnostic.Error(XlsxDiagnosticCodes.Corrupt, "Failed to open XLSX package: " + ex.Message));
             return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
         }
 
         using (archive)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // 1. Locate workbook part from _rels/.rels
-            string? workbookPartPath = FindWorkbookPartPath(archive);
+            string? workbookPartPath = OpcPackage.FindMainPartPath(
+                archive,
+                XlsxNamespaces.OfficeDocumentRelationship,
+                "xl/workbook.xml",
+                options.Limits,
+                diagnostics,
+                XlsxDiagnosticCodes.RelationshipsInvalid);
             if (workbookPartPath is null)
             {
                 diagnostics.Add(DocumentDiagnostic.Error(XlsxDiagnosticCodes.MissingWorkbook, "Package contains no workbook part."));
                 return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
             }
 
-            ZipArchiveEntry? workbookEntry = FindEntry(archive, workbookPartPath);
+            ZipArchiveEntry? workbookEntry = OpcPackage.FindEntry(archive, workbookPartPath);
             if (workbookEntry is null)
             {
                 diagnostics.Add(DocumentDiagnostic.Error(XlsxDiagnosticCodes.MissingWorkbook, $"Workbook part '{workbookPartPath}' not found in package."));
@@ -98,23 +94,33 @@ internal static class XlsxReader
             }
 
             // 2. Read workbook relationships
-            string workbookBaseDir = GetBaseDirectory(workbookPartPath);
-            string workbookRelsPath = GetRelationshipsPartPath(workbookPartPath);
-            var workbookRels = ReadRelationships(archive, workbookRelsPath, workbookBaseDir, options.Limits, diagnostics);
+            string workbookBaseDir = OpcPackage.BasePartDirectory(workbookPartPath);
+            string workbookRelsPath = OpcPackage.RelationshipsPartPath(workbookPartPath);
+            OpcRelationships workbookRels = OpcPackage.ReadRelationships(
+                archive,
+                workbookRelsPath,
+                workbookBaseDir,
+                options.Limits,
+                diagnostics,
+                XlsxDiagnosticCodes.RelationshipsInvalid,
+                inferExternalFromScheme: true);
 
             // 3. Read shared strings
             var sharedStrings = new List<string>();
-            string? sharedStringsRelTarget = workbookRels.FirstOrDefault(r => r.Type.EndsWith("/sharedStrings", StringComparison.OrdinalIgnoreCase))?.Target;
+            string? sharedStringsRelTarget = workbookRels.FirstTargetOrDefault(r => r.Type.EndsWith("/sharedStrings", StringComparison.OrdinalIgnoreCase));
             if (sharedStringsRelTarget is not null)
             {
-                ZipArchiveEntry? sstEntry = FindEntry(archive, sharedStringsRelTarget);
+                ZipArchiveEntry? sstEntry = OpcPackage.FindEntry(archive, sharedStringsRelTarget);
                 if (sstEntry is not null)
                 {
                     XDocument? sstXml = DocumentPackage.LoadEntryXml(sstEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.SharedStringsInvalid, "Shared Strings");
                     if (sstXml?.Root is not null)
                     {
+                        int sstCount = 0;
                         foreach (XElement si in sstXml.Root.Elements(XlsxNamespaces.Spreadsheet + "si"))
                         {
+                            if ((++sstCount & 255) == 0)
+                                cancellationToken.ThrowIfCancellationRequested();
                             sharedStrings.Add(ExtractStringFromSi(si));
                         }
                     }
@@ -122,19 +128,19 @@ internal static class XlsxReader
             }
 
             // 4. Read styles & number formats
-            string? themeTarget = workbookRels.FirstOrDefault(r => r.Type.EndsWith("/theme", StringComparison.OrdinalIgnoreCase))?.Target;
-            XElement? theme = themeTarget is not null && FindEntry(archive, themeTarget) is { } themeEntry
+            string? themeTarget = workbookRels.FirstTargetOrDefault(r => r.Type.EndsWith("/theme", StringComparison.OrdinalIgnoreCase));
+            XElement? theme = themeTarget is not null && OpcPackage.FindEntry(archive, themeTarget) is { } themeEntry
                 ? DocumentPackage.LoadEntryXml(themeEntry, options.Limits.MaxBinBytes, diagnostics,
                     XlsxDiagnosticCodes.StylesInvalid, "Theme")?.Descendants().FirstOrDefault(e => e.Name.LocalName == "clrScheme")
                 : null;
             double digitWidth = 7;
             var customFormats = new Dictionary<int, string>();
-            var cellStyles = new List<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)>();
+            var cellStyles = new List<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment? Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)>();
             var dxfStyles = new List<ConditionalFormatStyle>();
-            string? stylesRelTarget = workbookRels.FirstOrDefault(r => r.Type.EndsWith("/styles", StringComparison.OrdinalIgnoreCase))?.Target;
+            string? stylesRelTarget = workbookRels.FirstTargetOrDefault(r => r.Type.EndsWith("/styles", StringComparison.OrdinalIgnoreCase));
             if (stylesRelTarget is not null)
             {
-                ZipArchiveEntry? stylesEntry = FindEntry(archive, stylesRelTarget);
+                ZipArchiveEntry? stylesEntry = OpcPackage.FindEntry(archive, stylesRelTarget);
                 if (stylesEntry is not null)
                 {
                     XDocument? stylesXml = DocumentPackage.LoadEntryXml(stylesEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Styles");
@@ -174,7 +180,6 @@ internal static class XlsxReader
                             .Elements(ns + "xf").FirstOrDefault()?.Attribute("fontId");
                         int.TryParse(normalFontId, out int normalFont);
                         if ((uint)normalFont < (uint)fonts.Length && fonts[normalFont].FontSize is float size)
-                            // Arial 10 uses seven-pixel digits in the 96 dpi worksheet grid.
                             digitWidth = size == 10 && string.Equals(fonts[normalFont].FontFamily, "Arial", StringComparison.OrdinalIgnoreCase)
                                 ? 7 : Math.Clamp(Math.Round(7d * size / 11), 1, 255);
 
@@ -187,19 +192,21 @@ internal static class XlsxReader
                                 if (int.TryParse((string?)xf.Attribute("numFmtId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedId))
                                     numFmtId = parsedId;
                                 int.TryParse((string?)xf.Attribute("fillId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int fillId);
-                                var alignElem = xf.Element(ns + "alignment");
+                                bool applyAlignment = (string?)xf.Attribute("applyAlignment") is not ("0" or "false");
+                                XElement? alignElem = applyAlignment ? xf.Element(ns + "alignment") : null;
                                 var vertical = (string?)alignElem?.Attribute("vertical") switch
                                 {
                                     "center" => CellVerticalAlignment.Center,
                                     "bottom" => CellVerticalAlignment.Bottom,
                                     _ => CellVerticalAlignment.Top,
                                 };
-                                var horizontal = (string?)alignElem?.Attribute("horizontal") switch
+                                TextAlignment? horizontal = (string?)alignElem?.Attribute("horizontal") switch
                                 {
-                                    "center" => TextAlignment.Center,
+                                    "left" => TextAlignment.Left,
+                                    "center" or "centerContinuous" => TextAlignment.Center,
                                     "right" => TextAlignment.Right,
-                                    "justify" => TextAlignment.Justify,
-                                    _ => TextAlignment.Left,
+                                    "justify" or "distributed" => TextAlignment.Justify,
+                                    _ => null,
                                 };
                                 bool wrapText = (string?)alignElem?.Attribute("wrapText") is "1" or "true";
                                 int.TryParse((string?)xf.Attribute("fontId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int fontId);
@@ -267,6 +274,8 @@ internal static class XlsxReader
 
             // 5. Read sheets listed in workbook.xml
             var sheets = new List<SpreadsheetWorksheet>();
+            int declaredSheetCount = 0;
+            int skippedSheetCount = 0;
             XElement? sheetsElem = workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "sheets");
             bool use1904 = (string?)workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "workbookPr")?
                 .Attribute("date1904") is "1" or "true";
@@ -274,24 +283,63 @@ internal static class XlsxReader
             {
                 foreach (XElement sheetElem in sheetsElem.Elements(XlsxNamespaces.Spreadsheet + "sheet"))
                 {
-                    string sheetName = (string?)sheetElem.Attribute("name") ?? $"Sheet{sheets.Count + 1}";
+                    cancellationToken.ThrowIfCancellationRequested();
+                    declaredSheetCount++;
+                    string sheetName = (string?)sheetElem.Attribute("name") ?? $"Sheet{declaredSheetCount}";
                     string? relId = (string?)sheetElem.Attribute(XlsxNamespaces.Relationships + "id");
                     if (string.IsNullOrEmpty(relId))
+                    {
+                        skippedSheetCount++;
+                        diagnostics.Add(DocumentDiagnostic.Error(
+                            XlsxDiagnosticCodes.MissingWorksheet,
+                            $"Worksheet '{sheetName}' has no relationship identifier and was skipped."));
                         continue;
+                    }
 
-                    string? sheetPartTarget = workbookRels.FirstOrDefault(r => r.Id == relId)?.Target;
-                    if (string.IsNullOrEmpty(sheetPartTarget))
+                    if (!workbookRels.TryGet(relId, out OpcRelationship? wbRel) || wbRel is null || wbRel.TargetModeExternal || string.IsNullOrEmpty(wbRel.Target))
+                    {
+                        skippedSheetCount++;
+                        diagnostics.Add(DocumentDiagnostic.Error(
+                            XlsxDiagnosticCodes.MissingWorksheet,
+                            $"Worksheet '{sheetName}' relationship '{relId}' could not be resolved and was skipped."));
                         continue;
+                    }
 
-                    ZipArchiveEntry? sheetEntry = FindEntry(archive, sheetPartTarget);
+                    string sheetPartTarget = wbRel.Target;
+                    ZipArchiveEntry? sheetEntry = OpcPackage.FindEntry(archive, sheetPartTarget);
                     if (sheetEntry is null)
+                    {
+                        skippedSheetCount++;
+                        diagnostics.Add(DocumentDiagnostic.Error(
+                            XlsxDiagnosticCodes.MissingWorksheet,
+                            $"Worksheet '{sheetName}' part '{sheetPartTarget}' was not found in the package and was skipped."));
                         continue;
+                    }
 
                     XDocument? sheetXml = DocumentPackage.LoadEntryXml(sheetEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.SheetXmlInvalid, $"Worksheet {sheetName}");
                     if (sheetXml?.Root is null)
+                    {
+                        skippedSheetCount++;
                         continue;
+                    }
 
-                    ZipArchiveEntry? commEntry = FindEntry(archive, $"xl/comments{sheets.Count + 1}.xml") ?? FindEntry(archive, $"comments{sheets.Count + 1}.xml");
+                    string sheetBaseDir = OpcPackage.BasePartDirectory(sheetPartTarget);
+                    string sheetRelsPath = OpcPackage.RelationshipsPartPath(sheetPartTarget);
+                    OpcRelationships sheetRels = OpcPackage.ReadRelationships(
+                        archive,
+                        sheetRelsPath,
+                        sheetBaseDir,
+                        options.Limits,
+                        diagnostics,
+                        XlsxDiagnosticCodes.RelationshipsInvalid,
+                        inferExternalFromScheme: true);
+
+                    string? commentsTarget = sheetRels.FirstTargetOrDefault(
+                        r => r.Type.Equals(XlsxNamespaces.CommentsRelationship, StringComparison.OrdinalIgnoreCase)
+                             || r.Type.EndsWith("/comments", StringComparison.OrdinalIgnoreCase));
+                    ZipArchiveEntry? commEntry = (commentsTarget is not null ? OpcPackage.FindEntry(archive, commentsTarget) : null)
+                        ?? OpcPackage.FindEntry(archive, $"xl/comments{declaredSheetCount}.xml")
+                        ?? OpcPackage.FindEntry(archive, $"comments{declaredSheetCount}.xml");
                     var sheetNotes = new Dictionary<CellAddress, CellNote>();
                     if (commEntry is not null)
                     {
@@ -318,10 +366,6 @@ internal static class XlsxReader
                         }
                     }
 
-                    string sheetBaseDir = GetBaseDirectory(sheetPartTarget);
-                    string sheetRelsPath = GetRelationshipsPartPath(sheetPartTarget);
-                    var sheetRels = ReadRelationships(archive, sheetRelsPath, sheetBaseDir, options.Limits, diagnostics);
-
                     var sheetHyperlinks = new Dictionary<CellAddress, CellHyperlink>();
                     XElement? hyperlinksElem = sheetXml.Root.Element(XlsxNamespaces.Spreadsheet + "hyperlinks");
                     if (hyperlinksElem is not null)
@@ -337,24 +381,42 @@ internal static class XlsxReader
                             string? location = (string?)hl.Attribute("location");
                             string? tooltip = (string?)hl.Attribute("tooltip");
                             string? target = null;
-                            if (!string.IsNullOrEmpty(rId))
+                            if (!string.IsNullOrEmpty(rId) && sheetRels.TryGet(rId, out OpcRelationship? hlRel))
                             {
-                                target = sheetRels.FirstOrDefault(r => r.Id == rId)?.Target;
+                                target = hlRel!.Target;
                             }
                             if (string.IsNullOrEmpty(target) && !string.IsNullOrEmpty(location))
                             {
                                 target = location;
                             }
-                            if (!string.IsNullOrEmpty(target))
+                            if (SpreadsheetHyperlinks.IsAllowedTarget(target))
                             {
-                                sheetHyperlinks[addr] = new CellHyperlink(target, tooltip);
+                                sheetHyperlinks[addr] = new CellHyperlink(target!, tooltip);
                             }
                         }
                     }
 
-                    SpreadsheetWorksheet sheet = ReadWorksheet(sheetName, sheetXml.Root, sharedStrings, cellStyles, customFormats, use1904, digitWidth, dxfStyles, sheetNotes, sheetHyperlinks);
+                    SpreadsheetWorksheet sheet = ReadWorksheet(
+                        sheetName,
+                        sheetXml.Root,
+                        sharedStrings,
+                        cellStyles,
+                        customFormats,
+                        use1904,
+                        digitWidth,
+                        diagnostics,
+                        diagnosticOnce,
+                        cancellationToken,
+                        dxfStyles,
+                        sheetNotes,
+                        sheetHyperlinks);
                     sheets.Add(sheet);
                 }
+            }
+
+            if (declaredSheetCount > 0 && sheets.Count == 0)
+            {
+                return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
             }
 
             if (sheets.Count == 0)
@@ -363,7 +425,10 @@ internal static class XlsxReader
             var workbook = new SpreadsheetWorkbook(sheets);
             RichTextDocument document = workbook.ToRichTextDocument();
 
-            return new XlsxReadResult(document, workbook, diagnostics, DocumentResultStatus.Success);
+            DocumentResultStatus status = skippedSheetCount > 0 || diagnostics.Count > 0
+                ? DocumentResultStatus.Partial
+                : DocumentResultStatus.Success;
+            return new XlsxReadResult(document, workbook, diagnostics, status);
         }
     }
 
@@ -371,8 +436,13 @@ internal static class XlsxReader
         string sheetName,
         XElement worksheetRoot,
         IReadOnlyList<string> sharedStrings,
-        IReadOnlyList<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)> cellStyles,
-        IReadOnlyDictionary<int, string> customFormats, bool use1904, double digitWidth,
+        IReadOnlyList<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment? Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)> cellStyles,
+        IReadOnlyDictionary<int, string> customFormats,
+        bool use1904,
+        double digitWidth,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> diagnosticOnce,
+        CancellationToken cancellationToken,
         IReadOnlyList<ConditionalFormatStyle>? dxfStyles = null,
         IReadOnlyDictionary<CellAddress, CellNote>? sheetNotes = null,
         IReadOnlyDictionary<CellAddress, CellHyperlink>? sheetHyperlinks = null)
@@ -407,7 +477,7 @@ internal static class XlsxReader
             {
                 if (int.TryParse((string?)col.Attribute("min"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int min) &&
                     int.TryParse((string?)col.Attribute("max"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int max)
-                    && min >= 1 && max >= min && max <= 16_384)
+                    && min >= 1 && max >= min && max <= MaxWorksheetColumns)
                 {
                     double? ptWidth = null;
                     if (double.TryParse((string?)col.Attribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
@@ -436,44 +506,57 @@ internal static class XlsxReader
 
         // Parse merged cells
         var mergeMap = new Dictionary<CellAddress, (int ColSpan, int RowSpan)>();
-        var coveredCells = new HashSet<CellAddress>();
+        var mergeEvents = new List<MergeEvent>();
         XElement? mergeCellsElem = worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "mergeCells");
         if (mergeCellsElem is not null)
         {
             foreach (XElement mergeCell in mergeCellsElem.Elements(XlsxNamespaces.Spreadsheet + "mergeCell"))
             {
                 string? refAttr = (string?)mergeCell.Attribute("ref");
-                if (!string.IsNullOrEmpty(refAttr) && CellRangeAddress.TryParse(refAttr, out CellRangeAddress range))
-                {
-                    var topLeft = new CellAddress(range.StartRow, range.StartCol);
-                    int colSpan = range.EndCol - range.StartCol + 1;
-                    int rowSpan = range.EndRow - range.StartRow + 1;
-                    mergeMap[topLeft] = (colSpan, rowSpan);
+                if (!TryParseMergeRange(refAttr.AsSpan(), out CellRangeAddress range))
+                    continue;
 
-                    for (int r = range.StartRow; r <= range.EndRow; r++)
-                    {
-                        for (int c = range.StartCol; c <= range.EndCol; c++)
-                        {
-                            if (r != range.StartRow || c != range.StartCol)
-                                coveredCells.Add(new CellAddress(r, c));
-                        }
-                    }
-                }
+                mergeMap[range.Start] = (range.EndCol - range.StartCol + 1, range.EndRow - range.StartRow + 1);
+
+                // Split the range around its anchor. Another range can still cover that cell.
+                if (range.StartCol < range.EndCol)
+                    AddMergeEvents(mergeEvents, range.StartRow, range.StartRow, range.StartCol + 1, range.EndCol);
+                if (range.StartRow < range.EndRow)
+                    AddMergeEvents(mergeEvents, range.StartRow + 1, range.EndRow, range.StartCol, range.EndCol);
             }
         }
 
         // Parse rows and cells
-        var rows = new List<SpreadsheetRow>();
+        var sequentialRows = new List<SpreadsheetRow>();
+        SpreadsheetRow[]? rowsInSourceOrder = null;
         XElement? sheetData = worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "sheetData");
         if (sheetData is not null)
         {
-            int currentSeqRow = 0;
-            foreach (XElement rowElem in sheetData.Elements(XlsxNamespaces.Spreadsheet + "row"))
+            var rowList = EnumerateWorksheetRows(sheetData).ToArray();
+            var sharedMasters = CollectSharedFormulaMasters(rowList);
+
+            IEnumerable<(XElement Element, int RowIndex, int Ordinal)> rowElements = rowList;
+            MergeCoverage? mergeCoverage = null;
+            if (mergeEvents.Count > 0)
             {
-                int rowIndex = currentSeqRow;
-                if (int.TryParse((string?)rowElem.Attribute("r"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedRow))
-                    rowIndex = parsedRow - 1;
-                currentSeqRow = rowIndex + 1;
+                mergeCoverage = new MergeCoverage(mergeEvents);
+                var orderedRows = (ValueTuple<XElement, int, int>[])rowList.Clone();
+                rowsInSourceOrder = new SpreadsheetRow[orderedRows.Length];
+                Array.Sort(orderedRows, static (left, right) =>
+                {
+                    int compare = left.Item2.CompareTo(right.Item2);
+                    return compare == 0 ? left.Item3.CompareTo(right.Item3) : compare;
+                });
+                rowElements = orderedRows;
+            }
+
+            int rowCounter = 0;
+            foreach (var (rowElem, rowIndex, ordinal) in rowElements)
+            {
+                if ((++rowCounter & 63) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                mergeCoverage?.AdvanceToRow(rowIndex);
 
                 double? height = null;
                 if (double.TryParse((string?)rowElem.Attribute("ht"), NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
@@ -503,15 +586,37 @@ internal static class XlsxReader
                     currentSeqCol = colIndex + 1;
 
                     var cellAddr = new CellAddress(rowIndex, colIndex);
-                    if (coveredCells.Contains(cellAddr))
+                    if (mergeCoverage?.ContainsColumn(colIndex) == true)
                         continue;
 
                     string? formula = null;
                     XElement? fElem = cElem.Element(XlsxNamespaces.Spreadsheet + "f");
-                    if (fElem is not null && !string.IsNullOrWhiteSpace(fElem.Value))
+                    if (fElem is not null)
                     {
-                        string fVal = fElem.Value.Trim();
-                        formula = fVal.StartsWith('=') ? fVal : "=" + fVal;
+                        string? fType = (string?)fElem.Attribute("t");
+                        if (!string.IsNullOrWhiteSpace(fElem.Value))
+                        {
+                            string fVal = fElem.Value.Trim();
+                            formula = fVal.StartsWith('=') ? fVal : "=" + fVal;
+                        }
+                        else if (string.Equals(fType, "shared", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (int.TryParse((string?)fElem.Attribute("si"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int si) &&
+                                sharedMasters.TryGetValue(si, out var master))
+                            {
+                                formula = TranslateSharedFormula(master.Formula, rowIndex - master.Address.Row, colIndex - master.Address.Column);
+                            }
+                            else
+                            {
+                                string diagKey = $"{XlsxDiagnosticCodes.SharedFormulaInvalid}:{sheetName}";
+                                if (diagnosticOnce.Add(diagKey))
+                                {
+                                    diagnostics.Add(DocumentDiagnostic.Warning(
+                                        XlsxDiagnosticCodes.SharedFormulaInvalid,
+                                        $"Worksheet '{sheetName}' contains a shared formula follower with no matching master definition; cached values were retained."));
+                                }
+                            }
+                        }
                     }
 
                     string? typeAttr = (string?)cElem.Attribute("t");
@@ -524,7 +629,7 @@ internal static class XlsxReader
                     var (numFmtId, fill, vertical, horizontal, font, borders, wrapText) = (uint)styleIdx < (uint)cellStyles.Count ? cellStyles[styleIdx] : default;
                     string? formatCode = customFormats.TryGetValue(numFmtId, out string? customCode)
                         ? customCode
-                        : (BuiltinNumberFormats.TryGetValue(numFmtId, out string? builtin) ? builtin : null);
+                        : SpreadsheetNumberFormats.ResolveBuiltIn(numFmtId, includeGeneral: true);
 
                     CellValue cellVal;
                     string cachedText;
@@ -565,19 +670,36 @@ internal static class XlsxReader
                     else if (!string.IsNullOrEmpty(valStr) && double.TryParse(valStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double numVal))
                     {
                         cellVal = CellValue.FromNumber(numVal);
-                        if (HasCalendarDate(numFmtId, formatCode))
+                        if (SpreadsheetNumberFormats.HasCalendarDate(numFmtId, formatCode))
                         {
                             if (use1904)
                             {
                                 // Normalize to the model's 1900 system before any export.
-                                double serial = numVal + 1462;
-                                cellVal = CellValue.FromNumber(serial < 61 ? serial - 1 : serial);
+                                cellVal = CellValue.FromNumber(SpreadsheetNumberFormats.Normalize1904Serial(numVal));
                             }
-                            cachedText = cellVal.Number is >= 60 and < 61
-                                ? cellVal.Format()
-                                : CellDateSerial.FromSerial(cellVal.Number).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                            if (cellVal.Number is >= 60 and < 61)
+                            {
+                                cachedText = cellVal.Format();
+                            }
+                            else
+                            {
+                                DateTime dt = CellDateSerial.FromSerial(cellVal.Number);
+                                if (dt == DateTime.MinValue || dt == DateTime.MaxValue)
+                                {
+                                    cachedText = cellVal.Format();
+                                }
+                                else
+                                {
+                                    bool hasClock = numFmtId == 22 || (!string.IsNullOrEmpty(formatCode) && SpreadsheetNumberFormats.AnalyzeFormat(formatCode).Clock);
+                                    bool hasSeconds = hasClock && (dt.Second != 0 || HasSecondToken(formatCode));
+                                    cachedText = dt.ToString(
+                                        !hasClock ? "yyyy-MM-dd" : (hasSeconds ? "yyyy-MM-dd HH:mm:ss" : "yyyy-MM-dd HH:mm"),
+                                        CultureInfo.InvariantCulture);
+                                }
+                            }
                         }
-                        else if (IsDateFormat(numFmtId, formatCode))
+                        else if (SpreadsheetNumberFormats.IsDateOrTimeFormat(numFmtId, formatCode))
                         {
                             cachedText = CellNumberFormatter.Format(cellVal, formatCode).Text;
                         }
@@ -592,6 +714,11 @@ internal static class XlsxReader
                         cachedText = valStr ?? string.Empty;
                     }
 
+                    TextAlignment resolvedHorizontal = horizontal ?? (
+                        cellVal.IsNumber ? TextAlignment.Right :
+                        cellVal.IsBoolean || cellVal.IsError ? TextAlignment.Center :
+                        TextAlignment.Left);
+
                     int colSpan = 1;
                     int rowSpan = 1;
                     if (mergeMap.TryGetValue(cellAddr, out var span))
@@ -602,12 +729,7 @@ internal static class XlsxReader
 
                     CellHyperlink? hyperlink = sheetHyperlinks is not null && sheetHyperlinks.TryGetValue(cellAddr, out var sh) ? sh : null;
                     if (hyperlink is not null)
-                    {
-                        if (font == InlineStyle.Default)
-                            font = font with { Foreground = new BColor(17, 85, 204), Underline = true, LinkHref = hyperlink.Target };
-                        else if (!font.IsLink)
-                            font = font with { LinkHref = hyperlink.Target };
-                    }
+                        font = SpreadsheetHyperlinks.ApplyDefaultLinkStyle(font, hyperlink);
 
                     cells.Add(new SpreadsheetCell(
                         cellAddr,
@@ -616,10 +738,11 @@ internal static class XlsxReader
                         numberFormat: formatCode,
                         cachedText: cachedText,
                         columnSpan: colSpan,
-                        rowSpan: rowSpan, shading: fill)
+                        rowSpan: rowSpan,
+                        shading: fill)
                     {
                         VerticalAlignment = vertical,
-                        Alignment = horizontal,
+                        Alignment = resolvedHorizontal,
                         WrapText = wrapText,
                         Font = font,
                         Borders = borders,
@@ -628,9 +751,15 @@ internal static class XlsxReader
                     });
                 }
 
-                rows.Add(new SpreadsheetRow(rowIndex, cells, height, hidden, rowOutline, rowCollapsed));
+                var row = new SpreadsheetRow(rowIndex, cells, height, hidden, rowOutline, rowCollapsed);
+                if (rowsInSourceOrder is null)
+                    sequentialRows.Add(row);
+                else
+                    rowsInSourceOrder[ordinal] = row;
             }
         }
+
+        IReadOnlyList<SpreadsheetRow> rows = rowsInSourceOrder is null ? sequentialRows : rowsInSourceOrder;
 
         // Parse sheet views (gridlines, freeze panes, split panes)
         bool showGridlines = true;
@@ -871,6 +1000,314 @@ internal static class XlsxReader
         };
     }
 
+    private static Dictionary<int, (CellAddress Address, string Formula)> CollectSharedFormulaMasters(
+        (XElement Element, int RowIndex, int Ordinal)[] rowList)
+    {
+        var masters = new Dictionary<int, (CellAddress Address, string Formula)>();
+        foreach (var (rowElem, rowIndex, _) in rowList)
+        {
+            int seqCol = 0;
+            foreach (XElement cElem in rowElem.Elements(XlsxNamespaces.Spreadsheet + "c"))
+            {
+                int colIndex = seqCol;
+                string? rAttr = (string?)cElem.Attribute("r");
+                if (!string.IsNullOrEmpty(rAttr) && CellAddress.TryParse(rAttr, out CellAddress addr))
+                    colIndex = addr.Column;
+                seqCol = colIndex + 1;
+
+                XElement? fElem = cElem.Element(XlsxNamespaces.Spreadsheet + "f");
+                if (fElem is not null &&
+                    string.Equals((string?)fElem.Attribute("t"), "shared", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(fElem.Value) &&
+                    int.TryParse((string?)fElem.Attribute("si"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int si))
+                {
+                    masters.TryAdd(si, (new CellAddress(rowIndex, colIndex), fElem.Value.Trim()));
+                }
+            }
+        }
+
+        return masters;
+    }
+
+    private static string TranslateSharedFormula(string masterFormula, int deltaRow, int deltaCol)
+    {
+        string body = masterFormula.StartsWith('=') ? masterFormula[1..] : masterFormula;
+        if (deltaRow == 0 && deltaCol == 0)
+            return "=" + body;
+
+        var sb = new StringBuilder(body.Length + 8);
+        sb.Append('=');
+        int i = 0;
+        while (i < body.Length)
+        {
+            char c = body[i];
+            if (c == '"')
+            {
+                int start = i++;
+                while (i < body.Length)
+                {
+                    if (body[i] == '"')
+                    {
+                        i++;
+                        if (i < body.Length && body[i] == '"')
+                        {
+                            i++;
+                            continue;
+                        }
+                        break;
+                    }
+                    i++;
+                }
+                sb.Append(body, start, i - start);
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                int start = i++;
+                while (i < body.Length)
+                {
+                    if (body[i] == '\'')
+                    {
+                        i++;
+                        if (i < body.Length && body[i] == '\'')
+                        {
+                            i++;
+                            continue;
+                        }
+                        break;
+                    }
+                    i++;
+                }
+                sb.Append(body, start, i - start);
+                continue;
+            }
+
+            if ((c == '$' || char.IsAsciiLetter(c)) &&
+                (i == 0 || !(char.IsLetterOrDigit(body[i - 1]) || body[i - 1] is '_' or '.' or '\\')) &&
+                TryScanCellRef(body, i, out int tokenEnd, out bool colFixed, out bool rowFixed, out CellAddress refAddr))
+            {
+                int newCol = colFixed ? refAddr.Column : refAddr.Column + deltaCol;
+                int newRow = rowFixed ? refAddr.Row : refAddr.Row + deltaRow;
+                if ((uint)newCol >= MaxWorksheetColumns || (uint)newRow >= MaxWorksheetRows)
+                {
+                    sb.Append("#REF!");
+                }
+                else
+                {
+                    if (colFixed) sb.Append('$');
+                    sb.Append(CellAddress.ColumnToLetters(newCol));
+                    if (rowFixed) sb.Append('$');
+                    sb.Append((newRow + 1).ToString(CultureInfo.InvariantCulture));
+                }
+                i = tokenEnd;
+                continue;
+            }
+
+            sb.Append(c);
+            i++;
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool TryScanCellRef(
+        string text,
+        int start,
+        out int end,
+        out bool colFixed,
+        out bool rowFixed,
+        out CellAddress address)
+    {
+        end = start;
+        colFixed = false;
+        rowFixed = false;
+        address = default;
+
+        int p = start;
+        if (p < text.Length && text[p] == '$')
+        {
+            colFixed = true;
+            p++;
+        }
+
+        int colStart = p;
+        while (p < text.Length && char.IsAsciiLetter(text[p]))
+            p++;
+        int colLen = p - colStart;
+        if (colLen is < 1 or > 3)
+            return false;
+
+        if (p < text.Length && text[p] == '$')
+        {
+            rowFixed = true;
+            p++;
+        }
+
+        int rowStart = p;
+        if (rowStart >= text.Length || text[rowStart] is < '1' or > '9')
+            return false;
+
+        while (p < text.Length && char.IsAsciiDigit(text[p]))
+            p++;
+        if (p - rowStart > 7)
+            return false;
+
+        if (p < text.Length && (char.IsLetterOrDigit(text[p]) || text[p] is '_' or '(' or '.' or '!'))
+            return false;
+
+        if (!CellAddress.TryParse(text.AsSpan(start, p - start).ToString(), out address) ||
+            (uint)address.Column >= MaxWorksheetColumns ||
+            (uint)address.Row >= MaxWorksheetRows)
+        {
+            return false;
+        }
+
+        end = p;
+        return true;
+    }
+
+    private static bool HasSecondToken(string? format)
+    {
+        if (string.IsNullOrEmpty(format))
+            return false;
+
+        for (int i = 0; i < format.Length; i++)
+        {
+            char ch = char.ToLowerInvariant(format[i]);
+            if (ch == '"')
+            {
+                int end = format.IndexOf('"', i + 1);
+                if (end < 0)
+                    break;
+                i = end;
+                continue;
+            }
+
+            if (ch is '\\' or '_' or '*')
+            {
+                i++;
+                continue;
+            }
+
+            if (ch == '[')
+            {
+                int end = format.IndexOf(']', i + 1);
+                if (end < 0)
+                    break;
+                i = end;
+                continue;
+            }
+
+            if (ch == 's')
+                return true;
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<(XElement Element, int RowIndex, int Ordinal)> EnumerateWorksheetRows(XElement sheetData)
+    {
+        int nextRow = 0;
+        int ordinal = 0;
+        foreach (XElement element in sheetData.Elements(XlsxNamespaces.Spreadsheet + "row"))
+        {
+            int rowIndex = int.TryParse((string?)element.Attribute("r"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int row)
+                ? row - 1 : nextRow;
+            nextRow = rowIndex + 1;
+            yield return (element, rowIndex, ordinal++);
+        }
+    }
+
+    private static bool TryParseMergeRange(ReadOnlySpan<char> reference, out CellRangeAddress range)
+    {
+        range = default;
+        int colon = reference.IndexOf(':');
+        ReadOnlySpan<char> first = colon < 0 ? reference : reference[..colon];
+        if (!TryParseMergeEndpoint(first, out CellAddress start))
+            return false;
+
+        CellAddress end = start;
+        if (colon >= 0 && !TryParseMergeEndpoint(reference[(colon + 1)..], out end))
+            return false;
+
+        range = new CellRangeAddress(start, end);
+        return true;
+    }
+
+    private static bool TryParseMergeEndpoint(ReadOnlySpan<char> reference, out CellAddress address)
+    {
+        address = default;
+        reference = reference.Trim();
+        ReadOnlySpan<char> coordinate = reference.Length > 0 && reference[0] == '$'
+            ? reference[1..] : reference;
+
+        if (coordinate.Length > 3 && char.IsLetter(coordinate[3]))
+            return false;
+
+        return CellAddress.TryParse(reference, out address)
+            && (uint)address.Row < MaxWorksheetRows && (uint)address.Column < MaxWorksheetColumns;
+    }
+
+    private readonly record struct MergeEvent(int Row, int FirstColumn, int LastColumn, int Delta);
+
+    private static void AddMergeEvents(List<MergeEvent> events, int firstRow, int lastRow, int firstColumn, int lastColumn)
+    {
+        events.Add(new MergeEvent(firstRow, firstColumn, lastColumn, 1));
+        events.Add(new MergeEvent(lastRow + 1, firstColumn, lastColumn, -1));
+    }
+
+    private sealed class MergeCoverage
+    {
+        private readonly List<MergeEvent> _events;
+        private readonly int[] _columnDeltas;
+        private readonly int _firstColumn;
+        private int _nextEvent;
+
+        public MergeCoverage(List<MergeEvent> events)
+        {
+            int first = events[0].FirstColumn;
+            int last = events[0].LastColumn;
+            foreach (MergeEvent change in events)
+            {
+                first = Math.Min(first, change.FirstColumn);
+                last = Math.Max(last, change.LastColumn);
+            }
+
+            events.Sort(static (left, right) => left.Row.CompareTo(right.Row));
+            _events = events;
+            _firstColumn = first;
+            _columnDeltas = new int[last - first + 2];
+        }
+
+        public void AdvanceToRow(int row)
+        {
+            while (_nextEvent < _events.Count && _events[_nextEvent].Row <= row)
+            {
+                MergeEvent change = _events[_nextEvent++];
+                AddColumnDelta(change.FirstColumn, change.Delta);
+                AddColumnDelta(change.LastColumn + 1, -change.Delta);
+            }
+        }
+
+        public bool ContainsColumn(int column)
+        {
+            if (column < _firstColumn || column - _firstColumn >= _columnDeltas.Length - 1)
+                return false;
+
+            int count = 0;
+            for (int i = column - _firstColumn + 1; i > 0; i -= i & -i)
+                count += _columnDeltas[i];
+            return count > 0;
+        }
+
+        private void AddColumnDelta(int column, int delta)
+        {
+            for (int i = column - _firstColumn + 1; i < _columnDeltas.Length; i += i & -i)
+                _columnDeltas[i] += delta;
+        }
+    }
+
     private static ConditionalFormatRuleType ParseRuleType(string? type) => type switch
     {
         "cellIs" => ConditionalFormatRuleType.CellIs,
@@ -931,40 +1368,13 @@ internal static class XlsxReader
         _ => DataValidationErrorStyle.Stop
     };
 
-    private static bool HasCalendarDate(int numFmtId, string? formatCode)
-    {
-        if (numFmtId is >= 14 and <= 17 or 22)
-            return true;
-        if (string.IsNullOrEmpty(formatCode))
-            return false;
-
-        string clean = Regex.Replace(formatCode, "\"[^\"]*\"|\\[[^\\]]*\\]|\\\\.", string.Empty);
-        return clean.Contains('y', StringComparison.OrdinalIgnoreCase) ||
-            clean.Contains('d', StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsDateFormat(int numFmtId, string? formatCode)
-    {
-        if (numFmtId is >= 14 and <= 22 or >= 45 and <= 47)
-            return true;
-
-        if (string.IsNullOrEmpty(formatCode))
-            return false;
-
-        string clean = Regex.Replace(formatCode, "\"[^\"]*\"|\\[[^\\]]*\\]", string.Empty);
-        return clean.Contains('y', StringComparison.OrdinalIgnoreCase) ||
-               clean.Contains('d', StringComparison.OrdinalIgnoreCase) ||
-               clean.Contains('h', StringComparison.OrdinalIgnoreCase) ||
-               clean.Contains('s', StringComparison.OrdinalIgnoreCase);
-    }
-
     private static string ExtractStringFromSi(XElement si)
     {
         XElement? t = si.Element(XlsxNamespaces.Spreadsheet + "t");
         if (t is not null)
             return t.Value;
 
-        var sb = new System.Text.StringBuilder();
+        var sb = new StringBuilder();
         foreach (XElement r in si.Elements(XlsxNamespaces.Spreadsheet + "r"))
         {
             XElement? rt = r.Element(XlsxNamespaces.Spreadsheet + "t");
@@ -972,119 +1382,5 @@ internal static class XlsxReader
                 sb.Append(rt.Value);
         }
         return sb.ToString();
-    }
-
-    private static string? FindWorkbookPartPath(ZipArchive archive)
-    {
-        ZipArchiveEntry? rootRelsEntry = FindEntry(archive, "_rels/.rels");
-        if (rootRelsEntry is not null)
-        {
-            using Stream s = rootRelsEntry.Open();
-            XDocument relsDoc = XDocument.Load(s);
-            if (relsDoc.Root is not null)
-            {
-                foreach (XElement rel in relsDoc.Root.Elements(XlsxNamespaces.PackageRelationships + "Relationship"))
-                {
-                    string? type = (string?)rel.Attribute("Type");
-                    if (type == XlsxNamespaces.OfficeDocumentRelationship)
-                    {
-                        string? target = (string?)rel.Attribute("Target");
-                        if (!string.IsNullOrEmpty(target))
-                            return target.TrimStart('/');
-                    }
-                }
-            }
-        }
-
-        if (FindEntry(archive, "xl/workbook.xml") is not null)
-            return "xl/workbook.xml";
-
-        return null;
-    }
-
-    private static List<XlsxRelationship> ReadRelationships(
-        ZipArchive archive,
-        string relsPath,
-        string baseDir,
-        DocumentLimits limits,
-        List<DocumentDiagnostic> diagnostics)
-    {
-        var result = new List<XlsxRelationship>();
-        ZipArchiveEntry? entry = FindEntry(archive, relsPath);
-        if (entry is null)
-            return result;
-
-        XDocument? relsXml = DocumentPackage.LoadEntryXml(entry, limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.RelationshipsInvalid, "Relationships");
-        if (relsXml?.Root is null)
-            return result;
-
-        foreach (XElement rel in relsXml.Root.Elements(XlsxNamespaces.PackageRelationships + "Relationship"))
-        {
-            string? id = (string?)rel.Attribute("Id");
-            string? type = (string?)rel.Attribute("Type");
-            string? target = (string?)rel.Attribute("Target");
-
-            if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(target))
-            {
-                string? targetMode = (string?)rel.Attribute("TargetMode");
-                bool isExternal = string.Equals(targetMode, "External", StringComparison.OrdinalIgnoreCase)
-                    || target.Contains("://") || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase);
-                string resolved = isExternal ? target : NormalizePath(baseDir, target);
-                result.Add(new XlsxRelationship(id, type, resolved));
-            }
-        }
-
-        return result;
-    }
-
-    private static string NormalizePath(string baseDir, string target)
-    {
-        target = target.Replace('\\', '/');
-        if (target.StartsWith('/'))
-            return target.TrimStart('/');
-
-        if (string.IsNullOrEmpty(baseDir))
-            return target;
-
-        string combined = baseDir.TrimEnd('/') + "/" + target;
-        string[] parts = combined.Split('/');
-        var stack = new List<string>();
-        foreach (string part in parts)
-        {
-            if (part is "" or ".")
-                continue;
-            if (part == "..")
-            {
-                if (stack.Count > 0)
-                    stack.RemoveAt(stack.Count - 1);
-            }
-            else
-            {
-                stack.Add(part);
-            }
-        }
-        return string.Join('/', stack);
-    }
-
-    private static string GetBaseDirectory(string partPath)
-    {
-        string normalized = partPath.TrimStart('/').Replace('\\', '/');
-        int slash = normalized.LastIndexOf('/');
-        return slash < 0 ? string.Empty : normalized[..slash];
-    }
-
-    private static string GetRelationshipsPartPath(string partPath)
-    {
-        string normalized = partPath.TrimStart('/').Replace('\\', '/');
-        int slash = normalized.LastIndexOf('/');
-        if (slash < 0)
-            return "_rels/" + normalized + ".rels";
-        return normalized[..slash] + "/_rels/" + normalized[(slash + 1)..] + ".rels";
-    }
-
-    private static ZipArchiveEntry? FindEntry(ZipArchive archive, string path)
-    {
-        string normalized = path.TrimStart('/').Replace('\\', '/');
-        return archive.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
     }
 }

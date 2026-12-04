@@ -202,6 +202,39 @@ Default styled paragraph\par}";
     }
 
     [Fact]
+    public void A_Long_Reverse_Declared_Style_Chain_Inherits_The_Base_Style()
+    {
+        const int count = 300;
+        var rtf = new StringBuilder(@"{\rtf1{\stylesheet");
+        for (int id = count; id > 1; id--)
+            rtf.Append(@"{\s").Append(id).Append(@"\sbasedon").Append(id - 1).Append(' ').Append('S').Append(id).Append(";}");
+        rtf.Append(@"{\s1\sa100 Base;}}\pard\plain\s").Append(count).Append(@" Inherited\par}");
+
+        RichTextParagraph paragraph = Assert.Single(Read(rtf.ToString()).Paragraphs);
+        Assert.Equal("Inherited", paragraph.Text);
+        Assert.Equal(5f, paragraph.Style.SpacingAfter);
+    }
+
+    [Fact]
+    public void A_Style_Derived_From_A_Cycle_Inherits_Formatting_From_The_Whole_Cycle()
+    {
+        string rtf = @"{\rtf1\ansi
+{\stylesheet
+{\s1\sbasedon2\sb100 A;}
+{\s2\sbasedon3\sl480\slmult1 B;}
+{\s3\sbasedon1\strike C;}
+{\s4\sbasedon3 D;}
+}
+\pard\plain\s4 Inherited\par}";
+
+        RichTextParagraph paragraph = Assert.Single(Read(rtf).Paragraphs);
+        Assert.Equal("Inherited", paragraph.Text);
+        Assert.Equal(5f, paragraph.Style.SpacingBefore);
+        Assert.Equal(2f, paragraph.Style.LineSpacing);
+        Assert.True(paragraph.StyleAt(0).Strikethrough);
+    }
+
+    [Fact]
     public void Character_Style_Inheritance_Via_Sbasedon()
     {
         string rtf = @"{\rtf1\ansi

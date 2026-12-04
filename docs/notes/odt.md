@@ -662,6 +662,7 @@ problem document lost.
 | `odt.limit.run` | Warning | A paragraph hit `MaxRunLength` and was truncated. |
 | `odt.limit.spaces` | Warning | A `text:s` count exceeded `MaxRunLength` and was clamped. |
 | `odt.limit.paragraphs` | Warning | Input exceeded `MaxParagraphCount`; remaining paragraphs were dropped. |
+| `odt.table.repeat` | Warning | A `table:number-rows-repeated` or `table:number-columns-repeated` count exceeded the table expansion bound and was clamped while keeping logical column offsets. |
 
 ## Write Diagnostics
 
@@ -675,18 +676,19 @@ problem document lost.
 | `odt.image.size` | An image carried no display size and was written one inch square. |
 | `odt.image.omitted` | The caller's resource policy did not permit passing a picture on; the writer's counterpart to `odt.image.denied`. |
 | `odt.color.alpha` | ODF colours hold no alpha; the RGB channels were written. |
-| `odt.text.control` | A control character XML cannot hold was dropped, from any string the model supplies, a picture's description as well as run text. |
+| `odt.text.control` | A control character XML cannot hold was dropped, from any string the model supplies, a picture's description or metadata property as well as run text. |
 | `odt.fill.opacity` | Unequal gradient endpoint opacities were written with the start opacity for both. |
 | `odt.section.page` | A section states paper size or top/bottom margins, or the body switches master pages; an ODF `text:section` cannot state either. Relative left and right margins are written as `fo:margin-left` and `fo:margin-right` on `style:section-properties`. |
 | `odt.section.page-number` | A section restarts the page count, which a document written with one master page cannot state. |
 | `odt.page.soft-break` | Some saved page hints could not be written at their original positions. The writer retains leading hints in visible body paragraphs and at inline table row boundaries, and preserves inline markers within table cells. |
 | `odt.list.label` | A label whose numbers are not the levels ending at its own joined by full stops lost the text between them, or a multi-character bullet kept only its first character. |
-| `odt.list.format` | Leading-zero numbering was written as plain decimal. |
+| `odt.list.format` | A numbering format without a direct ODT identifier was narrowed to its nearest ODF representation or plain decimal. |
 | `odt.list.legal` | DOCX legal numbering has no ODF form. |
 | `odt.list.indent` | Exact per-paragraph list offsets were written with the list level's default positioning; non-list indents are kept. |
 | `odt.list.shared-counter` | A list restart that also resets another list's shared counters (a DOCX relationship) was written as an independent restart. |
 | `odt.shape.overflow` | Explicit text-box overflow was not written; the frame and its text are kept. |
 | `odt.shape.linked` | Linked text-frame chain names were kept, but exported clipping of linked text differs between applications. |
+| `odt.shape.geometry` | A non-rectangular shape without explicit outline paths was approximated as a rectangle. |
 | `odt.note.nested` | A note inside a note was dropped. |
 
 ## Probe Policy

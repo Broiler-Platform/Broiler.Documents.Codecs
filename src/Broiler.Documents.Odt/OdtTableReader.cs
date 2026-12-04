@@ -29,121 +29,165 @@ internal static class OdtTableReader
         OdtBreak precedingBreak = OdtBreak.None,
         TablePosition? position = null)
     {
+        context.CancellationToken.ThrowIfCancellationRequested();
         int start = context.Builder.CurrentParagraphIndex;
         var rows = new List<TableRow>();
         BColor tableShading = ReadCellShading(TableProperties(table, context.Styles));
+        (List<double> widths, bool relativeGrid, List<string?> columnDefaultCellStyles) = ReadColumns(table, context.Styles, context.Builder, depth);
 
         foreach (XElement row in EnumerateRows(table, depth))
         {
-            int rowStart = context.Builder.CurrentParagraphIndex;
-            var cells = new List<TableCell>();
-            int column = 0;
+            context.CancellationToken.ThrowIfCancellationRequested();
+            int rawRowRepeat = Math.Max(1, TableInt(row, "number-rows-repeated", 1));
+            int rowRepeat = Math.Min(rawRowRepeat, MaxRowRepeat);
+            if (rawRowRepeat > MaxRowRepeat)
+            {
+                context.Builder.AddDiagnosticOnce(
+                    "odt.table.repeat",
+                    "An ODT table row or column repeat count exceeded the expansion limit and was clamped.");
+            }
+
+            string? rowDefaultCellStyle = (string?)row.Attribute(OdtNamespaces.Table + "default-cell-style-name");
             XElement? rowProperties = (string?)row.Attribute(OdtNamespaces.Table + "style-name") is string rowStyle &&
                 context.Styles.TableRowProperties.TryGetValue(rowStyle, out XElement? foundRow) ? foundRow : null;
             BColor rowShading = ReadCellShading(rowProperties);
             if (rowShading.IsEmpty || rowShading.A == 0)
                 rowShading = tableShading;
 
-            // Columns a span in this row has already claimed. The covered cells
-            // that follow it stand for those, so they take no column of their
-            // own; a covered cell with none pending is the lower half of a merge
-            // from the row above, and does take one.
-            int claimed = 0;
-            foreach (XElement cell in row.Elements())
+            for (int r = 0; r < rowRepeat; r++)
             {
-                bool covered = cell.Name == OdtNamespaces.Table + "covered-table-cell";
-                if (!covered && cell.Name != OdtNamespaces.Table + "table-cell")
-                    continue;
-
-                int repeat = Math.Clamp(TableInt(cell, "number-columns-repeated", 1), 1, MaxColumnRepeat);
-                if (covered)
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (r > 0 && context.Builder.CurrentParagraphIndex >= context.Builder.Limits.MaxParagraphCount)
                 {
+                    context.Builder.AddDiagnosticOnce(
+                        "odt.limit.paragraphs",
+                        "ODT input exceeded MaxParagraphCount; remaining paragraphs were dropped.");
+                    break;
+                }
+
+                int rowStart = context.Builder.CurrentParagraphIndex;
+                var cells = new List<TableCell>();
+                int column = 0;
+
+                // Columns a span in this row has already claimed. The covered cells
+                // that follow it stand for those, so they take no column of their
+                // own; a covered cell with none pending is the lower half of a merge
+                // from the row above, and does take one.
+                int claimed = 0;
+                List<XElement> rowCells = [.. row.Elements().Where(e =>
+                    e.Name == OdtNamespaces.Table + "covered-table-cell" ||
+                    e.Name == OdtNamespaces.Table + "table-cell")];
+
+                for (int cellIdx = 0; cellIdx < rowCells.Count; cellIdx++)
+                {
+                    XElement cell = rowCells[cellIdx];
+                    bool covered = cell.Name == OdtNamespaces.Table + "covered-table-cell";
+                    int rawRepeat = Math.Max(1, TableInt(cell, "number-columns-repeated", 1));
+                    int repeat = Math.Min(rawRepeat, MaxColumnRepeat);
+                    if (rawRepeat > MaxColumnRepeat)
+                    {
+                        context.Builder.AddDiagnosticOnce(
+                            "odt.table.repeat",
+                            "An ODT table row or column repeat count exceeded the expansion limit and was clamped.");
+                    }
+
+                    if (covered)
+                    {
+                        for (int i = 0; i < rawRepeat && column < MaxLogicalColumns; i++)
+                        {
+                            if (claimed > 0)
+                                claimed--;
+                            else
+                                column++;
+                        }
+
+                        continue;
+                    }
+
+                    int span = Math.Max(1, TableInt(cell, "number-columns-spanned", 1));
+                    claimed = span - 1;
+                    int rowSpan = Math.Max(1, TableInt(cell, "number-rows-spanned", 1));
+
                     for (int i = 0; i < repeat; i++)
                     {
-                        if (claimed > 0)
-                            claimed--;
-                        else
-                            column++;
-                    }
+                        string? effectiveCellStyle = EffectiveCellStyleName(cell, rowDefaultCellStyle, columnDefaultCellStyles, column);
+                        XElement? properties = CellProperties(effectiveCellStyle, context.Styles);
 
-                    continue;
-                }
-
-                int span = Math.Max(1, TableInt(cell, "number-columns-spanned", 1));
-                claimed = span - 1;
-                int rowSpan = Math.Max(1, TableInt(cell, "number-rows-spanned", 1));
-                XElement? properties = CellProperties(cell, context.Styles);
-
-                for (int i = 0; i < repeat; i++)
-                {
-                    int cellStart = context.Builder.CurrentParagraphIndex;
-                    var nested = new List<DocumentTable>();
-                    context.Builder.PushTableSink(nested);
-                    int? previousSoftTableStart = context.SoftTableStart;
-                    if (context.TableDepth == 0 && position is null)
-                        context.SoftTableStart = rowStart;
-                    context.TableDepth++;
-                    List<XElement> content = [.. WithoutClosingParagraphAfterTable(DisplayCellContent(cell, context.Styles))];
-                    try
-                    {
-                        readBlocks(content, depth + 1);
-                    }
-                    finally
-                    {
-                        context.TableDepth--;
-                        context.SoftTableStart = previousSoftTableStart;
-                    }
-                    // An empty ODF cell still has an editable paragraph and a
-                    // line box in Writer. Leaving its range empty collapses
-                    // spacer rows and loses their contribution to pagination.
-                    // A cell whose paragraphs are all hidden by their fields has
-                    // no line box: Writer's hidden paragraphs take no height, so
-                    // a row of such cells keeps only the height its row states
-                    // (table-0-height-rows.fodt fits on one page).
-                    if (context.Builder.CurrentParagraphIndex == cellStart && nested.Count == 0 &&
-                        !OdtReader.HidesEveryParagraph(content, context))
-                        readBlocks([new XElement(OdtNamespaces.Text + "p")], depth + 1);
-                    context.Builder.PopTableSink();
-
-                    // A cell is the end of a flow as far as a page break is
-                    // concerned. The paragraph that follows the last one in this
-                    // cell is the first one in the next cell, which is across the
-                    // grid rather than down the page, so a break carried there
-                    // would land somewhere the document never pointed at.
-                    context.DropPageBreak();
-
-                    cells.Add(new TableCell(
-                        cellStart,
-                        context.Builder.CurrentParagraphIndex - cellStart,
-                        column,
-                        span,
-                        rowSpan,
-                        ReadCellShading(properties, rowShading),
-                        ReadCellBorders(properties),
-                        isRowSpanContinuation: false,
-                        tables: nested,
-                        padding: ReadCellPadding(properties),
-                        verticalAlignment: (string?)properties?.Attribute(OdtNamespaces.Style + "vertical-align") switch
+                        int cellStart = context.Builder.CurrentParagraphIndex;
+                        var nested = new List<DocumentTable>();
+                        context.Builder.PushTableSink(nested);
+                        int? previousSoftTableStart = context.SoftTableStart;
+                        if (context.TableDepth == 0 && position is null)
+                            context.SoftTableStart = rowStart;
+                        context.TableDepth++;
+                        List<XElement> content = [.. WithoutClosingParagraphAfterTable(DisplayCellContent(cell, effectiveCellStyle, context.Styles))];
+                        try
                         {
-                            "middle" => CellVerticalAlignment.Center,
-                            "bottom" => CellVerticalAlignment.Bottom,
-                            _ => CellVerticalAlignment.Top,
-                        }));
-                    column += span;
-                }
-            }
+                            readBlocks(content, depth + 1);
+                        }
+                        finally
+                        {
+                            context.TableDepth--;
+                            context.SoftTableStart = previousSoftTableStart;
+                        }
+                        // An empty ODF cell still has an editable paragraph and a
+                        // line box in Writer. Leaving its range empty collapses
+                        // spacer rows and loses their contribution to pagination.
+                        // A cell whose paragraphs are all hidden by their fields has
+                        // no line box: Writer's hidden paragraphs take no height, so
+                        // a row of such cells keeps only the height its row states
+                        // (table-0-height-rows.fodt fits on one page).
+                        if (context.Builder.CurrentParagraphIndex == cellStart && nested.Count == 0 &&
+                            !OdtReader.HidesEveryParagraph(content, context))
+                            readBlocks([new XElement(OdtNamespaces.Text + "p")], depth + 1);
+                        context.Builder.PopTableSink();
 
-            rows.Add(new TableRow(
-                cells,
-                row.Parent?.Name == OdtNamespaces.Table + "table-header-rows",
-                ReadRowMinHeight(row, context.Styles),
-                ReadRowCanSplit(row, context.Styles),
-                exactHeight: IsFixedRow(row, context.Styles),
-                keepWithNext: (string?)rowProperties?.Attribute(OdtNamespaces.Fo + "keep-with-next") == "always" ||
-                    cells.Any(c => c.ParagraphCount > 0 && context.Builder.ParagraphHasKeepWithNext(c.ParagraphIndex + c.ParagraphCount - 1))));
+                        // A cell is the end of a flow as far as a page break is
+                        // concerned. The paragraph that follows the last one in this
+                        // cell is the first one in the next cell, which is across the
+                        // grid rather than down the page, so a break carried there
+                        // would land somewhere the document never pointed at.
+                        context.DropPageBreak();
+
+                        cells.Add(new TableCell(
+                            cellStart,
+                            context.Builder.CurrentParagraphIndex - cellStart,
+                            column,
+                            span,
+                            rowSpan,
+                            ReadCellShading(properties, rowShading),
+                            ReadCellBorders(properties),
+                            isRowSpanContinuation: false,
+                            tables: nested,
+                            padding: ReadCellPadding(properties),
+                            verticalAlignment: (string?)properties?.Attribute(OdtNamespaces.Style + "vertical-align") switch
+                            {
+                                "middle" => CellVerticalAlignment.Center,
+                                "bottom" => CellVerticalAlignment.Bottom,
+                                _ => CellVerticalAlignment.Top,
+                            }));
+                        column += span;
+                    }
+
+                    // Preserve logical column coordinates past clamped repeats when later cells follow on the row.
+                    if (rawRepeat > repeat && cellIdx + 1 < rowCells.Count)
+                    {
+                        long skipped = (long)(rawRepeat - repeat) * span;
+                        column = (int)Math.Min(MaxLogicalColumns, column + skipped);
+                    }
+                }
+
+                rows.Add(new TableRow(
+                    cells,
+                    row.Parent?.Name == OdtNamespaces.Table + "table-header-rows",
+                    ReadRowMinHeight(row, context.Styles),
+                    ReadRowCanSplit(row, context.Styles),
+                    exactHeight: IsFixedRow(row, context.Styles),
+                    keepWithNext: (string?)rowProperties?.Attribute(OdtNamespaces.Fo + "keep-with-next") == "always" ||
+                        cells.Any(c => c.ParagraphCount > 0 && context.Builder.ParagraphHasKeepWithNext(c.ParagraphIndex + c.ParagraphCount - 1))));
+            }
         }
 
-        (List<double> widths, bool relativeGrid) = ReadColumnWidths(table, context.Styles, depth);
         double? preferredWidth = TableLength(table, context.Styles, OdtNamespaces.Style + "width");
         context.Builder.AddTable(new DocumentTable(
             start,
@@ -238,7 +282,7 @@ internal static class OdtTableReader
     /// <see cref="OdtDataStyles"/> cannot format.
     /// </para>
     /// </remarks>
-    private static IEnumerable<XElement> DisplayCellContent(XElement cell, OdtStyles styles)
+    private static IEnumerable<XElement> DisplayCellContent(XElement cell, string? effectiveStyleName, OdtStyles styles)
     {
         List<XElement> blocks = [.. cell.Elements()];
         XElement? paragraph = blocks.Count == 1 && blocks[0].Name == OdtNamespaces.Text + "p" ? blocks[0] : null;
@@ -254,8 +298,7 @@ internal static class OdtTableReader
                 : blocks;
         }
 
-        string? styleName = (string?)cell.Attribute(OdtNamespaces.Table + "style-name");
-        if (styles.DataFormatFor("table-cell", styleName) is not XElement format)
+        if (styles.DataFormatFor("table-cell", effectiveStyleName) is not XElement format)
             return blocks;
 
         if (type == "date")
@@ -270,7 +313,7 @@ internal static class OdtTableReader
             !TryReadValue(cell, type, out double value))
             return blocks;
 
-        if (styles.HasGeneralNumberFormat(styleName))
+        if (styles.HasGeneralNumberFormat(effectiveStyleName))
         {
             return value == 0
                 ? blocks
@@ -351,6 +394,8 @@ internal static class OdtTableReader
 
     /// <summary>A repeat count beyond this is a spreadsheet's empty tail, not a table.</summary>
     private const int MaxColumnRepeat = 64;
+    private const int MaxRowRepeat = 4096;
+    private const int MaxLogicalColumns = 16384;
 
     private static int TableInt(XElement element, string attribute, int fallback) =>
         int.TryParse(
@@ -363,18 +408,31 @@ internal static class OdtTableReader
 
     /// <summary>
     /// The grid's column widths in points, from each <c>table:table-column</c>'s
-    /// style, or a proportional point basis for an exclusively relative grid.
-    /// A column that states neither contributes zero, which a renderer reads
-    /// as "share what is left".
+    /// style, or a proportional point basis for an exclusively relative grid,
+    /// together with each declared column's <c>table:default-cell-style-name</c>.
     /// </summary>
-    private static (List<double> Widths, bool Relative) ReadColumnWidths(XElement table, OdtStyles styles, int depth)
+    private static (List<double> Widths, bool Relative, List<string?> DefaultCellStyles) ReadColumns(
+        XElement table,
+        OdtStyles styles,
+        OdtDocumentBuilder builder,
+        int depth)
     {
         var widths = new List<double>();
         var relative = new List<double>();
+        var defaultCellStyles = new List<string?>();
         foreach (XElement column in EnumerateColumns(table, depth))
         {
-            int repeat = Math.Clamp(TableInt(column, "number-columns-repeated", 1), 1, MaxColumnRepeat);
+            int rawRepeat = Math.Max(1, TableInt(column, "number-columns-repeated", 1));
+            int repeat = Math.Min(rawRepeat, MaxColumnRepeat);
+            if (rawRepeat > MaxColumnRepeat)
+            {
+                builder.AddDiagnosticOnce(
+                    "odt.table.repeat",
+                    "An ODT table row or column repeat count exceeded the expansion limit and was clamped.");
+            }
+
             string? styleName = (string?)column.Attribute(OdtNamespaces.Table + "style-name");
+            string? defaultCellStyle = (string?)column.Attribute(OdtNamespaces.Table + "default-cell-style-name");
             double width = 0;
             double weight = 0;
             if (styleName is not null &&
@@ -392,11 +450,12 @@ internal static class OdtTableReader
             {
                 widths.Add(width);
                 relative.Add(weight);
+                defaultCellStyles.Add(defaultCellStyle);
             }
         }
 
         if (widths.Count == 0 || widths.Any(width => width > 0) || relative.Any(weight => weight <= 0))
-            return (widths, false);
+            return (widths, false, defaultCellStyles);
 
         // A grid expressed only as star weights still fills its table. Keep a
         // proportional point basis and let the table's width/percentage scale
@@ -407,7 +466,22 @@ internal static class OdtTableReader
         double basis = TableLength(table, styles, OdtNamespaces.Style + "width") is double stated && stated > 0 ? stated : 100;
         for (int i = 0; i < widths.Count; i++)
             widths[i] = basis * (relative[i] / maximum) / total;
-        return (widths, true);
+        return (widths, true, defaultCellStyles);
+    }
+
+    private static string? EffectiveCellStyleName(
+        XElement cell,
+        string? rowDefaultCellStyle,
+        List<string?> columnDefaultCellStyles,
+        int columnIndex)
+    {
+        if ((string?)cell.Attribute(OdtNamespaces.Table + "style-name") is { Length: > 0 } cellStyle)
+            return cellStyle;
+        if (!string.IsNullOrEmpty(rowDefaultCellStyle))
+            return rowDefaultCellStyle;
+        if ((uint)columnIndex < (uint)columnDefaultCellStyles.Count && !string.IsNullOrEmpty(columnDefaultCellStyles[columnIndex]))
+            return columnDefaultCellStyles[columnIndex];
+        return null;
     }
 
     /// <summary>
@@ -484,12 +558,11 @@ internal static class OdtTableReader
         }
     }
 
-    private static XElement? CellProperties(XElement cell, OdtStyles styles)
+    private static XElement? CellProperties(string? effectiveStyleName, OdtStyles styles)
     {
-        string? styleName = (string?)cell.Attribute(OdtNamespaces.Table + "style-name");
-        return styleName is not null && styles.TableCellProperties.TryGetValue(styleName, out XElement? properties)
-            ? properties
-            : null;
+        if (effectiveStyleName is not null && styles.TableCellProperties.TryGetValue(effectiveStyleName, out XElement? properties))
+            return properties;
+        return styles.DefaultTableCellProperties;
     }
 
     private static BColor ReadCellShading(XElement? properties, BColor fallback = default)
@@ -526,44 +599,10 @@ internal static class OdtTableReader
     /// <c>none</c> is a border turned off, and anything unparseable is left off
     /// rather than guessed at.
     /// </summary>
-    internal static TableBorder ReadBorderEdge(XElement properties, string attribute)
-    {
-        string? value = (string?)properties.Attribute(OdtNamespaces.Fo + attribute);
-        if (string.IsNullOrWhiteSpace(value) || value.Equals("none", StringComparison.OrdinalIgnoreCase))
-            return TableBorder.None;
-
-        double width = 0;
-        BColor color = BColor.Black;
-        TableBorderStyle style = TableBorderStyle.Solid;
-        foreach (string part in value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (OdtUnits.TryParseLength(part, out double points))
-                width = points;
-            else if (OdtUnits.TryParseColor(part, out BColor parsed))
-                color = parsed;
-            else if (TryParseStyle(part, out TableBorderStyle parsedStyle))
-                style = parsedStyle;
-        }
-
-        return width > 0 && style != TableBorderStyle.None ? new TableBorder(color, width, style) : TableBorder.None;
-    }
-
-    private static bool TryParseStyle(string text, out TableBorderStyle style)
-    {
-        switch (text.ToLowerInvariant())
-        {
-            case "solid": style = TableBorderStyle.Solid; return true;
-            case "dashed": style = TableBorderStyle.Dashed; return true;
-            case "dotted": style = TableBorderStyle.Dotted; return true;
-            case "double": style = TableBorderStyle.Double; return true;
-            case "groove": style = TableBorderStyle.Groove; return true;
-            case "ridge": style = TableBorderStyle.Ridge; return true;
-            case "inset": style = TableBorderStyle.Inset; return true;
-            case "outset": style = TableBorderStyle.Outset; return true;
-            case "none": style = TableBorderStyle.None; return true;
-            default: style = TableBorderStyle.Solid; return false;
-        }
-    }
+    internal static TableBorder ReadBorderEdge(XElement properties, string attribute) =>
+        Broiler.Documents.Packaging.OdfUnits.ReadBorderShorthand(
+            (string?)properties.Attribute(OdtNamespaces.Fo + attribute),
+            BColor.Black);
 
     /// <summary>
     /// Yields a table's rows, looking through the row groups ODF wraps them in:

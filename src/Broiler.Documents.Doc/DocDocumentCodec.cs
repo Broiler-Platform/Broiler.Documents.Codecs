@@ -52,40 +52,20 @@ public sealed class DocDocumentCodec() : DocumentCodec(new DocumentFormatDescrip
     private static byte[] PrepareWrite(DocumentWriteRequest request, System.Collections.Generic.List<DocumentDiagnostic> diagnostics) =>
         new DocWriter(request, diagnostics).Build();
 
-    private static async ValueTask<DocumentReadResult> ReadCore(DocumentReadRequest request, bool useAsync)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (request.Options.GetType() != typeof(DocumentReadOptions))
-            return DocumentReadResult.Rejected(DocumentDiagnosticCodes.OptionsInvalid, "The DOC reader takes shared document read options.");
-
-        try
-        {
-            using CompoundFile file = useAsync
-                ? await LegacyOfficeClassifier.OpenForReadAsync(request, LegacyOfficeFormat.Doc).ConfigureAwait(false)
-                : LegacyOfficeClassifier.OpenForRead(request, LegacyOfficeFormat.Doc);
-            return new DocReader(file, request).Read();
-        }
-        catch (CompoundFileException exception)
-        {
-            DocumentDiagnostic diagnostic = exception.Classification.Diagnostic!;
-            return DocumentReadResult.Rejected(diagnostic.Code, diagnostic.Message);
-        }
-        catch (DocFormatException exception)
-        {
-            return DocumentReadResult.Rejected(exception.Code, exception.Message);
-        }
-        catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
-        {
-            return DocumentReadResult.Rejected(DocumentDiagnosticCodes.Cancelled, "The DOC read was cancelled.");
-        }
-        catch (Exception exception) when (exception is IOException or NotSupportedException or ObjectDisposedException)
-        {
-            return DocumentReadResult.Rejected(DocumentDiagnosticCodes.InputUnreadable, "The DOC input could not be read.");
-        }
-    }
+    private static ValueTask<DocumentReadResult> ReadCore(DocumentReadRequest request, bool useAsync) =>
+        LegacyRead.Run(
+            request,
+            LegacyOfficeFormat.Doc,
+            "DOC",
+            new LegacyDiagnostics(),
+            static (file, req, diag) => new DocReader(file, req, diag).Read(),
+            static (diag, code, message, offset) =>
+            {
+                diag.AddError(code, message, offset);
+                return new DocumentReadResult(RichTextDocument.Empty, diag.Items, DocumentResultStatus.Rejected);
+            },
+            useAsync);
 }
 
-internal sealed class DocFormatException(string message, string code = "doc.structure.malformed") : Exception(message)
-{
-    internal string Code { get; } = code;
-}
+internal sealed class DocFormatException(string message, string code = "doc.structure.malformed")
+    : LegacyFormatException(code, message);

@@ -22,7 +22,7 @@ namespace Broiler.Documents.Resources;
 /// selected EXTCREATEFONTINDIRECTW font, text colour and alignment. Text draws
 /// through the graphics stack's process-wide font resolution, so the faces are
 /// the ones the render was given. Clip paths are ignored. Returns null when the
-/// metafile draws nothing this subset understands.
+/// metafile draws nothing this subset understands or exceeds the decoded bitmap budget.
 /// </summary>
 internal static class EmfRasterizer
 {
@@ -55,7 +55,7 @@ internal static class EmfRasterizer
         data.Length >= 88 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 1 &&
         BinaryPrimitives.ReadUInt32LittleEndian(data[40..]) == 0x464D4520;
 
-    public static byte[]? RenderPng(ReadOnlySpan<byte> data)
+    public static byte[]? RenderPng(ReadOnlySpan<byte> data, int maxDecodedBitmapBytes = MaxDecodedBitmapBytes)
     {
         if (!IsEmf(data))
             return null;
@@ -78,6 +78,7 @@ internal static class EmfRasterizer
         var saved = new Stack<Dc>();
         var dc = new Dc();
         var ops = new List<Op>();
+        var bitmapBudget = new DibBudget(maxDecodedBitmapBytes);
         var figures = new List<List<PointF>>();
         bool inPath = false;
         PointF current = default;
@@ -184,7 +185,7 @@ internal static class EmfRasterizer
         }
 
         int offset = 0;
-        for (int record = 0; record < MaxRecords && offset + 8 <= data.Length; record++)
+        for (int record = 0; record < MaxRecords && offset + 8 <= data.Length && !bitmapBudget.Exceeded; record++)
         {
             uint type = U32(data, offset);
             int size = I32(data, offset + 4);
@@ -430,7 +431,7 @@ internal static class EmfRasterizer
             }
         }
 
-        if (ops.Count == 0)
+        if (ops.Count == 0 || bitmapBudget.Exceeded)
             return null;
 
         byte[] rgba = new byte[checked(pixelsWide * pixelsHigh * 4)];
@@ -481,24 +482,31 @@ internal static class EmfRasterizer
             if (cxDest == 0 || cyDest == 0 || cxSrc <= 0 || cySrc <= 0 || offBmi < 0 || cbBmi < 40 || offBits < 0 || cbBits <= 0 ||
                 offBmi > r.Length - cbBmi || offBits > r.Length - cbBits)
                 return;
-            if (DecodeDib(r.Slice(offBmi, cbBmi), r.Slice(offBits, cbBits)) is not Dib dib)
-                return;
-            var blit = new Blit(dib, Map(xDest, yDest), Map(xDest + cxDest, yDest), Map(xDest, yDest + cyDest),
-                xSrc, ySrc, cxSrc, cySrc, sourceAlpha, constantAlpha);
+
+            PointF origin = Map(xDest, yDest), xEdge = Map(xDest + cxDest, yDest), yEdge = Map(xDest, yDest + cyDest);
 
             // The icon idiom: a mask ANDed onto the page, then the picture
             // XORed or ORed over the same place. LibreOffice merges the pair
             // into one picture that shows where the mask is black
             // (MtfTools::ResolveBitmapActions). An AND alone on a white page
             // leaves what is not white; an XOR or OR alone is not drawn.
+            Blit? mask = null;
             if (rop is SrcInvert or SrcPaint)
             {
-                if (ops.Count > 0 && ops[^1].Blit is { DarkOnly: true } mask &&
-                    mask.Origin == blit.Origin && mask.XEdge == blit.XEdge && mask.YEdge == blit.YEdge)
-                    ops[^1] = ops[^1] with { Blit = blit with { Mask = mask with { DarkOnly = false } } };
-                return;
+                if (ops.Count == 0 || ops[^1].Blit is not { DarkOnly: true } previous ||
+                    previous.Origin != origin || previous.XEdge != xEdge || previous.YEdge != yEdge)
+                    return;
+                mask = previous with { DarkOnly = false };
             }
-            ops.Add(new Op([], BColor.Empty, 0, rop == SrcAnd ? blit with { DarkOnly = true } : blit));
+
+            if (DecodeDib(r.Slice(offBmi, cbBmi), r.Slice(offBits, cbBits), bitmapBudget) is not Dib dib)
+                return;
+
+            var blit = new Blit(dib, origin, xEdge, yEdge, xSrc, ySrc, cxSrc, cySrc, sourceAlpha, constantAlpha);
+            if (mask is not null)
+                ops[^1] = ops[^1] with { Blit = blit with { Mask = mask } };
+            else
+                ops.Add(new Op([], BColor.Empty, 0, rop == SrcAnd ? blit with { DarkOnly = true } : blit));
         }
 
         // EMR_EXTTEXTOUTW/A: bounds (8), iGraphicsMode (24), exScale/eyScale (28, 32),
@@ -640,6 +648,8 @@ internal static class EmfRasterizer
             list.PopTransform();
     }
 
+    internal static bool IsPerCharacterText(string text) => IsPerCharacter(text);
+
     private static bool IsPerCharacter(string text)
     {
         foreach (char c in text)
@@ -703,15 +713,40 @@ internal static class EmfRasterizer
         figures.FindAll(figure => figure.Count >= 2).ConvertAll(figure => figure.ToArray()).ToArray();
 
     private const int MaxDibPixels = 16_000_000;
+    internal const int MaxDecodedBitmapBytes = MaxDibPixels * 4;
 
-    internal static Dib? DecodeDib(ReadOnlySpan<byte> info, ReadOnlySpan<byte> bits)
+    // The paint list can keep each decoded bitmap alive until the metafile has been read.
+    internal sealed class DibBudget(int remainingBytes)
     {
+        public bool Exceeded { get; private set; }
+
+        public bool TryReserve(int bytes)
+        {
+            if (bytes > remainingBytes)
+            {
+                Exceeded = true;
+                return false;
+            }
+
+            remainingBytes -= bytes;
+            return true;
+        }
+    }
+
+    internal static Dib? DecodeDib(ReadOnlySpan<byte> info, ReadOnlySpan<byte> bits, DibBudget budget)
+    {
+        if (info.Length < 40)
+            return null;
+
         int headerSize = I32(info, 0);
         if (headerSize < 40 || headerSize > info.Length)
             return null;
         int width = I32(info, 4), rawHeight = I32(info, 8);
         int bitCount = BinaryPrimitives.ReadUInt16LittleEndian(info[14..]);
         uint compression = U32(info, 16);
+        if (rawHeight == int.MinValue)
+            return null;
+
         int height = Math.Abs(rawHeight);
         if (width <= 0 || height <= 0 || (long)width * height > MaxDibPixels || (compression != 0 && compression != 3))
             return null;
@@ -728,7 +763,11 @@ internal static class EmfRasterizer
         if (stride * height > bits.Length)
             return null;
 
-        byte[] bgra = new byte[width * height * 4];
+        int decodedBytes = width * height * 4;
+        if (!budget.TryReserve(decodedBytes))
+            return null;
+
+        byte[] bgra = new byte[decodedBytes];
         for (int row = 0; row < height; row++)
         {
             int sourceRow = rawHeight > 0 ? height - 1 - row : row;

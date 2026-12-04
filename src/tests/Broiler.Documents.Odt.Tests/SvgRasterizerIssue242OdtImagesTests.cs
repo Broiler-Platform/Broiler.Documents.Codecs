@@ -53,6 +53,25 @@ public sealed class SvgRasterizerIssue242OdtImagesTests
     }
 
     [Fact]
+    public void Nested_Groups_Retain_Transforms_And_Paint_Order()
+    {
+        const int depth = 48;
+        string nested = string.Concat(Enumerable.Repeat("<g transform='translate(0.125 0)'>", depth));
+        string close = string.Concat(Enumerable.Repeat("</g>", depth));
+        byte[] svg = Svg(
+            "<rect width='20' height='20' fill='red'/>" + nested +
+            "<rect width='10' height='10' fill='blue'/>" + close +
+            "<rect x='8' width='2' height='10' fill='#00ff00'/>");
+
+        byte[] png = Assert.IsType<byte[]>(SvgRasterizer.RenderPng(svg));
+        var bitmap = new Issue242Png(png);
+
+        Assert.Equal((255, 0, 0, 255), bitmap.GetPixel(256, 256));
+        Assert.Equal((0, 0, 255, 255), bitmap.GetPixel(360, 256));
+        Assert.Equal((0, 255, 0, 255), bitmap.GetPixel(460, 256));
+    }
+
+    [Fact]
     public void Width_And_Height_Size_The_Picture_And_The_View_Box_Is_Fitted_Into_It()
     {
         // A 40 x 20 picture whose square view box is centred in it (xMidYMid meet).

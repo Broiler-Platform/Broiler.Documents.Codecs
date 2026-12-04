@@ -15,17 +15,6 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
     private readonly Dictionary<int, string> _formats = [];
     private BColor[]? _palette;
 
-    private static readonly Dictionary<int, string> BuiltIn = new()
-    {
-        [1] = "0", [2] = "0.00", [3] = "#,##0", [4] = "#,##0.00",
-        [9] = "0%", [10] = "0.00%", [11] = "0.00E+00", [12] = "# ?/?", [13] = "# ??/??",
-        [14] = "yyyy-mm-dd", [15] = "d-mmm-yy", [16] = "d-mmm", [17] = "mmm-yy",
-        [18] = "h:mm AM/PM", [19] = "h:mm:ss AM/PM", [20] = "h:mm", [21] = "h:mm:ss", [22] = "yyyy-mm-dd hh:mm",
-        [37] = "#,##0;(#,##0)", [38] = "#,##0;[Red](#,##0)", [39] = "#,##0.00;(#,##0.00)",
-        [40] = "#,##0.00;[Red](#,##0.00)", [45] = "mm:ss", [46] = "[h]:mm:ss", [47] = "mm:ss.0",
-        [48] = "##0.0E+0", [49] = "@",
-    };
-
     // Fonts and colors can appear independently of a referenced XF. Store the
     // indexed foreground separately until the workbook palette is known.
     private readonly List<int> _fontColors = [];
@@ -103,6 +92,24 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
             BiffBytes.U32(data, 10), BiffBytes.U32(data, 14), BiffBytes.U16(data, 18)));
     }
 
+    public bool IsDefaultXf(int index)
+    {
+        if (index is 0 or 15)
+            return true;
+        if ((uint)index >= (uint)_styles.Count)
+            return false;
+
+        CellStyle xf = _styles[index];
+        if (xf.NumberFormat != 0 || xf.Alignment is not (0 or 0x20) || xf.Rotation != 0 ||
+            xf.AlignmentOptions != 0 || xf.BorderLines != 0 || xf.BorderColors != 0)
+        {
+            return false;
+        }
+
+        int fontIndex = xf.Font < 4 ? xf.Font : xf.Font - 1;
+        return xf.Font == 0 && (_fonts.Count == 0 || (_fonts[fontIndex] with { FontFamily = null, FontSize = null } == InlineStyle.Default));
+    }
+
     public Appearance Resolve(int index, long offset)
     {
         if (index >= _styles.Count)
@@ -128,7 +135,7 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
         else if (xf.Font != 0 || _fonts.Count != 0)
             WarnStyle(offset);
 
-        string? format = _formats.GetValueOrDefault(xf.NumberFormat) ?? BuiltIn.GetValueOrDefault(xf.NumberFormat);
+        string? format = _formats.GetValueOrDefault(xf.NumberFormat) ?? SpreadsheetNumberFormats.ResolveBuiltIn(xf.NumberFormat, includeGeneral: false);
         if (format is null && xf.NumberFormat != 0)
             WarnNumber(offset);
 
@@ -149,13 +156,11 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
         if (!value.IsNumber || string.IsNullOrEmpty(format))
             return (value, value.Format());
 
-        (bool calendar, bool clock, bool elapsed, bool recognized) = AnalyzeFormat(format);
+        (bool calendar, bool clock, bool elapsed, bool recognized) = SpreadsheetNumberFormats.AnalyzeFormat(format);
         double serial = value.Number;
         if (calendar && use1904)
         {
-            serial += 1462;
-            if (serial < 61)
-                serial--;
+            serial = SpreadsheetNumberFormats.Normalize1904Serial(serial);
             value = CellValue.FromNumber(serial);
         }
 
@@ -199,42 +204,8 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
         return (value, value.Format());
     }
 
-    internal static (bool Calendar, bool Clock, bool Elapsed, bool Recognized) AnalyzeFormat(string format)
-    {
-        bool date = false, month = false, clock = false, elapsed = false, recognized = format.Equals("General", StringComparison.OrdinalIgnoreCase);
-        for (int i = 0; i < format.Length; i++)
-        {
-            char symbol = char.ToLowerInvariant(format[i]);
-            if (symbol == '"')
-            {
-                int end = format.IndexOf('"', i + 1);
-                if (end < 0)
-                    break;
-                i = end;
-                continue;
-            }
-            if (symbol is '\\' or '_' or '*')
-            {
-                i++;
-                continue;
-            }
-            if (symbol == '[')
-            {
-                int end = format.IndexOf(']', i + 1);
-                if (end < 0)
-                    break;
-                if (end - i == 2 && char.ToLowerInvariant(format[i + 1]) is 'h' or 'm' or 's')
-                    elapsed = true;
-                i = end;
-                continue;
-            }
-            date |= symbol is 'd' or 'y';
-            month |= symbol == 'm';
-            clock |= symbol is 'h' or 's';
-            recognized |= symbol is '0' or '#' or '?' or 'h' or 's';
-        }
-        return (date || month && !clock && !elapsed, clock, elapsed, recognized);
-    }
+    internal static (bool Calendar, bool Clock, bool Elapsed, bool Recognized) AnalyzeFormat(string format) =>
+        SpreadsheetNumberFormats.AnalyzeFormat(format);
 
     private BColor Color(int index, long offset)
     {

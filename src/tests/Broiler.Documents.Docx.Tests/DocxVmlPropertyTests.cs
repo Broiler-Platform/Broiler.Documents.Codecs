@@ -88,6 +88,26 @@ public sealed class DocxVmlPropertyTests
     }
 
     [Fact]
+    public void A_Grouped_Vml_Text_Box_Uses_Its_Block_And_Group_Depth()
+    {
+        string group = "<w:r><w:pict xmlns:v='urn:schemas-microsoft-com:vml'>" +
+            "<v:group style='position:absolute;width:60pt;height:20pt' coordsize='100,100'>" +
+            "<v:rect fillcolor='red' stroked='f' style='left:0;top:0;width:100;height:100'>" +
+            "<v:textbox><w:txbxContent>" + DocxTestPackage.Paragraph("inside") +
+            "</w:txbxContent></v:textbox></v:rect></v:group></w:pict></w:r>";
+        string body = "<w:customXml><w:p>" + group + "<w:r><w:t>outside</w:t></w:r></w:p></w:customXml>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 3)));
+
+        Assert.Equal("outside", limited.Document.PlainText);
+        Assert.Empty(Assert.Single(limited.Document.Shapes).Paragraphs);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+        Assert.Equal("inside", Assert.Single(Assert.Single(admitted.Document.Shapes).Paragraphs).Text);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+    }
+
+    [Fact]
     public void Shape_Type_Properties_Are_Inherited_With_Instance_Overrides()
     {
         var shape = Assert.Single(Read("<v:shapetype id='base' o:spt='3' fillcolor='red' style='width:120pt;height:80pt'>" +

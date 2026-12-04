@@ -402,6 +402,26 @@ public sealed class XlsCodecTests
         Assert.Equal((2, 2), (sheet["B6"]!.ColumnSpan, sheet["B6"]!.RowSpan));
     }
 
+    [Fact]
+    public void Date1904_Calendar_Formula_Keeps_Affine_Date_Reference_And_Omits_Epoch_Literal()
+    {
+        var globals = new BiffFixture.Record(0x0022, Word(1));
+        XlsReadResult result = Read(File([globals, Xf(14)], [new("Dates", [
+            Number(0, 0, 0, 0),
+            Formula(0, 1, Double(7), Join(Ref(0, 0), IntToken(7), [3])),
+            Formula(0, 2, Double(0), IntToken(0)),
+        ])]));
+
+        Assert.Equal(DocumentResultStatus.Partial, result.Status);
+        Assert.Contains(result.Diagnostics, d => d.Code == "xls.formula.unsupported");
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook!.Sheets);
+        Assert.Equal(1462d, sheet["A1"]!.Value.Number);
+        Assert.Equal("=($A$1+7)", sheet["B1"]!.Formula);
+        Assert.Equal(1469d, sheet["B1"]!.Value.Number);
+        Assert.Null(sheet["C1"]!.Formula);
+        Assert.Equal(1462d, sheet["C1"]!.Value.Number);
+    }
+
     private static XlsReadResult Read(byte[] bytes)
     {
         using var input = DocumentInput.FromBytes(bytes);

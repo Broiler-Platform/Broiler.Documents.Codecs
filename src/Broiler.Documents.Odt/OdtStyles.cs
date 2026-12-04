@@ -364,6 +364,10 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
     public IReadOnlyDictionary<string, XElement> TableCellProperties { get; init; } =
         new Dictionary<string, XElement>(StringComparer.Ordinal);
 
+    public XElement? DefaultTableCellProperties { get; init; }
+
+    public string? DefaultTableCellDataStyleName { get; init; }
+
     /// <summary>
     /// The <c>style:table-column-properties</c> by name, which is where a column
     /// states its width.
@@ -560,6 +564,13 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
                 drawingPageProperties);
         }
 
+        XElement? defaultCellStyle = new[] { stylesRoot, contentRoot }
+            .Where(root => root is not null)
+            .SelectMany(root => root!.Descendants(OdtNamespaces.Style + "default-style"))
+            .LastOrDefault(style => (string?)style.Attribute(OdtNamespaces.Style + "family") == "table-cell");
+        XElement? defaultCellProperties = ExpandCellShorthands(defaultCellStyle?.Element(OdtNamespaces.Style + "table-cell-properties"));
+        string? defaultCellDataStyle = (string?)defaultCellStyle?.Attribute(OdtNamespaces.Style + "data-style-name");
+
         return new OdtStyles(styles, defaults, fontFaces, listStyles, limits.MaxGroupDepth, diagnostics)
         {
             MasterStyles = masterStyles,
@@ -573,7 +584,9 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
                 .Select(style => style.Element(OdtNamespaces.Style + "graphic-properties"))
                 .LastOrDefault(properties => properties is not null),
             TableProperties = ResolvePropertyChains(styles, CollectTableProperties(stylesRoot, contentRoot), limits.MaxGroupDepth, TableFamily),
-            TableCellProperties = ResolvePropertyChains(styles, cellProperties, limits.MaxGroupDepth, "table-cell"),
+            TableCellProperties = ResolvePropertyChains(styles, cellProperties, limits.MaxGroupDepth, "table-cell", defaultCellProperties),
+            DefaultTableCellProperties = defaultCellProperties,
+            DefaultTableCellDataStyleName = defaultCellDataStyle,
             TableColumnProperties = ResolvePropertyChains(styles, columnProperties, limits.MaxGroupDepth, "table-column"),
             TableRowProperties = ResolvePropertyChains(styles, rowProperties, limits.MaxGroupDepth, "table-row"),
             SectionProperties = ResolvePropertyChains(styles, sectionProperties, limits.MaxGroupDepth, "section"),
@@ -591,6 +604,27 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
                 .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal),
             DrawingPageProperties = drawingPageProperties,
         };
+    }
+
+    private static XElement? ExpandCellShorthands(XElement? properties)
+    {
+        if (properties is null)
+            return null;
+        var expanded = new XElement(properties.Name);
+        foreach (string shorthand in new[] { "padding", "border" })
+        {
+            if (properties.Attribute(OdtNamespaces.Fo + shorthand) is XAttribute uniform)
+            {
+                foreach (string edge in new[] { "left", "top", "right", "bottom" })
+                    expanded.SetAttributeValue(OdtNamespaces.Fo + shorthand + "-" + edge, uniform.Value);
+            }
+        }
+
+        foreach (XAttribute attribute in properties.Attributes())
+            expanded.SetAttributeValue(attribute.Name, attribute.Value);
+        if (properties.HasElements)
+            expanded.Add(properties.Elements());
+        return expanded;
     }
 
     private static Dictionary<string, XElement> CollectTableProperties(params XElement?[] roots)
@@ -638,7 +672,8 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
         Dictionary<StyleKey, StyleDefinition> styles,
         Dictionary<string, XElement> own,
         int maxDepth,
-        string family = "graphic")
+        string family = "graphic",
+        XElement? familyDefault = null)
     {
         var resolved = new Dictionary<string, XElement>(own, StringComparer.Ordinal);
         foreach (StyleKey key in styles.Keys)
@@ -665,6 +700,9 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
                     current = null;
                 }
             }
+
+            if (familyDefault is not null)
+                chain.Add(familyDefault);
 
             if (chain.Count == 0)
                 continue;
@@ -1202,7 +1240,7 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
 
     public XElement? DataFormatFor(string family, string? styleName)
     {
-        string? name = null;
+        string? name = family == "table-cell" ? DefaultTableCellDataStyleName : null;
         foreach (StyleDefinition style in Chain(family, styleName))
             if (style.DataStyleName is not null) name = style.DataStyleName;
         return name is null ? null : NumberFormats.GetValueOrDefault(name);

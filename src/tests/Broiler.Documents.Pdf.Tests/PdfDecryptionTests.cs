@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Text;
+using Broiler.Documents.Pdf.Security;
+using Broiler.Documents.Pdf.Syntax;
 
 namespace Broiler.Documents.Pdf.Tests;
 
@@ -21,6 +23,18 @@ public sealed class PdfDecryptionTests
     private const string Title = "Board minutes";
 
     public static TheoryData<string> Kinds => ["rc4-40", "rc4-128", "aes-128", "rc4-128-filter", "aes-256"];
+
+    [Fact]
+    public void Revision_6_Hash_Observes_Cancellation_Before_Starting()
+    {
+        var token = new CancellationToken(canceled: true);
+        var budget = new PdfWorkBudget(PdfLimits.Default, token);
+
+        var exception = Assert.Throws<OperationCanceledException>(() =>
+            PdfStandardSecurityHandler.Hash("example"u8, "test-salt"u8, [], budget));
+
+        Assert.Equal(token, exception.CancellationToken);
+    }
 
     private static PdfTestEncryption Make(string kind, string user, string owner, int permissions = PdfTestEncryption.AllPermissions) => kind switch
     {
@@ -230,6 +244,87 @@ public sealed class PdfDecryptionTests
         Assert.Equal(DocumentResultStatus.Rejected, result.Status);
         Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.EncryptionPermissionsInconsistent);
         Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.EncryptionExtractionNotPermitted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Revision_6_With_Unverifiable_Permissions_Only_Grants_Owner_Access(bool includeEmptyRecord)
+    {
+        var encryption = PdfTestEncryption.Revision6("user-pw", "owner-pw", PdfTestEncryption.NoExtraction);
+        string dictionary = encryption.Dictionary;
+        int recordStart = dictionary.IndexOf(" /Perms <", StringComparison.Ordinal);
+        int recordEnd = dictionary.IndexOf('>', recordStart) + 1;
+        string replacement = includeEmptyRecord ? " /Perms <>" : string.Empty;
+        byte[] pdf = Document(encryption.WithDictionary(dictionary[..recordStart] + replacement + dictionary[recordEnd..]));
+
+        PdfReadResult refused = Read(pdf, "user-pw");
+
+        AssertNothingLeaked(refused);
+        Assert.Equal(PdfPermissions.None, Assert.IsType<PdfEncryptionInfo>(refused.Encryption).Permissions);
+        Assert.Contains(refused.Diagnostics, d => d.Code == PdfDiagnosticCodes.EncryptionPermissionsInconsistent);
+        Assert.Contains(refused.Diagnostics, d => d.Code == PdfDiagnosticCodes.EncryptionExtractionNotPermitted);
+
+        PdfReadResult owner = Read(pdf, "owner-pw");
+
+        Assert.Contains(Body, owner.Document.PlainText);
+        Assert.Equal(PdfPermissions.All, Assert.IsType<PdfEncryptionInfo>(owner.Encryption).Permissions);
+        Assert.Contains(owner.Diagnostics, d => d.Code == PdfDiagnosticCodes.EncryptionPermissionsInconsistent);
+    }
+
+    [Fact]
+    public void Revision_6_Permissions_Record_Must_Be_Exactly_One_Block()
+    {
+        var encryption = PdfTestEncryption.Revision6("user-pw", "owner-pw", PdfTestEncryption.NoExtraction);
+        const string Prefix = "/Perms <";
+        int start = encryption.Dictionary.IndexOf(Prefix, StringComparison.Ordinal) + Prefix.Length;
+        int end = encryption.Dictionary.IndexOf('>', start);
+        byte[] record = Convert.FromHexString(encryption.Dictionary.AsSpan(start, end - start));
+
+        Assert.NotNull(PdfStandardSecurityHandler.ReadPermissions(encryption.FileKey, record));
+        Assert.Null(PdfStandardSecurityHandler.ReadPermissions(encryption.FileKey, record[..^1]));
+        Assert.Null(PdfStandardSecurityHandler.ReadPermissions(encryption.FileKey, [.. record, 0]));
+    }
+
+    [Theory]
+    [InlineData(128, 5, true)]
+    [InlineData(128, 16, false)]
+    [InlineData(128, 32, true)]
+    [InlineData(256, 16, true)]
+    [InlineData(256, 32, false)]
+    public void Aes_Keys_Must_Match_The_Selected_Crypt_Method(int methodBits, int keyBytes, bool invalid)
+    {
+        PdfCryptMethod method = methodBits == 128 ? PdfCryptMethod.AesV2 : PdfCryptMethod.AesV3;
+        var filter = new PdfCryptFilter(method, new byte[keyBytes]);
+
+        Assert.Equal(invalid, filter.HasInvalidAesKeyLength);
+        var unavailable = new PdfCryptFilter(method, null);
+        Assert.False(unavailable.IsUsable);
+        Assert.False(unavailable.HasInvalidAesKeyLength);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_Optional_Stream_With_An_Incompatible_Aes_Key_Is_Reported(bool explicitlySelected)
+    {
+        var aes = new PdfCryptFilter(PdfCryptMethod.AesV2, new byte[5]);
+        var diagnostics = new PdfDiagnosticSink(PdfLimits.Default.MaxDiagnostics);
+        var decryptor = new PdfDecryptor(
+            new Dictionary<string, PdfCryptFilter> { ["Attachment"] = aes },
+            PdfCryptFilter.Identity, PdfCryptFilter.Identity, aes,
+            encryptMetadata: true, new PdfWorkBudget(PdfLimits.Default), diagnostics, value => value);
+        var dictionary = new PdfDictionary { ["Type"] = new PdfName("EmbeddedFile") };
+        if (explicitlySelected)
+        {
+            dictionary["Filter"] = new PdfName("Crypt");
+            dictionary["DecodeParms"] = new PdfDictionary { ["Name"] = new PdfName("Attachment") };
+        }
+
+        var stream = Assert.IsType<PdfStream>(decryptor.Decrypt(new PdfStream(dictionary, []), objectNumber: 4, generation: 0));
+
+        Assert.Empty(stream.RawData);
+        Assert.Equal(PdfDiagnosticCodes.EncryptionObjectMalformed, Assert.Single(diagnostics.Build()).Code);
     }
 
     // ---- passwords in more than one byte form ---------------------------------------

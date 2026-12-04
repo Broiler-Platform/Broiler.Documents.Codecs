@@ -134,11 +134,19 @@ internal sealed class PdfPageLayout(
 
     public List<PdfLayoutPage> Build(RichTextDocument document)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         // As the page renderer draws them: deletions left out where the document
         // hides its changes, each change in its author's colour where it shows
         // them. The bars LibreOffice puts in the margin are the renderer's alone.
         document = RevisionDisplay.HideDeletions(document);
         _revisions = RevisionDisplay.For(document);
+        int lastAnchor = 0;
+        foreach (DocumentShape shape in document.Shapes)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            CheckPageCount(shape.AnchorPage);
+            lastAnchor = Math.Max(lastAnchor, shape.AnchorPage);
+        }
 
         // What a run with no size and no family falls back to. The document's own
         // defaults outrank the write options, because those are the author's
@@ -224,8 +232,45 @@ internal sealed class PdfPageLayout(
         // One helper rather than a fourth copy of the reset, so a fifth site
         // cannot forget it. DocumentLayout.BreakPage is the same decision on the
         // other engine, taken for the same reason.
+        Dictionary<int, List<DocumentShape>>? wrappingByPage = null;
+        Dictionary<int, List<DocumentShape>>? wrappingByParagraph = null;
+        if (document.Shapes.Count > 0)
+        {
+            foreach (DocumentShape shape in document.Shapes)
+            {
+                if (!shape.Wraps)
+                    continue;
+                if (shape.AnchorPage > 0)
+                {
+                    wrappingByPage ??= [];
+                    if (!wrappingByPage.TryGetValue(shape.AnchorPage, out List<DocumentShape>? pageList))
+                        wrappingByPage[shape.AnchorPage] = pageList = [];
+                    pageList.Add(shape);
+                }
+                else if (!shape.IsPageAnchored)
+                {
+                    wrappingByParagraph ??= [];
+                    if (!wrappingByParagraph.TryGetValue(shape.ParagraphIndex, out List<DocumentShape>? paraList))
+                        wrappingByParagraph[shape.ParagraphIndex] = paraList = [];
+                    paraList.Add(shape);
+                }
+            }
+        }
+
+        void AddIndexedPageExclusions(int number, double pageHeight)
+        {
+            if (wrappingByPage is not null && wrappingByPage.TryGetValue(number, out List<DocumentShape>? pageShapes))
+            {
+                foreach (DocumentShape shape in pageShapes)
+                    _wrap.Add(shape, shape.OffsetY - pageHeight, height: BoxHeight(shape), width: BoxWidth(shape));
+            }
+        }
+
         void BreakPage(bool overflow = false)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
+            // The current page and the newly requested page both count.
+            CheckPageCount(pages.Count + 2L);
             DrawSeparators(overflow ? bottom : Math.Min(lowest, y));
             pages.Add(page);
             page = new PdfLayoutPage { Setup = setup, Geometry = currentGeometry };
@@ -235,10 +280,10 @@ internal sealed class PdfPageLayout(
             column = 0;
             columnHasContent = false;
             _wrap = new TextWrapExclusions();
-            AddPageExclusions(document.Shapes, pages.Count + 1, setup.Height);
+            AddIndexedPageExclusions(pages.Count + 1, setup.Height);
         }
 
-        AddPageExclusions(document.Shapes, 1, setup.Height);
+        AddIndexedPageExclusions(1, setup.Height);
 
         if (document.Shapes.Any(shape => shape.NextFrameName is not null))
             _diagnostics.Warning(PdfDiagnosticCodes.WriteFeatureUnsupported,
@@ -474,9 +519,9 @@ internal sealed class PdfPageLayout(
             // A shape's box is known once the paragraph it hangs from has a top.
             // PDF counts up from the foot of the page and the exclusions count
             // down from its head, so the y is negated on the way in and back out.
-            foreach (DocumentShape shape in document.Shapes)
+            if (wrappingByParagraph is not null && wrappingByParagraph.TryGetValue(paragraphIndex, out List<DocumentShape>? anchoredShapes))
             {
-                if (shape.Wraps && !shape.IsPageAnchored && shape.ParagraphIndex == paragraphIndex)
+                foreach (DocumentShape shape in anchoredShapes)
                     _wrap.Add(shape, shape.OffsetFromPage ? shape.OffsetY - setup.Height : -(y - shape.OffsetY), height: BoxHeight(shape), width: BoxWidth(shape));
             }
 
@@ -631,9 +676,12 @@ internal sealed class PdfPageLayout(
 
         // A shape anchored to a page the text never reached still stands on it,
         // so the pages up to it are made, as DocumentLayout makes them.
-        int lastAnchor = document.Shapes.Count == 0 ? 0 : document.Shapes.Max(shape => shape.AnchorPage);
         while (pages.Count < lastAnchor)
-            pages.Add(new PdfLayoutPage());
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            CheckPageCount(pages.Count + 1L);
+            pages.Add(new PdfLayoutPage { Setup = setup });
+        }
 
         PlaceShapes(document.Shapes, anchors, pages, setup);
         PlaceRunningContent(pages, document.RunningContent, setup, document.PageGeometry);
@@ -648,6 +696,9 @@ internal sealed class PdfPageLayout(
     public List<PdfLayoutPage> BuildFromArtifact(IPaginatedDocumentArtifact artifact, RichTextDocument? document = null)
     {
         ArgumentNullException.ThrowIfNull(artifact);
+        _cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<IPaginatedPageArtifact> sourcePages = artifact.Pages;
+        CheckPageCount(sourcePages.Count);
 
         if (document is not null)
         {
@@ -660,8 +711,10 @@ internal sealed class PdfPageLayout(
         var pages = new List<PdfLayoutPage>();
         PdfPageSetup setup = document is not null ? SetupFor(document) : _options.PageSetup;
 
-        foreach (var pageArtifact in artifact.Pages)
+        foreach (IPaginatedPageArtifact pageArtifact in sourcePages)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
+            CheckPageCount(pages.Count + 1L);
             double pageHeight = pageArtifact.HeightPoints > 0 && double.IsFinite(pageArtifact.HeightPoints) ? pageArtifact.HeightPoints : setup.Height;
             var pdfPage = new PdfLayoutPage
             {
@@ -696,7 +749,15 @@ internal sealed class PdfPageLayout(
 
                 foreach (var piece in line.Pieces)
                 {
-                    if (piece.IsImage || string.IsNullOrEmpty(piece.Text))
+                    if (piece.IsImage)
+                    {
+                        _diagnostics.Skipped(
+                            PdfDiagnosticCodes.WriteImageNotComposed,
+                            "An inline image was dropped. This build composes no image emitter, so images are omitted rather than rasterized or transcoded.");
+                        continue;
+                    }
+
+                    if (string.IsNullOrEmpty(piece.Text))
                         continue;
 
                     string text = MakeEncodable(piece.Text);
@@ -742,10 +803,14 @@ internal sealed class PdfPageLayout(
             pages.Add(pdfPage);
         }
 
-        if (pages.Count > _options.PdfLimits.MaxPageCount)
-            throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxPageCount), _options.PdfLimits.MaxPageCount);
-
         return pages;
+    }
+
+    private void CheckPageCount(long count)
+    {
+        int limit = _options.PdfLimits.MaxPageCount;
+        if (count > limit)
+            throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxPageCount), limit);
     }
 
 
@@ -1302,10 +1367,14 @@ internal sealed class PdfPageLayout(
             // the way a running band's shapes do.
             (PdfLayoutPage Page, double Top) anchor;
             if (shape.IsPageAnchored)
-                anchor = (pages[shape.AnchorPage - 1], setup.Height);
+            {
+                PdfLayoutPage anchoredPage = pages[shape.AnchorPage - 1];
+                anchor = (anchoredPage, (anchoredPage.Setup ?? setup).Height);
+            }
             else if (!anchors.TryGetValue(shape.ParagraphIndex, out anchor))
                 continue;
 
+            PdfPageSetup pageSetup = anchor.Page.Setup ?? setup;
             double height = BoxHeight(shape);
             if ((shape.Width <= 0 || height <= 0) && !shape.IsRule)
                 continue;
@@ -1319,10 +1388,10 @@ internal sealed class PdfPageLayout(
                     "A floating image was dropped. This build composes no image emitter, so images are omitted rather than rasterized or transcoded.");
             }
 
-            double left = setup.MarginLeft + (shape.FitsText ? shape.OffsetX + (shape.Width - BoxWidth(shape)) / 2 : shape.OffsetX);
+            double left = pageSetup.MarginLeft + (shape.FitsText ? shape.OffsetX + (shape.Width - BoxWidth(shape)) / 2 : shape.OffsetX);
             // Measured from the page's top edge rather than the paragraph's where
             // the shape says so, on whichever page the paragraph is.
-            double top = shape.OffsetFromPage ? setup.Height - shape.OffsetY : anchor.Top - shape.OffsetY;
+            double top = shape.OffsetFromPage ? pageSetup.Height - shape.OffsetY : anchor.Top - shape.OffsetY;
             anchor.Page.Shapes.Add(new PdfPlacedShape(
                 left,
                 top - height,
@@ -1687,6 +1756,25 @@ internal sealed class PdfPageLayout(
                 : enumerated;
 
             double wordWidth = word.Width;
+            if (current.Pieces.Count == 0 && !word.IsTab && !word.IsSpace && wordWidth - word.HangingWidth > available)
+            {
+                foreach (Word part in SplitOversizedWord(word, available))
+                {
+                    if (used + part.Width > available && current.Pieces.Count > 0)
+                    {
+                        lines.Add(current);
+                        current = new LayoutLine();
+                        used = 0;
+                        StartLine();
+                    }
+
+                    Append(current, part);
+                    used += part.Width;
+                }
+
+                continue;
+            }
+
             bool fits = used + wordWidth <= available || current.Pieces.Count == 0;
 
             if (!fits)
@@ -1949,7 +2037,7 @@ internal sealed class PdfPageLayout(
     /// along even when it starts exactly on a stop.
     /// </summary>
     private static double NextTabStop(double used) =>
-        (Math.Floor(Math.Max(0, used) / TabStopWidth) + 1) * TabStopWidth;
+        ParagraphTabGeometry.NextStop(used, TabStopWidth);
 
     private Word MakeWord(string text, RunStyle style, bool isSpace, double spaceExtra = 0)
     {
@@ -1968,7 +2056,7 @@ internal sealed class PdfPageLayout(
     }
 
     private double CharacterWidth(PdfStandardFont font, char character, double fontSize) =>
-        _metrics.GetAdvanceWidth(font, character) / 1000d * fontSize;
+        Broiler.Documents.Model.Fonts.FontMetricConversions.PdfUnitsToPoints(_metrics.GetAdvanceWidth(font, character), fontSize);
 
     /// <summary>
     /// Replaces characters the writer's WinAnsi encoding cannot represent. A
@@ -2206,13 +2294,29 @@ internal sealed class PdfPageLayout(
 
     private sealed class LayoutPiece(string text, double width, RunStyle style, bool isTab = false, double spaceExtra = 0, bool isMarker = false)
     {
+        private string _text = text;
+        private StringBuilder? _buffer;
+
         public bool IsMarker { get; } = isMarker;
-        public string Text { get; } = text;
+
+        public string Text
+        {
+            get
+            {
+                if (_buffer is not null)
+                {
+                    _text = _buffer.ToString();
+                    _buffer = null;
+                }
+
+                return _text;
+            }
+        }
 
         /// <summary>True for a tab: a gap of measured width that draws no glyphs.</summary>
         public bool IsTab { get; } = isTab;
 
-        public double Width { get; } = width;
+        public double Width { get; private set; } = width;
 
         public RunStyle Style { get; } = style;
 
@@ -2236,13 +2340,33 @@ internal sealed class PdfPageLayout(
         /// What each space this piece ends with adds to its font's width. A piece
         /// with any is a gap the text after it may not be drawn into.
         /// </summary>
-        public double SpaceExtra { get; } = spaceExtra;
+        public double SpaceExtra { get; private set; } = spaceExtra;
 
-        public LayoutPiece Extend(string text, double width, double spaceExtra) =>
-            new(Text + text, Width + width, Style, spaceExtra: spaceExtra);
+        public LayoutPiece Extend(string text, double width, double spaceExtra)
+        {
+            if (_buffer is null)
+            {
+                _buffer = new StringBuilder(_text.Length + Math.Max(text.Length, 32));
+                _buffer.Append(_text);
+            }
 
-        public LayoutPiece WithoutLastCharacter(double width) =>
-            new(Text[..^1], Width - width, Style, spaceExtra: SpaceExtra);
+            _buffer.Append(text);
+            Width += width;
+            SpaceExtra = spaceExtra;
+            return this;
+        }
+
+        public LayoutPiece WithoutLastCharacter(double width)
+        {
+            if (_buffer is not null && _buffer.Length > 0)
+            {
+                _buffer.Length--;
+                Width -= width;
+                return this;
+            }
+
+            return new(Text[..^1], Width - width, Style, spaceExtra: SpaceExtra);
+        }
     }
 
     private sealed class LayoutLine

@@ -81,7 +81,7 @@ internal static class DocxProcessDiagram
             {
                 bool above = index % 2 == 0;
                 XElement label = Shape("rect", x, above ? 0 : height * 0.6, slot, height * 0.4, BColor.Empty);
-                XElement body = new(S + "txBody", text.Elements());
+                XElement body = new(S + "txBody", text.Elements().Select(DocxPackage.CopyElement));
                 body.Element(A + "bodyPr")?.Remove();
                 body.AddFirst(new XElement(A + "bodyPr", new XAttribute("anchor", above ? "b" : "t"),
                     new XAttribute("lIns", 0), new XAttribute("rIns", 0), new XAttribute("tIns", 0), new XAttribute("bIns", 0)));
@@ -110,7 +110,7 @@ internal static class DocxProcessDiagram
             ?.Element(D + "fillClrLst");
         var palette = new List<BColor>();
         foreach (XElement entry in list?.Elements().Take(32) ?? [])
-            if (DocxDrawingColor.TryRead(new XElement(A + "solidFill", entry), theme, out BColor color))
+            if (DocxDrawingColor.TryRead(new XElement(A + "solidFill", DocxPackage.CopyElement(entry)), theme, out BColor color))
                 palette.Add(color);
         return [.. palette];
     }

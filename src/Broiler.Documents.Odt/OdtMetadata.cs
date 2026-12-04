@@ -225,25 +225,40 @@ internal static class OdtMetadata
     /// generator, because a package that names no producer at all is less useful
     /// than one that names this writer.
     /// </summary>
-    public static XElement Build(DocumentMetadata metadata)
+    public static XElement Build(DocumentMetadata metadata, out bool droppedControlCharacters)
     {
+        bool anyDropped = false;
+        string Clean(string value)
+        {
+            string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+            anyDropped |= dropped;
+            return clean;
+        }
+
         var meta = new XElement(OdtNamespaces.Office + "meta");
 
-        Add(meta, OdtNamespaces.DublinCore + "title", metadata.Title);
+        if (metadata.Title is not null)
+            meta.Add(new XElement(OdtNamespaces.DublinCore + "title", Clean(metadata.Title)));
         if (metadata.Authors.Count > 0)
-            meta.Add(new XElement(OdtNamespaces.Meta + "initial-creator", metadata.Authors[0]));
-        Add(meta, OdtNamespaces.DublinCore + "subject", metadata.Subject);
+            meta.Add(new XElement(OdtNamespaces.Meta + "initial-creator", Clean(metadata.Authors[0])));
+        if (metadata.Subject is not null)
+            meta.Add(new XElement(OdtNamespaces.DublinCore + "subject", Clean(metadata.Subject)));
         foreach (string keyword in metadata.Keywords)
-            meta.Add(new XElement(OdtNamespaces.Meta + "keyword", keyword));
-        Add(meta, OdtNamespaces.DublinCore + "language", metadata.Language);
+            meta.Add(new XElement(OdtNamespaces.Meta + "keyword", Clean(keyword)));
+        if (metadata.Language is not null)
+            meta.Add(new XElement(OdtNamespaces.DublinCore + "language", Clean(metadata.Language)));
         meta.Add(new XElement(
             OdtNamespaces.Meta + "generator",
-            metadata.Producer ?? DefaultGenerator));
+            metadata.Producer is string producer ? Clean(producer) : DefaultGenerator));
         AddDate(meta, OdtNamespaces.Meta + "creation-date", metadata.CreationDate);
         AddDate(meta, OdtNamespaces.DublinCore + "date", metadata.ModificationDate);
 
+        droppedControlCharacters = anyDropped;
         return meta;
     }
+
+    public static XElement Build(DocumentMetadata metadata) =>
+        Build(metadata, out _);
 
     /// <summary>The fields ODF states no equivalent for at all.</summary>
     public static IEnumerable<string> UnsupportedFields(DocumentMetadata metadata)

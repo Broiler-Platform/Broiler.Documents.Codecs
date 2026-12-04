@@ -16,14 +16,6 @@ namespace Broiler.Documents.Odt;
 /// <summary>Serializes the rich-text document model to a minimal ODT package.</summary>
 public static class OdtWriter
 {
-    /// <summary>
-    /// The timestamp every entry is stamped with. A package written twice from
-    /// the same document must be byte-for-byte identical, and a clock reading
-    /// would be the one thing that is not.
-    /// </summary>
-    private static readonly DateTimeOffset ZipTimestamp =
-        new(new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-
     /// <summary>The size an image with no stated display size is written at: one inch square.</summary>
     private const double DefaultImagePoints = 72.0;
 
@@ -33,16 +25,49 @@ public static class OdtWriter
     public static DocumentWriteResult Write(
         RichTextDocument document,
         Stream destination,
-        DocumentWriteOptions? options = null)
+        DocumentWriteOptions? options = null) =>
+        Write(document, destination, options, default);
+
+    internal static DocumentWriteResult Write(
+        RichTextDocument document,
+        Stream destination,
+        DocumentWriteOptions? options,
+        System.Threading.CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(destination);
+
+        using MemoryStream package = StagePackage(document, options, cancellationToken, out List<DocumentDiagnostic> diagnostics);
+        cancellationToken.ThrowIfCancellationRequested();
+        int byteCount = (int)package.Length;
+        destination.Write(package.GetBuffer(), 0, byteCount);
+        return new DocumentWriteResult(
+            byteCount,
+            diagnostics,
+            DocumentWriteResult.StatusFrom(diagnostics));
+    }
+
+    public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null)
+    {
+        using MemoryStream package = StagePackage(document, options, default, out _);
+        return package.ToArray();
+    }
+
+    private static MemoryStream StagePackage(
+        RichTextDocument document,
+        DocumentWriteOptions? options,
+        System.Threading.CancellationToken cancellationToken,
+        out List<DocumentDiagnostic> diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        cancellationToken.ThrowIfCancellationRequested();
 
         DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
         document = RevisionDisplay.JoinDeletedBreaks(document);
         var context = new OdtWriteContext(writeOptions.Resources)
         {
             Notes = new NoteNumberer(document.NoteNumbering),
+            CancellationToken = cancellationToken,
         };
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
@@ -53,59 +78,63 @@ public static class OdtWriter
         // The body is built first because it is what discovers the automatic
         // styles, and ODF requires those to be declared ahead of it.
         XElement body = BuildBody(document, context);
+        cancellationToken.ThrowIfCancellationRequested();
         XDocument content = BuildContent(body, context);
+        XDocument stylesXml = BuildStyles(
+            document.RunningContent, PageOf(document), document.PageBackground, document.NoteNumbering, context);
+        XDocument metaXml = BuildMeta(metadata, context);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        using var package = new MemoryStream();
-        using (var archive = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
+        var package = new MemoryStream();
+        try
         {
-            // ODF 1.3 part 2 section 3.3: the mimetype entry comes first and is
-            // stored uncompressed, so a consumer can identify the package by
-            // reading its first bytes without inflating anything.
-            AddStoredEntry(
-                archive,
-                OdtNamespaces.MimeTypePart,
-                Encoding.ASCII.GetBytes(OdtNamespaces.PackageMediaType));
-            AddXmlEntry(archive, OdtNamespaces.ContentPart, content);
-            AddXmlEntry(archive, OdtNamespaces.StylesPart, BuildStyles(
-                document.RunningContent, PageOf(document), document.PageBackground, document.NoteNumbering, context));
-            AddXmlEntry(archive, OdtNamespaces.MetaPart, BuildMeta(metadata));
-            // Writer sets endnotes on pages of their own unless ContinuousEndnotes
-            // says otherwise, so a document whose endnotes run on under its body
-            // states it.
-            bool continuousEndnotes = !document.NoteNumbering.EndnotesStartOnNewPage &&
-                DocumentNote.CitedIn(document.Paragraphs).Any(note => note.Kind == NoteKind.Endnote);
-            if (!document.ShowsRevisions || document.StyleDefaults.ShrinksJustifiedLines || document.StyleDefaults.TabsOverMargin ||
-                continuousEndnotes)
+            using (var archive = new ZipArchive(package, ZipArchiveMode.Create, leaveOpen: true))
             {
-                context.HasSettings = true;
-                AddXmlEntry(archive, OdtNamespaces.SettingsPart,
-                    BuildSettings(!document.ShowsRevisions, document.StyleDefaults, continuousEndnotes));
+                // ODF 1.3 part 2 section 3.3: the mimetype entry comes first and is
+                // stored uncompressed, so a consumer can identify the package by
+                // reading its first bytes without inflating anything.
+                AddStoredEntry(
+                    archive,
+                    OdtNamespaces.MimeTypePart,
+                    Encoding.ASCII.GetBytes(OdtNamespaces.PackageMediaType));
+                AddXmlEntry(archive, OdtNamespaces.ContentPart, content);
+                AddXmlEntry(archive, OdtNamespaces.StylesPart, stylesXml);
+                AddXmlEntry(archive, OdtNamespaces.MetaPart, metaXml);
+                // Writer sets endnotes on pages of their own unless ContinuousEndnotes
+                // says otherwise, so a document whose endnotes run on under its body
+                // states it.
+                bool continuousEndnotes = !document.NoteNumbering.EndnotesStartOnNewPage &&
+                    DocumentNote.CitedIn(document.Paragraphs).Any(note => note.Kind == NoteKind.Endnote);
+                if (!document.ShowsRevisions || document.StyleDefaults.ShrinksJustifiedLines || document.StyleDefaults.TabsOverMargin ||
+                    continuousEndnotes)
+                {
+                    context.HasSettings = true;
+                    AddXmlEntry(archive, OdtNamespaces.SettingsPart,
+                        BuildSettings(!document.ShowsRevisions, document.StyleDefaults, continuousEndnotes));
+                }
+
+                foreach (OdtPicturePart picture in context.Pictures)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    AddDeflatedEntry(archive, picture.PartPath, picture.Data.Span);
+                }
+
+                AddXmlEntry(archive, OdtNamespaces.ManifestPart, BuildManifest(context));
             }
 
-            foreach (OdtPicturePart picture in context.Pictures)
-                AddDeflatedEntry(archive, picture.PartPath, picture.Data.Span);
-            AddXmlEntry(archive, OdtNamespaces.ManifestPart, BuildManifest(context));
+            diagnostics = new List<DocumentDiagnostic>(context.Diagnostics);
+            DocumentMetadataReport.Describe(
+                metadata,
+                OdtMetadata.UnsupportedFields(metadata),
+                OdtMetadata.NarrowedFields(metadata),
+                diagnostics);
+            return package;
         }
-
-        byte[] bytes = package.ToArray();
-        destination.Write(bytes, 0, bytes.Length);
-        var diagnostics = new List<DocumentDiagnostic>(context.Diagnostics);
-        DocumentMetadataReport.Describe(
-            metadata,
-            OdtMetadata.UnsupportedFields(metadata),
-            OdtMetadata.NarrowedFields(metadata),
-            diagnostics);
-        return new DocumentWriteResult(
-            bytes.Length,
-            diagnostics,
-            DocumentWriteResult.StatusFrom(diagnostics));
-    }
-
-    public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null)
-    {
-        using var stream = new MemoryStream();
-        Write(document, stream, options);
-        return stream.ToArray();
+        catch
+        {
+            package.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -133,7 +162,9 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.Svg + "y1", OdtUnits.FormatPoints(shape.OffsetY + (shape.Geometry == ShapeGeometry.LineAscending ? shape.Height : 0))),
                 new XAttribute(OdtNamespaces.Svg + "y2", OdtUnits.FormatPoints(shape.OffsetY + (shape.Geometry == ShapeGeometry.LineAscending ? 0 : shape.Height))));
 
-        if (shape.Geometry == ShapeGeometry.Rectangle && (shape.FrameName is not null || shape.NextFrameName is not null || ((shape.GrowsToText || shape.GrowsWidthToText || shape.Tables.Count > 0 || shape.TextPadding != default) && shape.HasText)))
+        if (shape.Geometry == ShapeGeometry.Rectangle &&
+            shape.OutlinePaths is not { Count: > 0 } &&
+            (shape.FrameName is not null || shape.NextFrameName is not null || ((shape.GrowsToText || shape.GrowsWidthToText || shape.Tables.Count > 0 || shape.TextPadding != default) && shape.HasText)))
             return BuildTextFrame(shape, context);
 
         var element = new XElement(
@@ -161,15 +192,77 @@ public static class OdtWriter
         // ODF says what a custom shape is with an enhanced geometry, and a reader
         // that finds none has been given a shape with no form. LibreOffice keeps
         // the box and drops the text it holds, which is the worse half to lose.
-        if (shape.Geometry != ShapeGeometry.Ellipse) element.Add(new XElement(
+        if (shape.Geometry != ShapeGeometry.Ellipse)
+            element.Add(BuildEnhancedGeometry(shape, context));
+
+        return element;
+    }
+
+    private static XElement BuildEnhancedGeometry(DocumentShape shape, OdtWriteContext context)
+    {
+        if (shape.OutlinePaths is { Count: > 0 } contours && TryFormatEnhancedPath(contours, out string enhancedPath))
+        {
+            return new XElement(
+                OdtNamespaces.Draw + "enhanced-geometry",
+                new XAttribute(OdtNamespaces.Draw + "type", "non-primitive"),
+                new XAttribute(OdtNamespaces.Svg + "viewBox", "0 0 21600 21600"),
+                new XAttribute(OdtNamespaces.Draw + "enhanced-path", enhancedPath));
+        }
+
+        if (shape.Geometry != ShapeGeometry.Rectangle)
+        {
+            context.AddDiagnosticOnce(
+                "odt.shape.geometry",
+                "A shape geometry without explicit outline paths was written as a rectangle.");
+        }
+
+        return new XElement(
             OdtNamespaces.Draw + "enhanced-geometry",
             new XAttribute(OdtNamespaces.Draw + "type", "rectangle"),
             new XAttribute(OdtNamespaces.Svg + "viewBox", "0 0 21600 21600"),
-            new XAttribute(
-                OdtNamespaces.Draw + "enhanced-path",
-                "M 0 0 L 21600 0 21600 21600 0 21600 Z N")));
+            new XAttribute(OdtNamespaces.Draw + "enhanced-path", "M 0 0 L 21600 0 21600 21600 0 21600 Z N"));
+    }
 
-        return element;
+    private static bool TryFormatEnhancedPath(
+        IReadOnlyList<IReadOnlyList<(double X, double Y)>> contours,
+        out string enhancedPath)
+    {
+        var sb = new StringBuilder();
+        int written = 0;
+        foreach (IReadOnlyList<(double X, double Y)> contour in contours)
+        {
+            if (contour.Count < 3 || written >= 64 || contour.Count > 512)
+                continue;
+
+            bool valid = true;
+            for (int i = 0; i < contour.Count; i++)
+            {
+                if (!double.IsFinite(contour[i].X) || !double.IsFinite(contour[i].Y))
+                {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid)
+                continue;
+
+            if (sb.Length > 0)
+                sb.Append(' ');
+            int x0 = (int)Math.Round(contour[0].X * 21600);
+            int y0 = (int)Math.Round(contour[0].Y * 21600);
+            sb.Append("M ").Append(x0.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(y0.ToString(CultureInfo.InvariantCulture)).Append(" L");
+            for (int i = 1; i < contour.Count; i++)
+            {
+                int xi = (int)Math.Round(contour[i].X * 21600);
+                int yi = (int)Math.Round(contour[i].Y * 21600);
+                sb.Append(' ').Append(xi.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(yi.ToString(CultureInfo.InvariantCulture));
+            }
+            sb.Append(" Z N");
+            written++;
+        }
+
+        enhancedPath = sb.ToString();
+        return written > 0;
     }
 
     /// <summary>
@@ -545,6 +638,7 @@ public static class OdtWriter
 
         while (index < end)
         {
+            context.CancellationToken.ThrowIfCancellationRequested();
             if (DocumentTable.StartingAt(tables, index) is DocumentTable table)
             {
                 bool tableFlow = bodyFlow && table.Position is null;
@@ -645,8 +739,12 @@ public static class OdtWriter
 
         XElement? headers = null;
         bool inHeader = true;
+        bool hasMergedCells = false;
+        int[] coveredUntilRow = new int[columns];
+        int rowIndex = 0;
         foreach (TableRow row in table.Rows)
         {
+            context.CancellationToken.ThrowIfCancellationRequested();
             int? softRowStart = softTableStart ?? TableSoftPageBreaks.FirstParagraph(row);
             var tr = new XElement(OdtNamespaces.Table + "table-row");
             if (row.MinHeight > 0 || !row.CanSplit || row.KeepWithNext)
@@ -656,27 +754,44 @@ public static class OdtWriter
             }
 
             int column = 0;
-            foreach (TableCell cell in row.Cells)
+            IEnumerable<TableCell> orderedCells = row.Cells.Count <= 1 ? row.Cells : row.Cells.OrderBy(static c => c.ColumnIndex);
+            foreach (TableCell cell in orderedCells)
             {
+                while (column < cell.ColumnIndex && column < columns)
+                {
+                    tr.Add(new XElement(OdtNamespaces.Table + (coveredUntilRow[column] > rowIndex ? "covered-table-cell" : "table-cell")));
+                    column++;
+                }
+
+                int span = Math.Max(1, cell.ColumnSpan);
                 // The cells a merge above covers are written as covered ones, so
                 // an empty placeholder from another format is not written twice.
                 if (cell.IsRowSpanContinuation)
                 {
-                    tr.Add(new XElement(OdtNamespaces.Table + "covered-table-cell"));
-                    column += cell.ColumnSpan;
+                    for (int i = 0; i < span; i++)
+                        tr.Add(new XElement(OdtNamespaces.Table + "covered-table-cell"));
+                    column = Math.Max(column, cell.ColumnIndex) + span;
                     continue;
                 }
 
+                hasMergedCells |= span > 1 || cell.RowSpan > 1;
+                if (cell.RowSpan > 1)
+                {
+                    int endCol = Math.Min(columns, Math.Max(column, cell.ColumnIndex) + span);
+                    for (int c = Math.Max(0, Math.Max(column, cell.ColumnIndex)); c < endCol; c++)
+                        coveredUntilRow[c] = Math.Max(coveredUntilRow[c], rowIndex + cell.RowSpan);
+                }
+
                 tr.Add(BuildTableCell(document, table, cell, context, bodyFlow, softRowStart));
-                column += cell.ColumnSpan;
+                column = Math.Max(column, cell.ColumnIndex) + span;
 
                 // ODF wants a covered cell for every position a span swallowed.
-                for (int i = 1; i < cell.ColumnSpan; i++)
+                for (int i = 1; i < span; i++)
                     tr.Add(new XElement(OdtNamespaces.Table + "covered-table-cell"));
             }
 
             for (; column < columns; column++)
-                tr.Add(new XElement(OdtNamespaces.Table + "table-cell"));
+                tr.Add(new XElement(OdtNamespaces.Table + (coveredUntilRow[column] > rowIndex ? "covered-table-cell" : "table-cell")));
 
             if (inHeader && row.IsHeader)
             {
@@ -691,6 +806,20 @@ public static class OdtWriter
             {
                 inHeader = false;
                 element.Add(tr);
+            }
+
+            rowIndex++;
+        }
+
+        if (hasMergedCells)
+        {
+            // Word needs named column styles to import a merged grid. Leave
+            // automatic column widths unspecified in the compatibility style.
+            XName styleName = OdtNamespaces.Table + "style-name";
+            foreach (XElement column in element.Elements(OdtNamespaces.Table + "table-column"))
+            {
+                if (column.Attribute(styleName) is null)
+                    column.SetAttributeValue(styleName, context.GetColumnStyleName(0));
             }
         }
 
@@ -1159,46 +1288,14 @@ public static class OdtWriter
     /// </remarks>
     private static string XmlText(string value, OdtWriteContext context)
     {
-        int first = -1;
-        for (int i = 0; i < value.Length; i++)
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+        if (dropped)
         {
-            if (!XmlConvert.IsXmlChar(value[i]))
-            {
-                first = i;
-                break;
-            }
+            context.AddDiagnosticOnce(
+                "odt.text.control",
+                "A control character that XML cannot represent was dropped.");
         }
-
-        if (first < 0)
-            return value;
-
-        var clean = new StringBuilder(value.Length);
-        clean.Append(value, 0, first);
-
-        for (int i = first; i < value.Length; i++)
-        {
-            char character = value[i];
-
-            // A surrogate is not an XML character on its own and a valid pair
-            // is, so the pair is recognized before the test rejects its halves.
-            if (char.IsHighSurrogate(character) &&
-                i + 1 < value.Length &&
-                char.IsLowSurrogate(value[i + 1]))
-            {
-                clean.Append(character).Append(value[i + 1]);
-                i++;
-                continue;
-            }
-
-            if (XmlConvert.IsXmlChar(character))
-                clean.Append(character);
-            else
-                context.AddDiagnosticOnce(
-                    "odt.text.control",
-                    "A control character that XML cannot represent was dropped.");
-        }
-
-        return clean.ToString();
+        return clean;
     }
 
     private static XElement? BuildAnchor(string href, OdtWriteContext context)
@@ -1904,20 +2001,106 @@ public static class OdtWriter
         {
             case ListNumberFormat.None:
                 return string.Empty;
+            case ListNumberFormat.Decimal:
+                return "1";
             case ListNumberFormat.LowerLetter:
                 return "a";
             case ListNumberFormat.UpperLetter:
+                return "A";
+            case ListNumberFormat.LowerAlphabetic:
+                context.AddDiagnosticOnce(
+                    "odt.list.format",
+                    "A list number format without a distinct ODT representation was written in its nearest ODF form.");
+                return "a";
+            case ListNumberFormat.UpperAlphabetic:
+                context.AddDiagnosticOnce(
+                    "odt.list.format",
+                    "A list number format without a distinct ODT representation was written in its nearest ODF form.");
                 return "A";
             case ListNumberFormat.LowerRoman:
                 return "i";
             case ListNumberFormat.UpperRoman:
                 return "I";
+            case ListNumberFormat.Ordinal:
+                return "1st";
+            case ListNumberFormat.CardinalText:
+                return "One";
+            case ListNumberFormat.OrdinalText:
+                return "First";
+            case ListNumberFormat.Chicago:
+                return "*, †, ‡, §, **, ††, ...";
             case ListNumberFormat.DecimalZero:
+                return "01, 02, 03, ...";
+            case ListNumberFormat.DecimalZero3:
+                return "001, 002, 003, ...";
+            case ListNumberFormat.DecimalZero4:
+                return "0001, 0002, 0003, ...";
+            case ListNumberFormat.DecimalZero5:
+                return "00001, 00002, 00003, ...";
+            case ListNumberFormat.CircledNumber:
+                return "①, ②, ③, ...";
+            case ListNumberFormat.IdeographCounting:
+                return "一, 二, 三, ...";
+            case ListNumberFormat.TianGan:
+                return "甲, 乙, 丙, ...";
+            case ListNumberFormat.DiZi:
+                return "子, 丑, 寅, ...";
+            case ListNumberFormat.HangulCircledJamo:
+                return "㉠, ㉡, ㉢, ...";
+            case ListNumberFormat.HangulCircledSyllable:
+                return "㉮, ㉯, ㉰, ...";
+            case ListNumberFormat.ArabicAlpha:
+                return "أ, ب, ت, ...";
+            case ListNumberFormat.ArabicAbjad:
+                return "ا, ب, ج, ...";
+            case ListNumberFormat.Persian:
+                return "آ, ب, پ, ...";
+            case ListNumberFormat.Thai:
+                return "ก, ข, ค, ...";
+            case ListNumberFormat.HebrewAlphabetic:
+                return "א, ב, ג, ...";
+            case ListNumberFormat.HebrewNumber:
+                return "א, י, ק, ...";
+            case ListNumberFormat.GreekUpper:
+                return "Α, Β, ... (gr)";
+            case ListNumberFormat.GreekLower:
+                return "α, β, ... (gr)";
+            case ListNumberFormat.CyrillicUpperBulgarian:
+                return "А, Б, .., Аа, Аб, ... (bg)";
+            case ListNumberFormat.CyrillicLowerBulgarian:
+                return "а, б, .., аа, аб, ... (bg)";
+            case ListNumberFormat.CyrillicUpperBulgarianRepeated:
+                return "А, Б, .., Аа, Бб, ... (bg)";
+            case ListNumberFormat.CyrillicLowerBulgarianRepeated:
+                return "а, б, .., аа, бб, ... (bg)";
+            case ListNumberFormat.CyrillicUpperRussian:
+                return "А, Б, .., Аа, Аб, ... (ru)";
+            case ListNumberFormat.CyrillicLowerRussian:
+                return "а, б, .., аа, аб, ... (ru)";
+            case ListNumberFormat.CyrillicUpperRussianRepeated:
+                return "А, Б, .., Аа, Бб, ... (ru)";
+            case ListNumberFormat.CyrillicLowerRussianRepeated:
+                return "а, б, .., аа, бб, ... (ru)";
+            case ListNumberFormat.CyrillicUpperSerbian:
+                return "А, Б, .., Аа, Аб, ... (sr)";
+            case ListNumberFormat.CyrillicLowerSerbian:
+                return "а, б, .., аа, аб, ... (sr)";
+            case ListNumberFormat.CyrillicUpperSerbianRepeated:
+                return "А, Б, .., Аа, Бб, ... (sr)";
+            case ListNumberFormat.CyrillicLowerSerbianRepeated:
+                return "а, б, .., аа, бб, ... (sr)";
+            case ListNumberFormat.CyrillicUpperUkrainian:
+                return "А, Б, .., Аа, Аб, ... (uk)";
+            case ListNumberFormat.CyrillicLowerUkrainian:
+                return "а, б, .., аа, аб, ... (uk)";
+            case ListNumberFormat.CyrillicUpperUkrainianRepeated:
+                return "А, Б, .., Аа, Бб, ... (uk)";
+            case ListNumberFormat.CyrillicLowerUkrainianRepeated:
+                return "а, б, .., аа, бб, ... (uk)";
+            default:
                 context.AddDiagnosticOnce(
                     "odt.list.format",
-                    "A list numbered with leading zeros was written as plain decimal.");
-                return "1";
-            default:
+                    "A list number format without a direct ODT representation was written as plain decimal.");
                 return "1";
         }
     }
@@ -1935,11 +2118,6 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.Fo + "padding", "0in"),
                 new XAttribute(OdtNamespaces.Fo + "border", "none")));
 
-    /// <summary>
-    /// The styles part. It carries the page geometry a consumer needs to lay the
-    /// document out at all; everything the model can express is an automatic
-    /// style in <c>content.xml</c> instead.
-    /// </summary>
     /// <summary>ODF §16.10: a master page's header and footer elements, left being the even page.</summary>
     private static readonly (string Element, bool IsHeader, PageSelection Selection)[] RunningParts =
     [
@@ -1977,7 +2155,9 @@ public static class OdtWriter
                 isHeader ? running.Header(selection) : running.Footer(selection);
             IReadOnlyList<DocumentShape> shapes =
                 isHeader ? running.HeaderShapes(selection) : running.FooterShapes(selection);
-            if (paragraphs.Count == 0 && shapes.Count == 0)
+            IReadOnlyList<DocumentTable> tables =
+                isHeader ? running.HeaderTables(selection) : running.FooterTables(selection);
+            if (paragraphs.Count == 0 && shapes.Count == 0 && tables.Count == 0)
             {
                 if (!IsDeliberatelyEmptyFirstPart(running, selection, isHeader))
                     continue;
@@ -1994,8 +2174,12 @@ public static class OdtWriter
             foreach (DocumentShape shape in shapes)
                 part.Add(BuildShape(shape, context));
 
-            foreach (RichTextParagraph paragraph in paragraphs)
-                part.Add(BuildParagraph(paragraph, context, inList: false));
+            if (paragraphs.Count > 0)
+            {
+                RichTextDocument partDocument = RichTextDocument.FromParagraphs(paragraphs).WithTables(tables);
+                foreach (XElement block in BuildBlocks(partDocument, tables, 0, partDocument.ParagraphCount, context, bodyFlow: false))
+                    part.Add(block);
+            }
             context.InRunning = false;
 
             yield return part;
@@ -2019,9 +2203,11 @@ public static class OdtWriter
 
         return isHeader
             ? running.Header(PageSelection.Default).Count > 0 ||
-              running.HeaderShapes(PageSelection.Default).Count > 0
+              running.HeaderShapes(PageSelection.Default).Count > 0 ||
+              running.HeaderTables(PageSelection.Default).Count > 0
             : running.Footer(PageSelection.Default).Count > 0 ||
-              running.FooterShapes(PageSelection.Default).Count > 0;
+              running.FooterShapes(PageSelection.Default).Count > 0 ||
+              running.FooterTables(PageSelection.Default).Count > 0;
     }
 
     /// <summary>
@@ -2208,6 +2394,12 @@ public static class OdtWriter
             runningStyles.Add(context.ShapeStyles[i]);
         for (int i = gradientsBefore; i < context.Gradients.Count; i++)
             runningStyles.Add(context.Gradients[i]);
+        bool hasRunningTables = runningParts.Any(part => part.Descendants(OdtNamespaces.Table + "table").Any());
+        bool hasRunningLists = runningParts.Any(part => part.Descendants(OdtNamespaces.Text + "list").Any());
+        bool hasRunningDraw = runningParts.Any(part => part.Descendants().Any(element => element.Name.Namespace == OdtNamespaces.Draw));
+        bool hasRunningInlineFrame = runningParts.Any(part =>
+            part.Descendants(OdtNamespaces.Draw + "frame")
+                .Any(frame => (string?)frame.Attribute(OdtNamespaces.Draw + "style-name") == "fr1"));
         XElement pageProperties = BuildPageLayoutProperties(geometry, background, context);
         XElement? headerStyle = null;
         if (geometry is { IsUsable: true } && runningParts.Any(part =>
@@ -2244,7 +2436,10 @@ public static class OdtWriter
             new XAttribute(XNamespace.Xmlns + "text", OdtNamespaces.Text.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "fo", OdtNamespaces.Fo.NamespaceName),
             new XAttribute(OdtNamespaces.Office + "version", OdtNamespaces.WrittenVersion),
-            background is null ? null : new XAttribute(XNamespace.Xmlns + "draw", OdtNamespaces.Draw.NamespaceName),
+            background is not null || hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "draw", OdtNamespaces.Draw.NamespaceName) : null,
+            hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "svg", OdtNamespaces.Svg.NamespaceName) : null,
+            hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "xlink", OdtNamespaces.XLink.NamespaceName) : null,
+            hasRunningTables ? new XAttribute(XNamespace.Xmlns + "table", OdtNamespaces.Table.NamespaceName) : null,
             new XElement(
                 OdtNamespaces.Office + "styles",
                 new XElement(
@@ -2272,6 +2467,9 @@ public static class OdtWriter
                 // reader - ours included - reports them undefined and falls back to
                 // the defaults, losing the alignment and font the footer asked for.
                 context.AutomaticStyles,
+                hasRunningTables ? context.TableStyles : null,
+                hasRunningLists ? BuildListStyles(context) : null,
+                hasRunningInlineFrame ? BuildFrameStyle() : null,
                 runningStyles),
             new XElement(
                 OdtNamespaces.Office + "master-styles",
@@ -2294,8 +2492,13 @@ public static class OdtWriter
     /// date would make two writes of the same document differ, and any other
     /// field would be information this codec was never given.
     /// </summary>
-    private static XDocument BuildMeta(DocumentMetadata metadata) =>
-        new(
+    private static XDocument BuildMeta(DocumentMetadata metadata, OdtWriteContext context)
+    {
+        XElement meta = OdtMetadata.Build(metadata, out bool droppedControlCharacters);
+        if (droppedControlCharacters)
+            context.AddDiagnosticOnce("odt.text.control", "A control character that XML cannot represent was dropped.");
+
+        return new XDocument(
             new XDeclaration("1.0", "UTF-8", null),
             new XElement(
                 OdtNamespaces.Office + "document-meta",
@@ -2303,7 +2506,8 @@ public static class OdtWriter
                 new XAttribute(XNamespace.Xmlns + "meta", OdtNamespaces.Meta.NamespaceName),
                 new XAttribute(XNamespace.Xmlns + "dc", OdtNamespaces.DublinCore.NamespaceName),
                 new XAttribute(OdtNamespaces.Office + "version", OdtNamespaces.WrittenVersion),
-                OdtMetadata.Build(metadata)));
+                meta));
+    }
 
     private static XDocument BuildManifest(OdtWriteContext context)
     {
@@ -2335,35 +2539,14 @@ public static class OdtWriter
         return entry;
     }
 
-    private static void AddXmlEntry(ZipArchive archive, string path, XDocument document)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(path, CompressionLevel.Fastest);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        using var writer = XmlWriter.Create(stream, new XmlWriterSettings
-        {
-            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            Indent = false,
-            NewLineHandling = NewLineHandling.None,
-        });
-        document.Save(writer);
-    }
+    private static void AddXmlEntry(ZipArchive archive, string path, XDocument document) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteXmlEntry(archive, path, document, CompressionLevel.Fastest);
 
-    private static void AddDeflatedEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(path, CompressionLevel.Fastest);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        stream.Write(data);
-    }
+    private static void AddDeflatedEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteBinaryEntry(archive, path, data, CompressionLevel.Fastest);
 
-    private static void AddStoredEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(path, CompressionLevel.NoCompression);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        stream.Write(data);
-    }
+    private static void AddStoredEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteStoredEntry(archive, path, data);
 
     /// <summary>
     /// What the space rules need to know while a paragraph is being written: its
@@ -2381,6 +2564,7 @@ public static class OdtWriter
     {
         public int SoftPageNumber { get; set; } = 1;
         public int WrittenSoftHints { get; set; }
+        public System.Threading.CancellationToken CancellationToken { get; init; }
         private readonly Dictionary<string, string> _paragraphStyleNames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _textStyleNames = new(StringComparer.Ordinal);
         private readonly List<XElement> _automaticStyles = [];
@@ -2780,7 +2964,7 @@ public static class OdtWriter
         /// </summary>
         public string GetColumnStyleName(double width)
         {
-            string key = OdtUnits.FormatPoints(width);
+            string key = width > 0 ? OdtUnits.FormatPoints(width) : string.Empty;
             if (_columnStyleNames.TryGetValue(key, out string? existing))
                 return existing;
 
@@ -2791,7 +2975,7 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.Style + "family", "table-column"),
                 new XElement(
                     OdtNamespaces.Style + "table-column-properties",
-                    new XAttribute(OdtNamespaces.Style + "column-width", key))));
+                    width > 0 ? new XAttribute(OdtNamespaces.Style + "column-width", key) : null)));
 
             _columnStyleNames[key] = name;
             return name;

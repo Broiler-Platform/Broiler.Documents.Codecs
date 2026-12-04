@@ -19,15 +19,14 @@ internal sealed partial class DocReader
     private readonly byte[] _fib;
     private readonly int _bodyLength;
     private readonly long _storyLength;
-    private readonly List<DocumentDiagnostic> _diagnostics = [];
-    private readonly HashSet<string> _diagnosticCodes = new(StringComparer.Ordinal);
-    private bool _partial;
+    private readonly LegacyDiagnostics _diagnostics;
     private int _propertiesRead;
 
-    internal DocReader(CompoundFile file, DocumentReadRequest request)
+    internal DocReader(CompoundFile file, DocumentReadRequest request, LegacyDiagnostics diagnostics)
     {
         _file = file;
         _request = request;
+        _diagnostics = diagnostics;
         // The shared classifier validates the effective version and FIB dimensions.
         _word = file.FindRootStream("WordDocument")!;
         ushort flags = U16(ReadRange(_word, 0, 32), 10);
@@ -67,8 +66,7 @@ internal sealed partial class DocReader
                 Loss("doc.objects.omitted", "Embedded objects were omitted.");
         }
 
-        if (_file.FindRootStream("\u0005SummaryInformation") is not null
-            || _file.FindRootStream("\u0005DocumentSummaryInformation") is not null)
+        if (_file.HasSummaryPropertySets)
             Warn("doc.metadata.omitted", "Compound-file property sets were omitted.");
         if (Pair(40).Length > 4 || Pair(41).Length > 4)
             Loss("doc.objects.omitted", "Drawing content was omitted.");
@@ -77,8 +75,8 @@ internal sealed partial class DocReader
         var (geometry, breaks) = ReadSections();
         RichTextDocument document = Project(body, ReadFormattingPages(12, paragraph: false),
             ReadFormattingPages(13, paragraph: true), breaks).WithPageGeometry(geometry);
-        return new DocumentReadResult(document, _diagnostics,
-            _partial ? DocumentResultStatus.Partial : DocumentResultStatus.Success);
+        return new DocumentReadResult(document, _diagnostics.Items,
+            _diagnostics.IsPartial ? DocumentResultStatus.Partial : DocumentResultStatus.Success);
     }
 
     private Body ReadBody()
@@ -228,17 +226,9 @@ internal sealed partial class DocReader
             throw new DocFormatException(message);
     }
 
-    private void Warn(string code, string message)
-    {
-        if (_diagnosticCodes.Add(code))
-            _diagnostics.Add(new DocumentDiagnostic(DocumentDiagnosticSeverity.Warning, code, message));
-    }
+    private void Warn(string code, string message) => _diagnostics.Warn(code, message);
 
-    private void Loss(string code, string message)
-    {
-        _partial = true;
-        Warn(code, message);
-    }
+    private void Loss(string code, string message) => _diagnostics.Omit(code, message);
 
     private static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> bytes, int at, int count)
     {

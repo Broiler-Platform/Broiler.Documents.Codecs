@@ -11,7 +11,7 @@
   "assets": [
     {
       "id": "square",
-      "description": "A small PNG, produced by rendering a one-character document at a fixed page box. The tool draws its own fixture, so no image file is committed and the asset is reproducible from this row alone.",
+      "description": "A small PNG produced by rendering a one-character document on a fixed page at 96 DPI. Its dimensions are independent of host font metrics. The tool draws its own fixture, so no image file is committed.",
       "recipe": {
         "text": "X",
         "sourceFormat": "markdown",

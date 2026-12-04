@@ -49,6 +49,10 @@ internal sealed record DocxReadContext(DocxRelationships Relationships, DocxNumb
     public bool InParagraphFrame { get; init; }
     public bool InDiagram { get; init; }
 
+    public int GroupDepth { get; init; }
+
+    public DocxReadContext ForNestedGroup() => this with { GroupDepth = GroupDepth + 1 };
+
     /// <summary>The <see cref="DocumentShape.GroupNumber"/> of the group whose members are being read, or nought.</summary>
     public int GroupNumber { get; init; }
 

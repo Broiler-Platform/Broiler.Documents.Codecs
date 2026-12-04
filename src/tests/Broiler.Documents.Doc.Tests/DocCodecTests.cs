@@ -65,6 +65,10 @@ public sealed class DocCodecTests
         using var stream = new MemoryStream(valid);
         var limited = Codec.Read(stream, new DocumentReadOptions(limits: new DocumentLimits(maxRunLength: 3)));
         Assert.Equal(DocumentDiagnosticCodes.InputTooLarge, Assert.Single(limited.Diagnostics).Code);
+        stream.Position = 0;
+        var docLimited = Codec.Read(stream, new DocumentReadOptions(limits: new DocumentLimits(maxDocumentBytes: 256)));
+        Assert.Equal(DocumentResultStatus.Rejected, docLimited.Status);
+        Assert.Equal(DocumentDiagnosticCodes.InputTooLarge, Assert.Single(docLimited.Diagnostics).Code);
         using var input = DocumentInput.FromBytes(valid);
         var cancelled = Codec.Read(new DocumentReadRequest(input, cancellationToken: new CancellationToken(true)));
         Assert.Equal(DocumentDiagnosticCodes.Cancelled, Assert.Single(cancelled.Diagnostics).Code);
@@ -173,6 +177,43 @@ public sealed class DocCodecTests
         Assert.Equal(Broiler.Graphics.Color.BColor.FromArgb(12, 34, 56), paragraph.StyleAt(0).Foreground);
         Assert.True(paragraph.StyleAt(2).Bold);
         Assert.False(paragraph.StyleAt(2).Italic);
+    }
+
+    [Theory]
+    [InlineData(-144, LineHeightRule.Exact)]
+    [InlineData(300, LineHeightRule.AtLeast)]
+    public void Direct_Proportional_Spacing_Overrides_The_Inherited_Fixed_Rule(int inheritedTwips, LineHeightRule inheritedRule)
+    {
+        const int start = 3000;
+        const string inheritedText = "Inherited\r";
+        const string directText = "Direct\r";
+        int directStart = start + 2 * inheritedText.Length;
+        int end = directStart + 2 * directText.Length;
+        var fixture = new DocFixture();
+        fixture.Segment(start, inheritedText + directText);
+        fixture.Styles([.. Word(0x6412), .. Word(inheritedTwips), .. Word(0)]);
+        fixture.Fkp(true, end,
+            (start, Word(1)),
+            (directStart, [.. Word(1), .. Word(0x6412), .. Word(480), .. Word(1)]));
+
+        DocumentReadResult result = Read(fixture.Build());
+
+        Assert.Equal(DocumentResultStatus.Success, result.Status);
+        Assert.Collection(result.Document.Paragraphs,
+            inherited =>
+            {
+                Assert.Equal("Inherited", inherited.Text);
+                Assert.Equal(inheritedRule, inherited.Style.LineHeightRule);
+                Assert.Equal(Math.Abs(inheritedTwips) / 20f, inherited.Style.LineHeight);
+            },
+            direct =>
+            {
+                Assert.Equal("Direct", direct.Text);
+                Assert.Equal(LineHeightRule.Proportional, direct.Style.LineHeightRule);
+                Assert.Equal(0f, direct.Style.LineHeight);
+                Assert.Equal(2f, direct.Style.LineSpacing);
+                Assert.Equal(24d, direct.Style.LineBoxHeight(12));
+            });
     }
 
     [Fact]

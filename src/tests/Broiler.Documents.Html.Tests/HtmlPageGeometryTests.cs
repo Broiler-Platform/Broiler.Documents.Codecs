@@ -205,6 +205,20 @@ public sealed class HtmlPageGeometryTests
         Assert.Equal("body", document.PlainText);
     }
 
+    [Fact]
+    public void Commented_Out_At_Page_Rules_Are_Ignored()
+    {
+        RichTextDocument commentedOnly = Read(
+            "<html><head><style>/* @page { size: a4 landscape; } */</style></head><body><p>body</p></body></html>");
+        Assert.Null(commentedOnly.PageGeometry);
+
+        PageGeometry activeAfterComment = PageOf(
+            "<!-- /* @page { size: a4 landscape; } */ @page { size: letter; margin: 36pt } -->");
+        Assert.Equal(612, activeAfterComment.Width, 1);
+        Assert.Equal(792, activeAfterComment.Height, 1);
+        Assert.Equal(36, activeAfterComment.MarginTop, 1);
+    }
+
     private static PageGeometry PageOf(string rule) =>
         Assert.IsType<PageGeometry>(Read(
             "<html><head><style>" + rule + "</style></head><body><p>body</p></body></html>").PageGeometry);

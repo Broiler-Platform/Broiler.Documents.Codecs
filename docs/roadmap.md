@@ -443,7 +443,9 @@ Each item needs conformance fixtures and explicit diagnostics before it lands.
   row borders (`\trbrdr*`), and row/cell padding (`\trpadd*`, `\clpad*`) are read,
   and the writer writes native RTF tables (`\trowd ... \cell ... \row`) preserving
   cell grid, borders, shading, merges, padding, and alignments. Nested tables
-  inside a cell join outer cell text.
+  inside a cell join outer cell text. The preview reports the write as partial
+  with `rtf.table.nested`. Preserving nested grids in RTF remains open for a
+  future release, with roundtrip coverage in Word and LibreOffice.
 - **Notes, the rest.** Footnotes and endnotes are read, written and laid out
   in DOCX, ODT and RTF ([architecture notes](notes/architecture.md)). Note numbering
   restarts per page or section (`w:numRestart`, `text:start-numbering-at`) and

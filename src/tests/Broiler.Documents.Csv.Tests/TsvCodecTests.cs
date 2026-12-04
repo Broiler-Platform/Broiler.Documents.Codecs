@@ -141,4 +141,59 @@ public sealed class TsvCodecTests
 
         Assert.Equal(Grid(original), Grid(reread.Document));
     }
+
+    [Fact]
+    public void Probe_Returns_High_Confidence_For_Tsv_With_Unclosed_Literal_Double_Quotes()
+    {
+        string tsv = "id\tmeasurement\r\n1\t6\" pipe\r\n2\t8\" pipe\r\n";
+        byte[] bytes = Encoding.UTF8.GetBytes(tsv);
+        var hints = new DocumentSourceHints("pipes.tsv");
+        DocumentProbeResult probe = _codec.Probe(new DocumentProbeRequest(bytes, hints));
+
+        Assert.True(probe.IsMatch);
+        Assert.Equal(DocumentProbeConfidence.High, probe.Confidence);
+    }
+
+    [Fact]
+    public void Write_Skips_RowSpan_Continuation_Cells_In_Merged_Table()
+    {
+        var paragraphs = new List<RichTextParagraph>
+        {
+            RichTextParagraph.Plain("MergedA"),
+            RichTextParagraph.Plain("Row0B"),
+            RichTextParagraph.Empty,
+            RichTextParagraph.Plain("Row1B"),
+        };
+        var row0 = new TableRow([
+            new TableCell(0, 1, 0, rowSpan: 2),
+            new TableCell(1, 1, 1),
+        ]);
+        var row1 = new TableRow([
+            new TableCell(2, 1, 0, isRowSpanContinuation: true),
+            new TableCell(3, 1, 1),
+        ]);
+        RichTextDocument doc = RichTextDocument.FromParagraphs(paragraphs)
+            .WithTables([new DocumentTable(0, paragraphs.Count, [row0, row1])]);
+
+        using var stream = new MemoryStream();
+        DocumentWriteResult result = _codec.Write(doc, stream);
+
+        Assert.Equal(DocumentResultStatus.Partial, result.Status);
+        Assert.Contains(result.Diagnostics, d => d.Code == CsvDiagnosticCodes.TableSpan);
+        Assert.Equal("MergedA\tRow0B\r\n\tRow1B\r\n", Encoding.UTF8.GetString(stream.ToArray()));
+    }
+
+    [Fact]
+    public void Read_Truncates_At_Scalar_Boundary_And_Honors_Paragraph_Limit()
+    {
+        string tsv = "ab\U0001F600cd\tok\r\nr2a\tr2b\tr2c\r\n";
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(tsv));
+        var options = new CsvReadOptions(new DocumentLimits(maxRunLength: 3, maxParagraphCount: 3));
+
+        DocumentReadResult result = _codec.Read(stream, options);
+
+        Assert.Equal([["ab", "ok", ""]], Grid(result.Document));
+        Assert.Contains(result.Diagnostics, d => d.Code == CsvDiagnosticCodes.LimitRun);
+        Assert.Contains(result.Diagnostics, d => d.Code == CsvDiagnosticCodes.LimitParagraphs);
+    }
 }

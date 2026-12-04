@@ -53,40 +53,13 @@ public sealed class XlsDocumentCodec() : DocumentCodec(new DocumentFormatDescrip
     private static byte[] PrepareWrite(DocumentWriteRequest request, System.Collections.Generic.List<DocumentDiagnostic> diagnostics) =>
         new XlsWriter(request, diagnostics).Build();
 
-    private static async ValueTask<XlsReadResult> ReadCore(DocumentReadRequest request, bool useAsync)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var diagnostics = new XlsDiagnostics();
-        if (request.Options.GetType() != typeof(DocumentReadOptions))
-            return diagnostics.Reject(DocumentDiagnosticCodes.OptionsInvalid, "The XLS reader takes shared document read options.");
-
-        try
-        {
-            using CompoundFile file = useAsync
-                ? await LegacyOfficeClassifier.OpenForReadAsync(request, LegacyOfficeFormat.Xls).ConfigureAwait(false)
-                : LegacyOfficeClassifier.OpenForRead(request, LegacyOfficeFormat.Xls);
-            return XlsWorkbookReader.Read(file, request, diagnostics);
-        }
-        catch (CompoundFileException exception)
-        {
-            DocumentDiagnostic diagnostic = exception.Classification.Diagnostic!;
-            return diagnostics.Reject(diagnostic.Code, diagnostic.Message);
-        }
-        catch (BiffFormatException exception)
-        {
-            return diagnostics.Reject(exception.Code, exception.Message, exception.Offset);
-        }
-        catch (DocumentLimitExceededException exception)
-        {
-            return diagnostics.Reject(DocumentDiagnosticCodes.InputTooLarge, exception.Message);
-        }
-        catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
-        {
-            return diagnostics.Reject(DocumentDiagnosticCodes.Cancelled, "The XLS read was cancelled.");
-        }
-        catch (Exception exception) when (exception is IOException or NotSupportedException or ObjectDisposedException)
-        {
-            return diagnostics.Reject(DocumentDiagnosticCodes.InputUnreadable, "The XLS input could not be read.");
-        }
-    }
+    private static ValueTask<XlsReadResult> ReadCore(DocumentReadRequest request, bool useAsync) =>
+        LegacyRead.Run(
+            request,
+            LegacyOfficeFormat.Xls,
+            "XLS",
+            new XlsDiagnostics(),
+            static (file, req, diag) => XlsWorkbookReader.Read(file, req, diag),
+            static (diag, code, message, offset) => diag.Reject(code, message, offset),
+            useAsync);
 }

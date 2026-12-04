@@ -93,4 +93,16 @@ public sealed class CsvSepDirectiveTests
         Assert.True(probe.IsMatch);
         Assert.Equal(DocumentProbeConfidence.High, probe.Confidence);
     }
+
+    [Fact]
+    public void Probe_Returns_High_Confidence_For_Nonstandard_Sep_Prefixed_Csv()
+    {
+        string content = "sep=|\r\na|b|c\r\n1|2|3\r\n";
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+        var hints = new DocumentSourceHints("data.csv");
+        DocumentProbeResult probe = new CsvDocumentCodec().Probe(new DocumentProbeRequest(bytes, hints));
+
+        Assert.True(probe.IsMatch);
+        Assert.Equal(DocumentProbeConfidence.High, probe.Confidence);
+    }
 }

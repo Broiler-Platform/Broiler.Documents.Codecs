@@ -96,9 +96,10 @@ internal sealed class DocFixture
         Table(74, [.. Dword(1), .. lfo, .. Dword(-1), .. Dword(4), 0x10, 0, 0, 0]);
     }
 
-    internal void Styles()
+    internal void Styles(params byte[] normalParagraphProperties)
     {
-        byte[] normal = Style(0, 1, 0xfff, [0, 0, .. Word(0xa413), .. Word(160)], [.. Word(0x4a43), .. Word(28)]);
+        byte[] normal = Style(0, 1, 0xfff,
+            [0, 0, .. Word(0xa413), .. Word(160), .. normalParagraphProperties], [.. Word(0x4a43), .. Word(28)]);
         byte[] heading = Style(2, 1, 0, [1, 0], [.. Word(0x0835), 1]);
         byte[] emphasis = Style(65, 2, 0xfff, [.. Word(0x0836), 1]);
         Table(1, [.. Word(18), .. Word(3), .. Word(10), .. new byte[14], .. normal, .. heading, .. emphasis]);

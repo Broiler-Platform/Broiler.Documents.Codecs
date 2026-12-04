@@ -12,6 +12,53 @@ namespace Broiler.Documents.Pdf.Tests;
 public sealed class PdfTableSpanTests
 {
     [Fact]
+    public void A_Missing_Rule_Does_Not_Overwrite_An_Earlier_Row_Span()
+    {
+        Broiler.Documents.Pdf.Text.PdfTableGrid grid = Grid(
+            Vertical(0, 0, 100), Vertical(50, 50, 100), Vertical(100, 0, 100),
+            Horizontal(0, 0, 100), Horizontal(50, 0, 50), Horizontal(100, 0, 100));
+
+        Assert.Equal(2, grid.RowSpanAt(0, 1));
+        Assert.Equal(1, grid.ColumnSpanAt(1, 0));
+        Assert.Equal((0, 1), grid.AnchorAt(1, 1));
+        Assert.Equal((1, 0), grid.AnchorAt(1, 0));
+    }
+
+    [Fact]
+    public void A_Column_Span_Stops_At_A_Divided_Row()
+    {
+        Broiler.Documents.Pdf.Text.PdfTableGrid grid = Grid(
+            Vertical(0, 0, 100), Vertical(50, 0, 50), Vertical(100, 0, 100), Vertical(150, 0, 100),
+            Horizontal(0, 0, 150), Horizontal(50, 100, 150), Horizontal(100, 0, 150));
+
+        Assert.Equal(2, grid.ColumnSpanAt(0, 0));
+        Assert.Equal(1, grid.RowSpanAt(0, 0));
+        Assert.Equal((1, 1), grid.AnchorAt(1, 1));
+    }
+
+    [Theory]
+    [InlineData(50, 50, 1, 1)]
+    [InlineData(49.5, 50.5, 0, 0)]
+    [InlineData(100.5, -0.5, 1, 1)]
+    public void A_Ruled_Cell_Uses_Interior_Edges_And_Exterior_Tolerance(double x, double y, int row, int column)
+    {
+        Broiler.Documents.Pdf.Text.PdfTableGrid grid = Grid(
+            Vertical(0, 0, 100), Vertical(50, 0, 100), Vertical(100, 0, 100),
+            Horizontal(0, 0, 100), Horizontal(50, 0, 100), Horizontal(100, 0, 100));
+
+        Assert.Equal((row, column), grid.CellAt(x, y));
+    }
+
+    private static Broiler.Documents.Pdf.Text.PdfTableGrid Grid(params Broiler.Documents.Pdf.Text.PdfPaintedPath[] rules) =>
+        Assert.Single(Broiler.Documents.Pdf.Text.PdfTableGrid.Detect(rules, []));
+
+    private static Text.PdfPaintedPath Vertical(double x, double bottom, double top) =>
+        new(x, bottom, x, top, PdfArtworkKind.Rule, false, default, StrokeWidth: 1, Stroked: true);
+
+    private static Text.PdfPaintedPath Horizontal(double y, double left, double right) =>
+        new(left, y, right, y, PdfArtworkKind.Rule, false, default, StrokeWidth: 1, Stroked: true);
+
+    [Fact]
     public void A_Header_With_No_Rule_Under_Its_Middle_Spans_The_Columns()
     {
         DocumentTable table = Assert.Single(Read(Spanned()).Document.Tables);
@@ -176,12 +223,32 @@ public sealed class PdfTableSpanTests
         Assert.Equal("B2", Text(result, outer.Rows[1].Cells[1]));
     }
 
+    [Fact]
+    public void Paragraph_Limit_Includes_A_Blank_Cell()
+    {
+        byte[] pdf = Spanned(includeBottomRight: false);
+
+        PdfReadResult accepted = Read(pdf, new PdfReadOptions(new DocumentLimits(maxParagraphCount: 3)));
+        Assert.NotEqual(DocumentResultStatus.Rejected, accepted.Status);
+        DocumentTable table = Assert.Single(accepted.Document.Tables);
+        TableCell blank = table.Rows[1].Cells[1];
+        Assert.Equal(3, table.ParagraphCount);
+        Assert.Equal(1, blank.ParagraphCount);
+        Assert.Equal(string.Empty, Text(accepted, blank));
+
+        PdfReadResult rejected = Read(pdf, new PdfReadOptions(new DocumentLimits(maxParagraphCount: 2)));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Empty(rejected.Document.Tables);
+        Assert.Equal(string.Empty, rejected.Document.PlainText);
+        Assert.Contains(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+    }
+
     // ---- fixtures -------------------------------------------------------------
 
-    private static PdfReadResult Read(byte[] pdf)
+    private static PdfReadResult Read(byte[] pdf, PdfReadOptions? options = null)
     {
         using var stream = new MemoryStream(pdf);
-        return new PdfDocumentCodec().ReadPdf(stream, null);
+        return new PdfDocumentCodec().ReadPdf(stream, options);
     }
 
     private static string Text(PdfReadResult result, TableCell cell) =>
@@ -194,7 +261,7 @@ public sealed class PdfTableSpanTests
     /// A 2x2 grid whose middle vertical rule stops at the second row, so the top
     /// row is one cell across.
     /// </summary>
-    private static byte[] Spanned()
+    private static byte[] Spanned(bool includeBottomRight = true)
     {
         var content = new System.Text.StringBuilder();
         Rule(content, 72, 600, 0.75, 100);
@@ -206,7 +273,8 @@ public sealed class PdfTableSpanTests
 
         content.Append(PdfFileBuilder.ShowText("Header", x: 80, y: 670));
         content.Append(PdfFileBuilder.ShowText("A2", x: 80, y: 620));
-        content.Append(PdfFileBuilder.ShowText("B2", x: 230, y: 620));
+        if (includeBottomRight)
+            content.Append(PdfFileBuilder.ShowText("B2", x: 230, y: 620));
         return Page(content.ToString());
     }
 

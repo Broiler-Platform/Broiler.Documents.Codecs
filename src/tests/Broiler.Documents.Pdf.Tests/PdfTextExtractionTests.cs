@@ -199,6 +199,43 @@ public sealed class PdfTextExtractionTests
     }
 
     [Fact]
+    public void Adjacent_Tagged_Items_Keep_Their_Line_Order_And_Coalesce_Equal_Style()
+    {
+        Text.PdfTextFragment[] fragments = Enumerable.Range(0, 100).Reverse().Select(index =>
+            new Text.PdfTextFragment("xy", index * 6, 200, (index + 1) * 6, 12, 3,
+                "Helvetica", false, false, Broiler.Graphics.Color.BColor.Black, 0, mcid: index)).ToArray();
+
+        Text.PdfTextLine line = Assert.Single(Text.PdfReadingOrder.BuildLinesInDeclaredOrder(
+            fragments, [], f => f.Mcid, f => 42));
+
+        Assert.Equal(42, line.Block);
+        Assert.Equal(0d, line.Left);
+        Assert.Equal(600d, line.Right);
+        Assert.Equal(string.Concat(Enumerable.Repeat("xy", 100)), Assert.Single(line.Spans).Text);
+    }
+
+    [Fact]
+    public void Paragraph_Projection_Preserves_Text_And_Normalizes_Styles_Across_Merges()
+    {
+        var spans = new List<Text.PdfTextSpan>();
+        for (int i = 0; i < 80; i++)
+        {
+            InlineStyle style = InlineStyle.Default with { Italic = i % 4 < 2 };
+            spans.Add(new Text.PdfTextSpan(i % 2 == 0 ? "ab" : "cd", style));
+        }
+        var line = new Text.PdfTextLine(spans, 0, 800, 200, 12);
+
+        var paragraph = Assert.Single(Text.PdfModelProjector.Project(
+            [line], [], false, new PdfParagraphBudget(1)));
+
+        Assert.Equal(string.Concat(Enumerable.Repeat("abcd", 40)), paragraph.Text);
+        Assert.Equal(40, paragraph.Runs.Count);
+        Assert.All(paragraph.Runs, run => Assert.Equal(4, run.Length));
+        for (int i = 0; i < paragraph.Runs.Count; i++)
+            Assert.Equal(i % 2 == 0, paragraph.Runs[i].Style.Italic);
+    }
+
+    [Fact]
     public void Applies_Text_Leading_Through_The_Quote_Operators()
     {
         string content = "BT /F1 12 Tf 14 TL 1 0 0 1 72 720 Tm (One) Tj (Two) ' (Three) ' ET\n";
@@ -245,6 +282,7 @@ public sealed class PdfTextExtractionTests
             12 dict begin begincmap
             1 begincodespacerange <00> <FF> endcodespacerange
             2 beginbfchar <41> <03B1> <42> <03B2> endbfchar
+            1 beginbfrange <43> <44> [<03B3> <03B4>] endbfrange
             endcmap end end
             """;
 
@@ -255,13 +293,122 @@ public sealed class PdfTextExtractionTests
         int toUnicode = builder.AddStream(string.Empty, CMap);
         int font = builder.AddObject(
             $"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode {toUnicode} 0 R >>");
-        int content = builder.AddStream(string.Empty, "BT /F1 12 Tf 1 0 0 1 72 720 Tm (AB) Tj ET\n");
+        int content = builder.AddStream(string.Empty, PdfFileBuilder.ShowText("ABCDE"));
 
         builder.SetObject(catalog, $"<< /Type /Catalog /Pages {pages} 0 R >>");
         builder.SetObject(pages, $"<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>");
         builder.SetObject(page, $"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>");
 
-        Assert.Equal("αβ", Read(builder.Build(catalog)).Document.PlainText.Trim());
+        Assert.Equal("αβγδE", Read(builder.Build(catalog)).Document.PlainText.Trim());
+    }
+
+    [Theory]
+    [InlineData(0x62, "F")]
+    [InlineData(0x70, "")]
+    public void CMap_Range_Lookups_Charge_The_Candidates_Examined(int code, string expected)
+    {
+        const string CMap = """
+            3 beginbfrange
+            <41> <42> <0041>
+            <51> <52> <0043>
+            <61> <62> [<0045> <0046>]
+            endbfrange
+            """;
+        Text.PdfCMap map = Text.PdfCMap.Parse(PdfFileBuilder.Latin1(CMap), new PdfWorkBudget(PdfLimits.Default));
+
+        var exact = new PdfWorkBudget(new PdfLimits(maxWorkUnits: 3));
+        Assert.Equal(expected.Length > 0, map.TryMap((uint)code, 1, exact, out string decoded));
+        Assert.Equal(expected, decoded);
+
+        var below = new PdfWorkBudget(new PdfLimits(maxWorkUnits: 2));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => map.TryMap((uint)code, 1, below, out _));
+        Assert.Equal(nameof(PdfLimits.MaxWorkUnits), exception.LimitName);
+    }
+
+    [Theory]
+    [InlineData(0x41, 1, "A")]
+    [InlineData(0x41, 2, "B")]
+    [InlineData(0x43, 1, "C")]
+    [InlineData(0x43, 2, "E")]
+    [InlineData(0x41, 3, "")]
+    public void CMap_Preserves_Source_Width_For_Singles_And_Ranges(int code, int width, string expected)
+    {
+        const string CMap = """
+            2 beginbfchar <41> <0041> <0041> <0042> endbfchar
+            2 beginbfrange <43> <44> <0043> <0043> <0044> [<0045> <0046>] endbfrange
+            """;
+        var budget = new PdfWorkBudget(PdfLimits.Default);
+        Text.PdfCMap map = Text.PdfCMap.Parse(PdfFileBuilder.Latin1(CMap), budget);
+
+        Assert.Equal(expected.Length > 0, map.TryMap((uint)code, width, budget, out string decoded));
+        Assert.Equal(expected, decoded);
+    }
+
+    [Fact]
+    public void Font_Program_Map_Owns_Its_Glyph_Data()
+    {
+        var text = new Dictionary<int, string> { [1] = "A" };
+        var names = new Dictionary<int, string> { [1] = "A" };
+        var map = new Text.PdfFontProgramMap(
+            "test",
+            new System.Collections.ObjectModel.ReadOnlyDictionary<int, string>(text),
+            new System.Collections.ObjectModel.ReadOnlyDictionary<int, string>(names));
+
+        text[1] = "B";
+        names.Clear();
+
+        Assert.Equal("A", map.GlyphText[1]);
+        Assert.Equal("A", map.GlyphNames[1]);
+    }
+
+    [Fact]
+    public void CMap_Codespace_Lookups_Charge_Each_Examined_Width_And_Range()
+    {
+        const string CMap = """
+            2 begincodespacerange <00> <7F> <8100> <81FF> endcodespacerange
+            """;
+        Text.PdfCMap map = Text.PdfCMap.Parse(PdfFileBuilder.Latin1(CMap), new PdfWorkBudget(PdfLimits.Default));
+        byte[] code = [0x81, 0x43];
+
+        var exact = new PdfWorkBudget(new PdfLimits(maxWorkUnits: 4));
+        Assert.Equal(2, map.CodeLengthAt(code, 0, exact));
+
+        var below = new PdfWorkBudget(new PdfLimits(maxWorkUnits: 3));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => map.CodeLengthAt(code, 0, below));
+        Assert.Equal(nameof(PdfLimits.MaxWorkUnits), exception.LimitName);
+    }
+
+    [Fact]
+    public void Composite_Font_Uses_Cid_Widths_And_Source_Codes_For_ToUnicode()
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.AddObject("<< /Type /Catalog /Pages 2 0 R >>");
+        builder.AddObject("<< /Type /Pages /Kids [] /Count 0 >>");
+        int encoding = builder.AddStream(string.Empty, """
+            1 begincodespacerange <00> <7F> endcodespacerange
+            1 begincidchar <41> 4 endcidchar
+            1 begincidrange <42> <43> 8 endcidrange
+            """);
+        int unicode = builder.AddStream(string.Empty, """
+            1 begincodespacerange <00> <7F> endcodespacerange
+            1 beginbfrange <41> <44> <0041> endbfrange
+            """);
+        int descendant = builder.AddObject(
+            "<< /Type /Font /Subtype /CIDFontType2 /DW 500 /W [4 [250] 8 [750 875] 65 [1000]] >>");
+        int font = builder.AddObject(
+            $"<< /Type /Font /Subtype /Type0 /Encoding {encoding} 0 R /ToUnicode {unicode} 0 R " +
+            $"/DescendantFonts [{descendant} 0 R] >>");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        var budget = new PdfWorkBudget(PdfLimits.Default, cancellation);
+        var store = Assert.IsType<Structure.PdfObjectStore>(Structure.PdfObjectStore.Load(
+            builder.Build(catalog), budget, new PdfDiagnosticSink(budget.Limits.MaxDiagnostics),
+            new Filters.PdfFilterPipeline(PdfCodecServices.Base.StreamFilters, cancellation)));
+        var dictionary = Assert.IsType<Syntax.PdfDictionary>(store.Resolve(new Syntax.PdfReference(font, 0)));
+
+        Text.PdfGlyph[] glyphs = Text.PdfFont.Load(store, dictionary).Decode("ABCD"u8.ToArray(), budget).ToArray();
+
+        Assert.Equal("ABCD", string.Concat(glyphs.Select(g => g.Text)));
+        Assert.Equal([0.25, 0.75, 0.875, 0.5], glyphs.Select(g => g.Width));
     }
 
     [Fact]
@@ -372,6 +519,86 @@ public sealed class PdfTextExtractionTests
         Assert.Equal("fi", TextOf(content).Trim());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ActualText_Replaces_All_Runs_In_The_Marked_Sequence(bool nested)
+    {
+        string innerStart = nested ? "/Span BMC " : string.Empty;
+        string innerEnd = nested ? "EMC " : string.Empty;
+        string content = "BT /F1 12 Tf 1 0 0 1 72 720 Tm /Span << /ActualText (fi) >> BDC " +
+            innerStart + "(x) Tj " + innerEnd + "1 0 0 1 84 720 Tm (y) Tj EMC ET";
+
+        Assert.Equal("fi", TextOf(content).Trim());
+    }
+
+    [Fact]
+    public void An_Empty_ActualText_Suppresses_Enclosed_Text()
+    {
+        const string content = "BT /F1 12 Tf 1 0 0 1 72 720 Tm " +
+            "/Span << /ActualText () >> BDC (ignore) Tj EMC (keep) Tj ET";
+
+        Assert.Equal("keep", TextOf(content).Trim());
+    }
+
+    [Fact]
+    public void An_Unclosed_ActualText_Does_Not_Reach_The_Next_Page()
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.Reserve();
+        int pages = builder.Reserve();
+        int font = builder.AddObject(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+
+        int first = AddPage("/Span << /ActualText (First page) >> BDC " + PdfFileBuilder.ShowText("original"));
+        int second = AddPage(PdfFileBuilder.ShowText("Next page"));
+        builder.SetObject(catalog, $"<< /Type /Catalog /Pages {pages} 0 R >>");
+        builder.SetObject(pages, $"<< /Type /Pages /Kids [{first} 0 R {second} 0 R] /Count 2 >>");
+
+        PdfReadResult result = Read(builder.Build(catalog));
+
+        Assert.Equal(["First page", "Next page"], result.Document.Paragraphs.Select(paragraph => paragraph.Text));
+
+        int AddPage(string content)
+        {
+            int stream = builder.AddStream(string.Empty, content);
+            return builder.AddObject($"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 612 792] " +
+                $"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ActualText_Uses_The_First_Run_Eligible_For_Extraction(bool includeInvisibleText)
+    {
+        const string content = "BT /F1 12 Tf 1 0 0 1 72 720 Tm /Span << /ActualText (word) >> BDC " +
+            "3 Tr (x) Tj 0 Tr 1 0 0 1 84 720 Tm (y) Tj EMC ET";
+
+        PdfReadResult result = Read(PdfFileBuilder.SinglePage(content), new PdfReadOptions(includeInvisibleText: includeInvisibleText));
+
+        Assert.Equal("word", result.Document.PlainText.Trim());
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.TextVisibilityUncertain);
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("printed")]
+    public void ActualText_Charges_The_Emitted_Replacement_Once(string glyphs)
+    {
+        string content = "BT /F1 12 Tf 1 0 0 1 72 720 Tm /Span << /ActualText (label) >> BDC " +
+            $"({glyphs}) Tj 1 0 0 1 84 720 Tm ({glyphs}) Tj EMC ET";
+        byte[] pdf = PdfFileBuilder.SinglePage(content);
+
+        PdfReadResult exact = Read(pdf, new PdfReadOptions(pdfLimits: new PdfLimits(maxExtractedCharacters: 5)));
+        Assert.Equal("label", exact.Document.PlainText.Trim());
+
+        PdfReadResult below = Read(pdf, new PdfReadOptions(pdfLimits: new PdfLimits(maxExtractedCharacters: 4)));
+        Assert.Equal(DocumentResultStatus.Rejected, below.Status);
+        DocumentDiagnostic limit = Assert.Single(below.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+        Assert.Contains(nameof(PdfLimits.MaxExtractedCharacters), limit.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Reports_Invisible_Text_Rather_Than_Judging_Visibility()
     {
@@ -386,6 +613,75 @@ public sealed class PdfTextExtractionTests
             PdfFileBuilder.SinglePage(content),
             new PdfReadOptions(includeInvisibleText: false));
         Assert.DoesNotContain("Hidden", omitted.Document.PlainText);
+    }
+
+    [Theory]
+    [InlineData("/IDHint /value /W 7 /H 1 /CS /G /BPC 8", " EI abc", "7x1 8bpc DeviceGray")]
+    [InlineData("/W 4 /H 1 /CS /G /BPC 8 /F /A85", " EI !#~>", "4x1 8bpc DeviceGray ASCII85Decode")]
+    [InlineData("/W 3 /H 2 /IM true", "\u0000\u00ff", "3x2")]
+    public void Inline_Image_End_Follows_The_Samples(string parameters, string samples, string description)
+    {
+        string content = $"q BI {parameters} ID {samples} EI Q\n" + PdfFileBuilder.ShowText("After");
+
+        PdfReadResult result = Read(PdfFileBuilder.SinglePage(content));
+
+        Assert.Equal("After", result.Document.PlainText.Trim());
+        Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.ImageNotComposed &&
+            d.Message.Contains(description, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Adjacent_Text_Shows_Keep_Their_Own_Color_And_Visibility()
+    {
+        const string content = "BT /F1 12 Tf 72 720 Td " +
+            "1 0 0 rg (A) Tj 0 0 1 rg (B) Tj 3 Tr (C) Tj ET";
+        PdfReadResult result = Read(PdfFileBuilder.SinglePage(content), new PdfReadOptions(includeInvisibleText: false));
+
+        var paragraph = Assert.Single(result.Document.Paragraphs);
+        Assert.Equal("AB", paragraph.Text);
+        Assert.Equal(new Broiler.Graphics.Color.BColor(255, 0, 0), paragraph.StyleAt(0).Foreground);
+        Assert.Equal(new Broiler.Graphics.Color.BColor(0, 0, 255), paragraph.StyleAt(1).Foreground);
+        Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.TextVisibilityUncertain);
+    }
+
+    [Fact]
+    public void Graphics_State_Depth_Uses_The_Configured_Limit()
+    {
+        const int depth = 8;
+        string content = string.Concat(Enumerable.Repeat("q ", depth)) + PdfFileBuilder.ShowText("At depth") +
+            string.Concat(Enumerable.Repeat("Q ", depth));
+        var options = new PdfReadOptions(pdfLimits: new PdfLimits(maxNestingDepth: depth));
+
+        Assert.Equal("At depth", Read(PdfFileBuilder.SinglePage(content), options).Document.PlainText.Trim());
+        PdfReadResult result = Read(PdfFileBuilder.SinglePage("q " + content + " Q"), options);
+        Assert.Equal(DocumentResultStatus.Rejected, result.Status);
+        Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.Limit &&
+            d.Message.Contains(nameof(PdfLimits.MaxNestingDepth), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Q EMC")]
+    [InlineData("q 0 0 1 rg /Span << /ActualText (form-only) >> BDC")]
+    public void A_Form_Cannot_Change_Its_Callers_State_Stack(string formContent)
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.AddObject("<< /Type /Catalog /Pages 2 0 R >>");
+        builder.AddObject("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        int page = builder.Reserve();
+        int font = builder.AddObject("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        int form = builder.AddStream("/Type /XObject /Subtype /Form /BBox [0 0 612 792]", formContent);
+        int content = builder.AddStream(string.Empty,
+            "1 0 0 rg q 0 1 0 rg /Span << /ActualText (inside) >> BDC /Fm0 Do " +
+            PdfFileBuilder.ShowText("original") + " EMC Q " + PdfFileBuilder.ShowText("outside", y: 680));
+        builder.SetObject(page, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+            $"/Resources << /XObject << /Fm0 {form} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>");
+
+        PdfReadResult result = Read(builder.Build(catalog));
+
+        Assert.Contains(result.Document.Paragraphs, p => p.Text.Contains("inside", StringComparison.Ordinal));
+        Assert.DoesNotContain("original", result.Document.PlainText, StringComparison.Ordinal);
+        var outside = Assert.Single(result.Document.Paragraphs, p => p.Text == "outside");
+        Assert.Equal(new Broiler.Graphics.Color.BColor(255, 0, 0), outside.StyleAt(0).Foreground);
     }
 
     [Fact]

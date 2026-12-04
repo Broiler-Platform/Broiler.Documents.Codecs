@@ -43,7 +43,8 @@ internal sealed class DocxFrameAccumulator
             ActiveBuilder = new DocxDocumentBuilder(
                 context.Builder.Limits,
                 context.Builder.Diagnostics,
-                context.Builder.Reported)
+                context.Builder.Reported,
+                context.Builder.ParagraphBudget)
             {
                 WordCompatibilityMode = context.Builder.WordCompatibilityMode,
                 SplitPgBreakAndParaMark = context.Builder.SplitPgBreakAndParaMark,

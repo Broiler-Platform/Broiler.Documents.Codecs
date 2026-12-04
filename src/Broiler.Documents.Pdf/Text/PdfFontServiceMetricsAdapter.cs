@@ -8,35 +8,42 @@ namespace Broiler.Documents.Pdf.Text;
 /// translating resolved face metrics into PDF 1/1000 em font space.
 /// </summary>
 /// <remarks>
-/// When a matching face program is provisioned, exact metrics are supplied and <see cref="IsApproximate"/>
-/// reports <c>false</c>. When a font is unmapped, fallback to <see cref="PdfApproximateFontMetrics"/> occurs
-/// and <see cref="IsApproximate"/> reports <c>true</c>, preserving the writer's diagnostic reporting
+/// A matching face program supplies exact metrics when it has them. The adapter
+/// can fall back to <see cref="PdfApproximateFontMetrics"/> for an unmapped face
+/// or missing metrics. The writer uses an operation-local adapter to report
+/// whether it actually used approximate metrics
 /// (<see cref="PdfDiagnosticCodes.WriteMetricsApproximate"/>).
 /// </remarks>
 public sealed class PdfFontServiceMetricsAdapter : IPdfFontMetricsProvider
 {
     private readonly IOperationFontService _fontService;
     private readonly IPdfFontMetricsProvider _fallback;
+    private readonly bool _trackFallback;
+    private bool _usedApproximateFallback;
 
     public PdfFontServiceMetricsAdapter(
         IOperationFontService fontService,
         IPdfFontMetricsProvider? fallback = null)
+        : this(fontService, fallback ?? PdfApproximateFontMetrics.Instance, trackFallback: false)
+    {
+    }
+
+    private PdfFontServiceMetricsAdapter(
+        IOperationFontService fontService, IPdfFontMetricsProvider fallback, bool trackFallback)
     {
         _fontService = fontService ?? throw new ArgumentNullException(nameof(fontService));
-        _fallback = fallback ?? PdfApproximateFontMetrics.Instance;
+        _fallback = fallback;
+        _trackFallback = trackFallback;
     }
 
     /// <summary>The underlying operation-scoped font service.</summary>
     public IOperationFontService FontService => _fontService;
 
-    public bool IsApproximate
-    {
-        get
-        {
-            // If the service has no provisioned/scanned font mappings, it is approximate
-            return _fontService.MappedFamilies.Count == 0;
-        }
-    }
+    public bool IsApproximate =>
+        _trackFallback ? _usedApproximateFallback : _fontService.MappedFamilies.Count == 0;
+
+    internal PdfFontServiceMetricsAdapter TrackWriteUsage() =>
+        new(_fontService, _fallback, trackFallback: true);
 
     public double GetAdvanceWidth(PdfStandardFont font, char character)
     {
@@ -50,6 +57,7 @@ public sealed class PdfFontServiceMetricsAdapter : IPdfFontMetricsProvider
             return face.GetAdvancePdfUnits(character);
         }
 
+        NoteFallback();
         return _fallback.GetAdvanceWidth(font, character);
     }
 
@@ -61,6 +69,7 @@ public sealed class PdfFontServiceMetricsAdapter : IPdfFontMetricsProvider
             return face.GetVerticalMetricsPdfUnits().Ascent;
         }
 
+        NoteFallback();
         return _fallback.GetAscent(font);
     }
 
@@ -72,7 +81,14 @@ public sealed class PdfFontServiceMetricsAdapter : IPdfFontMetricsProvider
             return face.GetVerticalMetricsPdfUnits().Descent;
         }
 
+        NoteFallback();
         return _fallback.GetDescent(font);
+    }
+
+    private void NoteFallback()
+    {
+        if (_trackFallback && !_usedApproximateFallback)
+            _usedApproximateFallback = _fallback.IsApproximate;
     }
 
     private ResolvedFontFace? ResolveStandardFont(PdfStandardFont font)

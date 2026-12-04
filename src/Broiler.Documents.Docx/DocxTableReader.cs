@@ -52,7 +52,7 @@ internal static class DocxTableReader
             BandSize("tblStyleRowBandSize"), BandSize("tblStyleColBandSize"));
         Edges tableEdges = ReadTableEdges(styleTableParts, properties, styles.Theme);
         BColor? tableShading = ReadTableShading(styleTableParts, properties, styles.Theme);
-        List<XElement> rowElements = [.. EnumerateTableChildren(table, "tr")];
+        List<(XElement Element, int Depth)> rowElements = [.. EnumerateTableChildren(table, "tr", depth, context.Builder)];
         List<double> grid = ReadTableGrid(table);
         bool missingGrid = grid.Count == 0;
         int Bounded(int value, int minimum)
@@ -66,15 +66,16 @@ internal static class DocxTableReader
         int gridColumns = grid.Count;
         bool hasTrailingGap = false;
         bool everyRowOutgrowsGrid = grid.Count > 0;
-        foreach (XElement row in rowElements)
+        foreach (var (row, rowDepth) in rowElements)
         {
             long columns = GridGap(row, "gridBefore") + (long)GridGap(row, "gridAfter");
-            foreach (XElement cell in EnumerateTableChildren(row, "tc")) columns += Span(cell);
+            foreach (var (cell, _) in EnumerateTableChildren(row, "tc", rowDepth, context.Builder))
+                columns += Span(cell);
             if (columns > 4096) context.Builder.AddDiagnosticOnce("docx.table.grid", "A table grid count exceeded the supported range and was bounded.");
             gridColumns = Math.Max(gridColumns, (int)Math.Min(4096, columns));
             hasTrailingGap |= GridGap(row, "gridAfter") > 0;
             everyRowOutgrowsGrid &= columns > grid.Count && GridGap(row, "gridBefore") == 0 && GridGap(row, "gridAfter") == 0 &&
-                EnumerateTableChildren(row, "tc").All(cell => Span(cell) == 1);
+                EnumerateTableChildren(row, "tc", rowDepth, context.Builder).All(cell => Span(cell.Element) == 1);
         }
 
         // A grid with fewer columns than every row's cells is no grid for them:
@@ -94,13 +95,13 @@ internal static class DocxTableReader
         if (missingGrid && gridColumns > 0)
         {
             var inferred = new double[gridColumns];
-            foreach (XElement row in rowElements)
+            foreach (var (row, rowDepth) in rowElements)
             {
                 XElement? rowProperties = row.Element(DocxNamespaces.Wordprocessing + "trPr");
                 int before = GridGap(row, "gridBefore"), after = GridGap(row, "gridAfter");
                 int column = before;
                 Fill(0, before, ReadPreferredWidth(rowProperties?.Element(DocxNamespaces.Wordprocessing + "wBefore"), false));
-                foreach (XElement cell in EnumerateTableChildren(row, "tc"))
+                foreach (var (cell, _) in EnumerateTableChildren(row, "tc", rowDepth, context.Builder))
                 {
                     int span = Span(cell);
                     Fill(column, span, ReadPreferredWidth(cell.Element(DocxNamespaces.Wordprocessing + "tcPr")?.Element(DocxNamespaces.Wordprocessing + "tcW"), false));
@@ -120,14 +121,14 @@ internal static class DocxTableReader
         if (hasTrailingGap) while (grid.Count < gridColumns) grid.Add(0);
         // A malformed empty table contributes no block; leave the break for
         // the next real paragraph or table instead of swallowing it here.
-        (bool pageBreak, bool columnBreak) = rowElements.Any(row => EnumerateTableChildren(row, "tc").Any())
+        (bool pageBreak, bool columnBreak) = rowElements.Any(row => EnumerateTableChildren(row.Element, "tc", row.Depth, context.Builder).Any())
             ? context.Builder.TakeBlockBreak() : (false, false);
         var rows = new List<RowDraft>();
         bool exactHeightSeen = false;
 
         for (int rowIndex = 0; rowIndex < rowElements.Count; rowIndex++)
         {
-            XElement row = rowElements[rowIndex];
+            var (row, rowDepth) = rowElements[rowIndex];
             bool isHeader = ReadRowSwitch(row, "tblHeader");
             TableConditions rowConditions = look.ForRow(rowIndex, rowElements.Count, isHeader);
             IReadOnlyList<XElement> styleRowParts = styles.TableStyleParts(styleId, rowConditions, "trPr");
@@ -139,12 +140,12 @@ internal static class DocxTableReader
             XElement? rowExceptions = row.Element(DocxNamespaces.Wordprocessing + "tblPrEx");
             XElement? rowProperties = row.Element(DocxNamespaces.Wordprocessing + "trPr");
             BColor? rowShading = ReadShading(rowExceptions, styles.Theme) ?? tableShading;
-            List<XElement> cellElements = [.. EnumerateTableChildren(row, "tc")];
+            List<(XElement Element, int Depth)> cellElements = [.. EnumerateTableChildren(row, "tc", rowDepth, context.Builder)];
             var cells = new List<CellDraft>();
             int column = GridGap(row, "gridBefore");
             for (int cellIndex = 0; cellIndex < cellElements.Count; cellIndex++)
             {
-                XElement cell = cellElements[cellIndex];
+                var (cell, cellDepth) = cellElements[cellIndex];
                 XElement? cellProperties = cell.Element(DocxNamespaces.Wordprocessing + "tcPr");
                 int span = Span(cell);
                 TableConditions conditions = look.ForCell(rowConditions, cellIndex + GridGap(row, "gridBefore"),
@@ -160,7 +161,7 @@ internal static class DocxTableReader
                 // collected here rather than landing beside this one in the body.
                 var nested = new List<DocumentTable>();
                 context.Builder.PushTableSink(nested);
-                readBlocks(cell.Elements(), cellContext, depth + 1);
+                readBlocks(cell.Elements(), cellContext, cellDepth + 1);
                 context.Builder.PopTableSink();
                 context.Builder.HideEmptyParagraphAfterNestedTable(nested);
 
@@ -602,61 +603,48 @@ internal static class DocxTableReader
 
     /// <summary>
     /// Turns <c>w:vMerge</c> continuations into a row span on the cell that
-    /// started the merge: the format writes the merge as a run of cells and the
-    /// model holds it as one cell that is taller than its row.
+    /// started the merge in a single forward pass: the format writes the merge as
+    /// a run of cells and the model holds it as one cell that is taller than its row.
     /// </summary>
     private static void ResolveRowSpans(List<List<CellDraft>> rows)
     {
+        if (rows.Count <= 1)
+            return;
+
+        var active = new Dictionary<int, CellDraft>();
+        var nextActive = new Dictionary<int, CellDraft>();
+        foreach (CellDraft cell in rows[0])
+        {
+            if (cell.Merge == VerticalMerge.Start)
+                active[cell.ColumnIndex] = cell;
+        }
+
         for (int r = 1; r < rows.Count; r++)
         {
+            nextActive.Clear();
             foreach (CellDraft cell in rows[r])
             {
-                if (cell.Merge != VerticalMerge.Continue)
-                    continue;
-
-                CellDraft? origin = FindMergeOrigin(rows, r, cell.ColumnIndex, cell.ColumnSpan);
-                if (origin is null)
+                if (cell.Merge == VerticalMerge.Start)
                 {
-                    // A continuation with no merge above it continues nothing.
-                    // ECMA-376 §17.4.85 starts a merge at the first preceding
-                    // restart, and a document with none said something it did not
-                    // mean; the cell is read as the cell it is.
-                    cell.Merge = VerticalMerge.None;
-                    continue;
+                    nextActive[cell.ColumnIndex] = cell;
                 }
-
-                origin.RowSpan++;
-            }
-        }
-    }
-
-    /// <summary>
-    /// The cell a merge continuation continues: walking up its column, the first
-    /// one that is not itself a continuation - and then only if it opened a
-    /// merge. A column that stops before then has no merge to join.
-    /// </summary>
-    private static CellDraft? FindMergeOrigin(List<List<CellDraft>> rows, int row, int columnIndex, int columnSpan)
-    {
-        for (int r = row - 1; r >= 0; r--)
-        {
-            CellDraft? candidate = null;
-            foreach (CellDraft above in rows[r])
-            {
-                if (above.ColumnIndex == columnIndex)
+                else if (cell.Merge == VerticalMerge.Continue)
                 {
-                    candidate = above;
-                    break;
+                    if (active.TryGetValue(cell.ColumnIndex, out CellDraft? origin) && origin.ColumnSpan == cell.ColumnSpan)
+                    {
+                        origin.RowSpan++;
+                        nextActive[cell.ColumnIndex] = origin;
+                    }
+                    else
+                    {
+                        // A continuation with no matching merge above it continues nothing.
+                        cell.Merge = VerticalMerge.None;
+                    }
                 }
             }
 
-            if (candidate is null || candidate.ColumnSpan != columnSpan)
-                return null;
-
-            if (candidate.Merge != VerticalMerge.Continue)
-                return candidate.Merge == VerticalMerge.Start ? candidate : null;
+            (active, nextActive) = (nextActive, active);
         }
-
-        return null;
     }
 
     /// <summary>
@@ -970,31 +958,29 @@ internal static class DocxTableReader
     /// looking through the content controls and revision markers Word may wrap
     /// rows and cells in.
     /// </summary>
-    private static IEnumerable<XElement> EnumerateTableChildren(XElement parent, string localName)
+    private static IEnumerable<(XElement Element, int Depth)> EnumerateTableChildren(
+        XElement parent, string localName, int depth, DocxDocumentBuilder builder)
     {
+        if (!DocxReader.AdmitGroupDepth(builder, depth))
+            yield break;
+
         foreach (XElement child in parent.Elements())
         {
             if (child.Name == DocxNamespaces.Wordprocessing + localName)
             {
-                yield return child;
+                yield return (child, depth);
                 continue;
             }
 
-            if (child.Name == DocxNamespaces.Wordprocessing + "sdt")
+            XElement? wrapper = child.Name == DocxNamespaces.Wordprocessing + "sdt"
+                ? child.Element(DocxNamespaces.Wordprocessing + "sdtContent")
+                : (child.Name == DocxNamespaces.Wordprocessing + "ins" ||
+                   child.Name == DocxNamespaces.Wordprocessing + "customXml")
+                    ? child
+                    : null;
+            if (wrapper is { HasElements: true })
             {
-                XElement? content = child.Element(DocxNamespaces.Wordprocessing + "sdtContent");
-                if (content is null)
-                    continue;
-
-                foreach (XElement nested in EnumerateTableChildren(content, localName))
-                    yield return nested;
-                continue;
-            }
-
-            if (child.Name == DocxNamespaces.Wordprocessing + "ins" ||
-                child.Name == DocxNamespaces.Wordprocessing + "customXml")
-            {
-                foreach (XElement nested in EnumerateTableChildren(child, localName))
+                foreach (var nested in EnumerateTableChildren(wrapper, localName, depth + 1, builder))
                     yield return nested;
             }
         }

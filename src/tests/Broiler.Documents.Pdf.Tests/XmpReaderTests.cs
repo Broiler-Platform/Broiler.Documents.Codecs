@@ -219,6 +219,73 @@ public sealed class XmpReaderTests
         Assert.Equal(nameof(XmpReader.MaxDepth), result.Failure);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void A_Property_Subtree_Respects_The_Depth_Ceiling(bool pastDepth, bool pastPropertyCount)
+    {
+        var properties = new StringBuilder();
+        if (pastPropertyCount)
+        {
+            for (int i = 0; i < XmpReader.MaxProperties; i++)
+                properties.Append("<pdf:Unmapped/>");
+        }
+
+        const int propertyDepth = 3;
+        int nestedElements = XmpReader.MaxDepth - propertyDepth + (pastDepth ? 1 : 0);
+        properties.Append("<dc:title>");
+        for (int i = 0; i < nestedElements; i++)
+            properties.Append("<part>");
+        for (int i = 0; i < nestedElements; i++)
+            properties.Append("</part>");
+        properties.Append("</dc:title>");
+
+        XmpReadResult result = XmpReader.Read(Packet(properties.ToString()), Ceiling);
+
+        if (pastDepth)
+        {
+            Assert.Equal(XmpReadOutcome.Unusable, result.Outcome);
+            Assert.Equal(nameof(XmpReader.MaxDepth), result.Failure);
+        }
+        else
+        {
+            Assert.Equal(XmpReadOutcome.Read, result.Outcome);
+            Assert.Equal(pastPropertyCount, result.PropertiesTruncated);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_Property_Ceiling_Counts_Attributes_Elements_And_Ignored_Properties(bool addExtraProperty)
+    {
+        var properties = new StringBuilder("<dc:title>Repeated title</dc:title>");
+        for (int i = 0; i < XmpReader.MaxProperties - 3; i++)
+            properties.Append("<pdf:Unmapped/>");
+        properties.Append("<pdf:Producer>At the ceiling</pdf:Producer>");
+        if (addExtraProperty)
+            properties.Append("<xmp:CreatorTool>Past the ceiling</xmp:CreatorTool>");
+
+        XmpReadResult result = XmpReader.Read(Latin1(Wrap($"""
+            <rdf:Description rdf:about="" xml:lang="en"
+                xmlns:dc="{XmpReader.DublinCoreNamespace}"
+                xmlns:xmp="{XmpReader.XmpBasicNamespace}"
+                xmlns:pdf="{XmpReader.AdobePdfNamespace}"
+                dc:title="First title">
+              {properties}
+            </rdf:Description>
+            """)), Ceiling);
+
+        Assert.Equal(XmpReadOutcome.Read, result.Outcome);
+        Assert.Equal("First title", result.Metadata.Title);
+        Assert.Equal("At the ceiling", result.Metadata.Producer);
+        Assert.Null(result.Metadata.CreatorTool);
+        Assert.Equal(XmpReader.MaxProperties - 2, result.IgnoredProperties);
+        Assert.Equal(addExtraProperty, result.PropertiesTruncated);
+    }
+
     [Fact]
     public void A_Very_Long_Value_Is_Clamped_Rather_Than_Kept()
     {

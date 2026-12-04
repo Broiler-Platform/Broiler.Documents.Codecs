@@ -486,4 +486,141 @@ public sealed class OdtTableTests
         Assert.True(table.Rows[0].KeepWithNext);
         Assert.False(table.Rows[1].KeepWithNext);
     }
+
+    [Fact]
+    public void Repeated_Table_Rows_Are_Expanded_And_Clamped_Column_Repeats_Keep_Logical_Column_Index()
+    {
+        string body = "<table:table>" +
+            "<table:table-row table:number-rows-repeated=\"2\"><table:table-cell><text:p>Repeated</text:p></table:table-cell></table:table-row>" +
+            "<table:table-row><table:table-cell><text:p>Following</text:p></table:table-cell></table:table-row>" +
+            "</table:table>";
+
+        DocumentReadResult result = OdtTestPackage.ReadBody(body);
+        DocumentTable table = Assert.Single(result.Document.Tables);
+        Assert.Equal(3, table.Rows.Count);
+        Assert.Equal("Repeated", result.Document.Paragraphs[table.Rows[0].Cells[0].ParagraphIndex].Text);
+        Assert.Equal("Repeated", result.Document.Paragraphs[table.Rows[1].Cells[0].ParagraphIndex].Text);
+        Assert.Equal("Following", result.Document.Paragraphs[table.Rows[2].Cells[0].ParagraphIndex].Text);
+
+        string clampedBody = "<table:table><table:table-row>" +
+            "<table:table-cell table:number-columns-repeated=\"500\"><text:p/></table:table-cell>" +
+            "<table:table-cell><text:p>Tail</text:p></table:table-cell>" +
+            "</table:table-row></table:table>";
+        DocumentReadResult clamped = OdtTestPackage.ReadBody(clampedBody);
+        Assert.Contains(clamped.Diagnostics, d => d.Code == "odt.table.repeat");
+        TableCell tail = clamped.Document.Tables.Single().Rows[0].Cells[^1];
+        Assert.Equal(500, tail.ColumnIndex);
+        Assert.Equal("Tail", clamped.Document.Paragraphs[tail.ParagraphIndex].Text);
+    }
+
+    [Fact]
+    public void Cell_Style_Chain_Resolves_Row_Column_And_Family_Defaults()
+    {
+        string stylesPart =
+            "<office:styles>" +
+            "<style:default-style style:family=\"table-cell\">" +
+            "<style:table-cell-properties fo:padding-left=\"5pt\" fo:background-color=\"#DDEEFF\"/>" +
+            "</style:default-style>" +
+            "</office:styles>" +
+            "<office:automatic-styles>" +
+            "<style:style style:name=\"colDefault\" style:family=\"table-cell\">" +
+            "<style:table-cell-properties fo:padding-right=\"9pt\"/>" +
+            "</style:style>" +
+            "<style:style style:name=\"rowDefault\" style:family=\"table-cell\">" +
+            "<style:table-cell-properties style:vertical-align=\"bottom\"/>" +
+            "</style:style>" +
+            "</office:automatic-styles>";
+        string body =
+            "<table:table>" +
+            "<table:table-column table:default-cell-style-name=\"colDefault\"/>" +
+            "<table:table-column/>" +
+            "<table:table-row table:default-cell-style-name=\"rowDefault\">" +
+            "<table:table-cell><text:p>R0C0</text:p></table:table-cell>" +
+            "<table:table-cell><text:p>R0C1</text:p></table:table-cell>" +
+            "</table:table-row>" +
+            "<table:table-row>" +
+            "<table:table-cell><text:p>R1C0</text:p></table:table-cell>" +
+            "<table:table-cell><text:p>R1C1</text:p></table:table-cell>" +
+            "</table:table-row>" +
+            "</table:table>";
+
+        DocumentReadResult result = OdtTestPackage.ReadStyled(body, stylesPart);
+        DocumentTable table = Assert.Single(result.Document.Tables);
+
+        Assert.Equal(CellVerticalAlignment.Bottom, table.Rows[0].Cells[0].VerticalAlignment);
+        Assert.Equal(5, table.Rows[0].Cells[0].Padding!.Value.Left, 2);
+
+        Assert.Equal(9, table.Rows[1].Cells[0].Padding!.Value.Right, 2);
+        Assert.Equal(5, table.Rows[1].Cells[0].Padding!.Value.Left, 2);
+
+        Assert.Equal(5, table.Rows[1].Cells[1].Padding!.Value.Left, 2);
+        Assert.Equal(new Broiler.Graphics.Color.BColor(0xDD, 0xEE, 0xFF), table.Rows[1].Cells[1].Shading);
+    }
+
+    [Fact]
+    public void A_Merged_Grid_Names_Unspecified_Column_Styles_Without_Inventing_Widths()
+    {
+        var table = new DocumentTable(
+            0, 3,
+            [
+                new TableRow([new TableCell(0, 1, columnIndex: 0, columnSpan: 2, rowSpan: 2), new TableCell(1, 1, columnIndex: 2)]),
+                new TableRow([new TableCell(2, 1, columnIndex: 2)]),
+            ],
+            [90, 0, 0]);
+        var document = RichTextDocument.FromPlainText("merged\nright top\nright bottom").WithTables([table]);
+        using var buffer = new MemoryStream(OdtDocumentCodec.WriteToArray(document));
+        using var archive = new System.IO.Compression.ZipArchive(buffer);
+        using Stream content = archive.GetEntry("content.xml")!.Open();
+        var xml = System.Xml.Linq.XDocument.Load(content);
+        System.Xml.Linq.XNamespace tableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+        System.Xml.Linq.XNamespace styleNs = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+        string?[] names = xml.Descendants(tableNs + "table-column")
+            .Select(column => (string?)column.Attribute(tableNs + "style-name")).ToArray();
+        Assert.Equal(3, names.Length);
+        Assert.All(names, name => Assert.False(string.IsNullOrEmpty(name)));
+        Assert.NotEqual(names[0], names[1]);
+        Assert.Equal(names[1], names[2]);
+        var style = Assert.Single(xml.Descendants(styleNs + "style"),
+            item => (string?)item.Attribute(styleNs + "name") == names[1]);
+        Assert.Equal("table-column", (string?)style.Attribute(styleNs + "family"));
+        Assert.Empty(style.Element(styleNs + "table-column-properties")!.Attributes());
+
+        DocumentTable restored = Assert.Single(RoundTrip(document).Tables);
+        Assert.Equal(new double[] { 90, 0, 0 }, restored.ColumnWidths);
+        Assert.Equal(2, restored.Rows[0].Cells[0].ColumnSpan);
+        Assert.Equal(2, restored.Rows[0].Cells[0].RowSpan);
+    }
+
+    [Fact]
+    public void Multi_Column_Row_Span_Writes_Covered_Cells_And_Round_Trips_Grid()
+    {
+        var paragraphs = new[]
+        {
+            RichTextParagraph.Plain("Merged2x2"),
+            RichTextParagraph.Plain("RightTop"),
+            RichTextParagraph.Plain("RightBottom"),
+        };
+        var table = new DocumentTable(
+            0,
+            3,
+            [
+                new TableRow([
+                    new TableCell(0, 1, columnIndex: 0, columnSpan: 2, rowSpan: 2),
+                    new TableCell(1, 1, columnIndex: 2),
+                ]),
+                new TableRow([
+                    new TableCell(2, 0, columnIndex: 0, columnSpan: 2, isRowSpanContinuation: true),
+                    new TableCell(2, 1, columnIndex: 2),
+                ]),
+            ],
+            [100, 100, 100]);
+
+        RichTextDocument roundTripped = RoundTrip(RichTextDocument.FromParagraphs(paragraphs).WithTables([table]));
+        DocumentTable read = Assert.Single(roundTripped.Tables);
+        Assert.Equal(2, read.Rows.Count);
+        Assert.Equal(2, read.Rows[0].Cells[0].ColumnSpan);
+        Assert.Equal(2, read.Rows[0].Cells[0].RowSpan);
+        Assert.Equal(2, read.Rows[1].Cells[^1].ColumnIndex);
+        Assert.Equal("RightBottom", roundTripped.Paragraphs[read.Rows[1].Cells[^1].ParagraphIndex].Text);
+    }
 }

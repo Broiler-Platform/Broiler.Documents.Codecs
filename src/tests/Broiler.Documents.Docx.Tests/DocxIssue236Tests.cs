@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using Broiler.Documents.Resources;
+
 namespace Broiler.Documents.Docx.Tests;
 
 /// <summary>
@@ -230,5 +233,126 @@ public sealed class DocxIssue236Tests
         Assert.Equal(792, page.Height, 1);
         Assert.Equal(72, page.MarginLeft, 1);
         Assert.Equal(72, page.MarginTop, 1);
+    }
+
+    [Fact]
+    public void Reused_Images_And_Shapes_Receive_Distinct_DocPr_Ids_While_Sharing_Media()
+    {
+        var conversion = new DocumentConversionContextBuilder(DocumentResourcePolicy.AllowOwnDocuments);
+        InlineImage img = conversion.AdmitImage(
+            new InlineImage(DocxTestPackage.OnePixelPng, "image/png", 36, 36),
+            DocumentResourceProvenance.CallerSupplied,
+            DocumentResourceDisposition.Embedded);
+
+        RichTextDocument doc = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Create(InlineImage.PlaceholderText, InlineStyle.Default with { Image = img })
+                .InsertText(1, InlineImage.PlaceholderText, InlineStyle.Default with { Image = img }),
+        ]).WithShapes(
+        [
+            new DocumentShape(0, 10, 10, 50, 30),
+            new DocumentShape(0, 80, 10, 50, 30),
+        ]);
+
+        byte[] bytes = DocxDocumentCodec.WriteToArray(doc, new DocumentWriteOptions(resources: conversion.Build()));
+        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        Assert.Single(archive.Entries, e => e.FullName.StartsWith("word/media/", StringComparison.OrdinalIgnoreCase));
+
+        var xml = System.Xml.Linq.XDocument.Load(archive.GetEntry("word/document.xml")!.Open());
+        var ids = xml.Descendants(DocxNamespaces.WordDrawing + "docPr")
+            .Select(e => (string?)e.Attribute("id"))
+            .ToList();
+        Assert.Equal(4, ids.Count);
+        Assert.Equal(4, ids.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void Header_Tables_And_Header_Only_Lists_Round_Trip()
+    {
+        var headerParagraphs = new[]
+        {
+            RichTextParagraph.Plain("Left hdr"),
+            RichTextParagraph.Plain("Right hdr"),
+            RichTextParagraph.Create("Header bullet", InlineStyle.Default, ParagraphStyle.Default with { ListKind = ListKind.Bullet }),
+        };
+        var headerTable = new DocumentTable(
+            0,
+            2,
+            [new TableRow([new TableCell(0, 1, 0), new TableCell(1, 1, 1)])],
+            [180, 180]);
+        RunningContent running = RunningContent.Empty.WithHeader(PageSelection.Default, headerParagraphs, tables: [headerTable]);
+        RichTextDocument doc = RichTextDocument.FromPlainText("Plain body").WithRunningContent(running);
+
+        byte[] bytes = DocxDocumentCodec.WriteToArray(doc);
+        using var stream = new MemoryStream(bytes, writable: false);
+        DocumentReadResult read = new DocxDocumentCodec().Read(stream);
+
+        IReadOnlyList<RichTextParagraph> readHdr = read.Document.RunningContent.EffectiveHeader(PageSelection.Default);
+        DocumentTable readTable = Assert.Single(read.Document.RunningContent.EffectiveHeaderTables(PageSelection.Default));
+        Assert.Equal("Left hdr", readHdr[readTable.Rows[0].Cells[0].ParagraphIndex].Text);
+        Assert.Equal("Right hdr", readHdr[readTable.Rows[0].Cells[1].ParagraphIndex].Text);
+        Assert.Equal(ListKind.Bullet, readHdr[^1].Style.ListKind);
+    }
+
+    [Fact]
+    public void AlternateContent_Skips_Unsupported_Extension_Across_Section_And_Content_Walks()
+    {
+        string body =
+            "<mc:AlternateContent xmlns:ext=\"urn:example:unsupported\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">" +
+            "<mc:Choice Requires=\"ext\"><w:p><w:pPr><w:sectPr><w:pgSz w:w=\"15840\" w:h=\"12240\"/></w:sectPr></w:pPr><w:r><w:t>wrong</w:t></w:r></w:p></mc:Choice>" +
+            "<mc:Choice Requires=\"wps\">" + DocxTestPackage.Paragraph("chosen") + "</mc:Choice>" +
+            "<mc:Fallback>" + DocxTestPackage.Paragraph("fallback") + "</mc:Fallback>" +
+            "</mc:AlternateContent>" +
+            DocxTestPackage.Paragraph("tail") +
+            "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/></w:sectPr>";
+
+        DocumentReadResult result = Read(body);
+        Assert.Equal(["chosen", "tail"], result.Document.Paragraphs.Select(p => p.Text));
+        Assert.Empty(result.Document.Sections);
+    }
+
+    [Fact]
+    public void Section_Local_HeaderDistance_And_LineNumbering_Are_Preserved_On_Earlier_Section()
+    {
+        string body =
+            "<w:p><w:pPr><w:sectPr>" +
+            "<w:pgSz w:w=\"12240\" w:h=\"15840\"/>" +
+            "<w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"1440\" w:footer=\"720\"/>" +
+            "<w:lnNumType w:countBy=\"5\"/>" +
+            "</w:sectPr></w:pPr><w:r><w:t>first</w:t></w:r></w:p>" +
+            DocxTestPackage.Paragraph("second") +
+            "<w:sectPr>" +
+            "<w:pgSz w:w=\"12240\" w:h=\"15840\"/>" +
+            "<w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/>" +
+            "</w:sectPr>";
+
+        DocumentReadResult result = Read(body);
+        Assert.Equal(2, result.Document.Sections.Count);
+        Assert.NotNull(result.Document.Sections[0].Page);
+        Assert.Equal(72, result.Document.Sections[0].Page!.HeaderDistance, 1);
+        Assert.Equal(5, result.Document.Sections[0].Page!.LineNumbering?.CountBy);
+    }
+
+    [Fact]
+    public void Reversed_Value_Axis_Column_Chart_Declines_Preview_Consistently()
+    {
+        var chartRoot = System.Xml.Linq.XElement.Parse("""
+            <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+              <c:chart>
+                <c:plotArea>
+                  <c:barChart>
+                    <c:barDir val="col"/>
+                    <c:grouping val="clustered"/>
+                    <c:ser>
+                      <c:val><c:numLit><c:pt idx="0"><c:v>4</c:v></c:pt><c:pt idx="1"><c:v>8</c:v></c:pt></c:numLit></c:val>
+                    </c:ser>
+                  </c:barChart>
+                  <c:valAx><c:scaling><c:orientation val="maxMin"/></c:scaling></c:valAx>
+                </c:plotArea>
+              </c:chart>
+            </c:chartSpace>
+            """);
+
+        Assert.Null(DocxChartPreview.Render(chartRoot, 200, 120));
     }
 }

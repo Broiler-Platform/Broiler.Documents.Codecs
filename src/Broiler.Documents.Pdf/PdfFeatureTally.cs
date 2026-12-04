@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using Broiler.Documents.Pdf.Text;
 
 namespace Broiler.Documents.Pdf;
 
@@ -921,7 +922,7 @@ internal sealed class PdfFeatureTally
             if (_tables > 0 || _frames > 0)
                 text.Append(" The tables are reported under pdf.import.table-reconstructed.");
             _artworkPages.Append(text);
-            diagnostics.Skipped(PdfDiagnosticCodes.VectorArtworkDropped, text.ToString());
+            diagnostics.Info(PdfDiagnosticCodes.VectorArtworkDropped, text.ToString());
             return;
         }
 
@@ -1450,8 +1451,7 @@ internal sealed class PdfFeatureTally
             if (components == 0 || bits <= 0)
                 return null;
 
-            long rowBytes = ((long)declared.Width * components * bits + 7) / 8;
-            return rowBytes * declared.Height;
+            return PdfImageSamples.SampleBytes(declared.Width, declared.Height, components, bits);
         }
 
         public string Describe()

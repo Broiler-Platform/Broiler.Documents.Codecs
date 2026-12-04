@@ -39,6 +39,20 @@ public sealed class SvmRasterizerIssue249OdtImagesTests
     }
 
     [Fact]
+    public void Stretched_Repeated_Characters_Spread_Across_The_Target_Width()
+    {
+        var svm = new SvmBuilder(4000, 1000);
+        svm.Add(Font, FontPayload("Liberation Sans", 500, charSet: 0));
+        svm.Add(TextAlign, BitConverter.GetBytes((ushort)1));
+        svm.Add(TextColor, BitConverter.GetBytes(0x001A1A1Au));
+        svm.Add(StretchText, TextPayload(100, 700, new string('M', 24), unicode: false, stretchWidth: 3600), version: 2);
+
+        var bitmap = new Issue242Png(Assert.IsType<byte[]>(SvmRasterizer.RenderPng(svm.ToArray())));
+        Assert.True(Ink(bitmap, 4, 10, 40, 50) > 10);
+        Assert.True(Ink(bitmap, bitmap.Width * 3 / 4, 10, bitmap.Width - 4, 50) > 10);
+    }
+
+    [Fact]
     public void A_Unicode_Fonts_Strings_Are_Read_As_Utf16_And_Text_Is_Placed_By_Its_Dx_Array()
     {
         // StarSymbol and the chart fonts stream their strings as UTF-16 with a
@@ -86,15 +100,17 @@ public sealed class SvmRasterizerIssue249OdtImagesTests
         Assert.Null(SvmRasterizer.RenderPng(svm.ToArray()));
     }
 
-    [Fact]
-    public void A_Scaled_Bitmap_Is_Drawn_At_Its_Stated_Place_And_Size()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Scaled_Bitmap_Is_Drawn_At_Its_Stated_Place_And_Size(bool topDown)
     {
         // tdf109228.odt's OLE replacement is one BMPSCALE: a DIB, then the point
         // and size, here the whole 2 x 1 cm picture. Top row red, bottom blue.
         foreach (bool compressed in new[] { false, true })
         {
             var svm = new SvmBuilder(2000, 1000);
-            svm.Add(BmpScale, [.. Dib(compressed), .. Place(0, 0, 2000, 1000)]);
+            svm.Add(BmpScale, [.. Dib(compressed, topDown), .. Place(0, 0, 2000, 1000)]);
 
             var bitmap = new Issue242Png(Assert.IsType<byte[]>(SvmRasterizer.RenderPng(svm.ToArray())));
             var top = bitmap.GetPixel(57, 10);
@@ -102,6 +118,28 @@ public sealed class SvmRasterizerIssue249OdtImagesTests
             Assert.Equal((255, 0, 0, 255), (top.R, top.G, top.B, top.A));
             Assert.Equal((0, 0, 255, 255), (bottom.R, bottom.G, bottom.B, bottom.A));
         }
+    }
+
+    [Fact]
+    public void Plain_And_Compressed_Dibs_Share_The_Metafile_Bitmap_Budget()
+    {
+        var svm = new SvmBuilder(2000, 1000);
+        svm.Add(BmpScale, [.. Dib(compressed: false), .. Place(0, 0, 1000, 1000)]);
+        svm.Add(BmpScale, [.. Dib(compressed: true), .. Place(1000, 0, 1000, 1000)]);
+        byte[] data = svm.ToArray();
+
+        byte[] png = Assert.IsType<byte[]>(SvmRasterizer.RenderPng(data));
+        Assert.Equal(png, SvmRasterizer.RenderPng(data, maxDecodedBitmapBytes: 32));
+        Assert.Null(SvmRasterizer.RenderPng(data, maxDecodedBitmapBytes: 31));
+    }
+
+    [Fact]
+    public void A_Compressed_Bitmap_With_An_Incomplete_Row_Set_Is_Declined()
+    {
+        var svm = new SvmBuilder(2000, 1000);
+        svm.Add(BmpScale, [.. Dib(compressed: true, shortPayload: true), .. Place(0, 0, 2000, 1000)]);
+
+        Assert.Null(SvmRasterizer.RenderPng(svm.ToArray()));
     }
 
     [Fact]
@@ -128,17 +166,20 @@ public sealed class SvmRasterizerIssue249OdtImagesTests
 
     /// <summary>
     /// A 2 x 2, 24-bit DIB with its file header as vcl's WriteDIB writes it,
-    /// bottom row first; compressed is dibtools' ZCOMPRESS.
+    /// in either row orientation, with optional dibtools ZCOMPRESS.
     /// </summary>
-    private static byte[] Dib(bool compressed)
+    private static byte[] Dib(bool compressed, bool topDown = false, bool shortPayload = false)
     {
         byte[] pixels = [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0];
+        if (topDown)
+            pixels = [.. pixels.AsSpan(8), .. pixels.AsSpan(0, 8)];
+
         byte[] bits = pixels;
         if (compressed)
         {
             using var coded = new MemoryStream();
             using (var zlib = new System.IO.Compression.ZLibStream(coded, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
-                zlib.Write(pixels);
+                zlib.Write(pixels.AsSpan(0, shortPayload ? 8 : pixels.Length));
             bits = [.. BitConverter.GetBytes((uint)coded.Length), .. BitConverter.GetBytes((uint)pixels.Length),
                 .. BitConverter.GetBytes(0u), .. coded.ToArray()];
         }
@@ -150,7 +191,7 @@ public sealed class SvmRasterizerIssue249OdtImagesTests
         w.Write(0u);
         w.Write(54u);
         w.Write(40u);
-        w.Write(2); w.Write(2);
+        w.Write(2); w.Write(topDown ? -2 : 2);
         w.Write((ushort)1); w.Write((ushort)24);
         w.Write(compressed ? 0x01004453u : 0u);
         w.Write((uint)pixels.Length);

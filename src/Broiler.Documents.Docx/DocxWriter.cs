@@ -16,8 +16,6 @@ namespace Broiler.Documents.Docx;
 /// <summary>Serializes the rich-text document model to a minimal DOCX package.</summary>
 public static class DocxWriter
 {
-    private static readonly DateTimeOffset ZipTimestamp = new(new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-
     /// <summary>The size an image with no stated display size is written at: one inch square.</summary>
     private const double DefaultImagePoints = 72.0;
 
@@ -27,13 +25,14 @@ public static class DocxWriter
         ArgumentNullException.ThrowIfNull(destination);
         
         var context = new DocxWriteContext(
-            document.Paragraphs.Any(static p => p.Style.ListKind != ListKind.None || p.Style.List is not null),
+            HasAnyNumbering(document),
             (options ?? DocumentWriteOptions.Default).Resources);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddParagraphStyle(style);
         if (document.Sections.Any(section => section.Hidden))
             context.AddDiagnosticOnce("docx.section.hidden", "Hidden section visibility was not written; its retained content is exported as visible paragraphs.");
         BuildRunningParts(document, context);
+        context.EndLegacyList();
         if (document.PageBackground?.HasExtendedPaint == true || document.Shapes.Any(shape => shape.Fill?.HasExtendedPaint == true))
             context.AddDiagnosticOnce("docx.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
         if (document.Sections.Any(section => section.PageStyles is not null))
@@ -41,8 +40,11 @@ public static class DocxWriter
         if (document.Sections.Any(section => !section.Background.IsEmpty && section.Background.A > 0))
             context.AddDiagnosticOnce("docx.section.background", "Section background colours have no direct DOCX section equivalent and were not written.");
         XDocument documentXml = BuildDocumentXml(document, context);
+        context.EndLegacyList();
         XDocument? footnotesXml = BuildNotes(NoteKind.Footnote, document.NoteNumbering.RaisedLabels, context);
+        context.EndLegacyList();
         XDocument? endnotesXml = BuildNotes(NoteKind.Endnote, document.NoteNumbering.RaisedLabels, context);
+        context.EndLegacyList();
         if (document.NoteNumbering with { RaisedLabels = false } != NoteNumbering.Default)
             context.AddSettings(noteNumbering: document.NoteNumbering);
         if (!document.ShowsRevisions)
@@ -53,8 +55,10 @@ public static class DocxWriter
         // The caller's metadata, never the source document's: this writer is
         // given an envelope or it emits no properties at all.
         DocumentMetadata metadata = (options ?? DocumentWriteOptions.Default).Metadata;
-        XDocument? coreXml = DocxMetadata.BuildCore(metadata);
-        XDocument? appXml = DocxMetadata.BuildApp(metadata);
+        XDocument? coreXml = DocxMetadata.BuildCore(metadata, out bool coreControlDropped);
+        XDocument? appXml = DocxMetadata.BuildApp(metadata, out bool appControlDropped);
+        if (coreControlDropped || appControlDropped)
+            context.AddDiagnosticOnce("docx.text.control", "A control character that XML cannot represent was dropped.");
         context.ReportMetadata(metadata);
         XElement[] paragraphStyles = context.ParagraphStyles.Values.Select(entry =>
             new XElement(DocxNamespaces.Wordprocessing + "style", WordAttribute("type", "paragraph"),
@@ -83,18 +87,21 @@ public static class DocxWriter
                 AddXmlEntry(archive, "word/numbering.xml", BuildNumbering(context));
             if (context.SettingsRelationshipId is not null)
                 AddXmlEntry(archive, "word/settings.xml", BuildSettings(context));
+            Dictionary<string, XElement>? sharedStoryRelationships = null;
             if (footnotesXml is not null)
             {
                 AddXmlEntry(archive, "word/footnotes.xml", footnotesXml);
-                AddXmlEntry(archive, "word/_rels/footnotes.xml.rels", BuildStoryRelationships(context));
+                sharedStoryRelationships ??= BuildStoryRelationshipsMap(context);
+                WriteScopedStoryRelationships(archive, "word/footnotes.xml", footnotesXml, sharedStoryRelationships);
             }
 
             if (endnotesXml is not null)
             {
                 AddXmlEntry(archive, "word/endnotes.xml", endnotesXml);
-                AddXmlEntry(archive, "word/_rels/endnotes.xml.rels", BuildStoryRelationships(context));
+                sharedStoryRelationships ??= BuildStoryRelationshipsMap(context);
+                WriteScopedStoryRelationships(archive, "word/endnotes.xml", endnotesXml, sharedStoryRelationships);
             }
-            WriteRunningParts(archive, context);
+            WriteRunningParts(archive, context, sharedStoryRelationships);
             foreach (DocxImagePart image in context.Images)
                 AddBinaryEntry(archive, image.PartPath, image.Data.Span);
         }
@@ -102,6 +109,54 @@ public static class DocxWriter
         byte[] bytes = package.ToArray();
         destination.Write(bytes, 0, bytes.Length);
         return new DocumentWriteResult(bytes.Length, context.Diagnostics, DocumentWriteResult.StatusFrom(context.Diagnostics));
+    }
+
+    private static bool HasAnyNumbering(RichTextDocument document)
+    {
+        static bool ParagraphHasList(RichTextParagraph p) =>
+            p.Style.ListKind != ListKind.None || p.Style.List is not null;
+
+        static bool ParagraphsOrNotesHaveList(IEnumerable<RichTextParagraph> paragraphs)
+        {
+            foreach (RichTextParagraph p in paragraphs)
+            {
+                if (ParagraphHasList(p))
+                    return true;
+                foreach (StyleRun run in p.Runs)
+                {
+                    if (run.Style.Note is DocumentNote note && note.Paragraphs.Any(ParagraphHasList))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (document.StyleDefaults.NamedParagraphStyles.Any(static s => s.Paragraph.ListKind != ListKind.None || s.Paragraph.List is not null))
+            return true;
+        if (ParagraphsOrNotesHaveList(document.Paragraphs))
+            return true;
+        if (document.Shapes.Any(static shape => ParagraphsOrNotesHaveList(shape.Paragraphs)))
+            return true;
+
+        foreach (RunningContent running in document.Sections
+            .Select(static s => s.RunningContent)
+            .OfType<RunningContent>()
+            .Append(document.RunningContent))
+        {
+            foreach (PageSelection selection in new[] { PageSelection.Default, PageSelection.First, PageSelection.Even })
+            {
+                if (ParagraphsOrNotesHaveList(running.Header(selection)) ||
+                    ParagraphsOrNotesHaveList(running.Footer(selection)) ||
+                    running.HeaderShapes(selection).Any(static s => ParagraphsOrNotesHaveList(s.Paragraphs)) ||
+                    running.FooterShapes(selection).Any(static s => ParagraphsOrNotesHaveList(s.Paragraphs)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null)
@@ -114,8 +169,8 @@ public static class DocxWriter
     /// <summary>
     /// Turns the document's running content, and each section's own, into header
     /// and footer parts. Each part is a <c>w:hdr</c> or <c>w:ftr</c> holding the
-    /// same paragraphs the body writer produces, so a header keeps its alignment,
-    /// spacing and runs.
+    /// same blocks the body writer produces, so a header keeps its alignment,
+    /// spacing, runs and tables.
     /// </summary>
     /// <remarks>
     /// Every section's <c>w:sectPr</c> names its own parts. Where sections carry
@@ -143,9 +198,9 @@ public static class DocxWriter
             {
                 foreach (PageSelection selection in new[] { PageSelection.Default, PageSelection.First, PageSelection.Even })
                 {
-                    if (running.Header(selection).Count > 0 || running.HeaderShapes(selection).Count > 0)
+                    if (running.Header(selection).Count > 0 || running.HeaderShapes(selection).Count > 0 || running.HeaderTables(selection).Count > 0)
                         named.Add((true, selection));
-                    if (running.Footer(selection).Count > 0 || running.FooterShapes(selection).Count > 0)
+                    if (running.Footer(selection).Count > 0 || running.FooterShapes(selection).Count > 0 || running.FooterTables(selection).Count > 0)
                         named.Add((false, selection));
                 }
             }
@@ -166,8 +221,8 @@ public static class DocxWriter
                     // and its default on an even page.
                     PageSelection source = selection;
                     bool missing = named.Contains((isHeader, selection)) &&
-                        (isHeader ? running.Header(selection).Count + running.HeaderShapes(selection).Count
-                                  : running.Footer(selection).Count + running.FooterShapes(selection).Count) == 0;
+                        (isHeader ? running.Header(selection).Count + running.HeaderShapes(selection).Count + running.HeaderTables(selection).Count
+                                  : running.Footer(selection).Count + running.FooterShapes(selection).Count + running.FooterTables(selection).Count) == 0;
                     if (missing && selection == PageSelection.First && !running.DifferentFirstPage)
                         missing = false;
                     if (missing && selection == PageSelection.Even)
@@ -176,6 +231,7 @@ public static class DocxWriter
                     AddRunningPart(
                         isHeader ? running.Header(source) : running.Footer(source),
                         isHeader ? running.HeaderShapes(source) : running.FooterShapes(source),
+                        isHeader ? running.HeaderTables(source) : running.FooterTables(source),
                         isHeader, selection, context, parts, evenIfEmpty: missing);
                 }
             }
@@ -199,31 +255,38 @@ public static class DocxWriter
     private static void AddRunningPart(
         IReadOnlyList<RichTextParagraph> paragraphs,
         IReadOnlyList<DocumentShape> shapes,
+        IReadOnlyList<DocumentTable> tables,
         bool isHeader,
         PageSelection selection,
         DocxWriteContext context,
         List<DocxRunningPart> parts,
         bool evenIfEmpty)
     {
-        if (paragraphs.Count == 0 && shapes.Count == 0 && !evenIfEmpty)
+        if (paragraphs.Count == 0 && shapes.Count == 0 && tables.Count == 0 && !evenIfEmpty)
             return;
 
+        context.EndLegacyList();
         var root = new XElement(
             DocxNamespaces.Wordprocessing + (isHeader ? "hdr" : "ftr"),
             new XAttribute(XNamespace.Xmlns + "w", DocxNamespaces.Wordprocessing.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "r", DocxNamespaces.Relationships.NamespaceName));
 
-        foreach (RichTextParagraph paragraph in paragraphs)
-            root.Add(BuildParagraph(paragraph, context));
-
-        if (root.Elements().FirstOrDefault() is not XElement first)
+        if (paragraphs.Count > 0)
         {
-            first = new XElement(DocxNamespaces.Wordprocessing + "p");
-            root.Add(first);
+            RichTextDocument partDocument = RichTextDocument.FromParagraphs(paragraphs).WithTables(tables);
+            foreach (XElement block in BuildBlocks(partDocument, tables, 0, partDocument.ParagraphCount, context))
+                root.Add(block);
         }
 
-        foreach (DocumentShape shape in shapes)
-            first.AddFirst(BuildShapeRun(shape, context, pageAnchored: true));
+        if (!root.HasElements || (shapes.Count > 0 && root.Element(DocxNamespaces.Wordprocessing + "p") is null))
+            root.AddFirst(new XElement(DocxNamespaces.Wordprocessing + "p"));
+
+        if (shapes.Count > 0)
+        {
+            XElement first = root.Element(DocxNamespaces.Wordprocessing + "p")!;
+            foreach (DocumentShape shape in shapes)
+                first.AddFirst(BuildShapeRun(shape, context, pageAnchored: true));
+        }
 
         parts.Add(context.AddRunningPart(isHeader, selection, new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root)));
     }
@@ -596,6 +659,7 @@ public static class DocxWriter
         foreach (TableRow gridRow in table.Rows)
             foreach (TableCell cell in gridRow.Cells)
                 gridColumns = Math.Max(gridColumns, cell.ColumnIndex + cell.ColumnSpan);
+        List<(TableCell Span, int EndRow)>? activeSpans = null;
         foreach (TableRow row in table.Rows)
         {
             var tr = new XElement(DocxNamespaces.Wordprocessing + "tr");
@@ -622,13 +686,29 @@ public static class DocxWriter
             var writtenCells = new List<TableCell>(row.Cells);
             // ODT-style model tables omit cells covered by a vertical merge.
             // Word requires explicit continuation cells to keep later cells in their columns.
-            for (int above = 0; above < rowIndex; above++)
-                foreach (TableCell span in table.Rows[above].Cells)
-                    if (!span.IsRowSpanContinuation && above + span.RowSpan > rowIndex &&
-                        !writtenCells.Any(cell => cell.ColumnIndex < span.ColumnIndex + span.ColumnSpan && cell.ColumnIndex + cell.ColumnSpan > span.ColumnIndex))
+            if (activeSpans is { Count: > 0 })
+            {
+                activeSpans.RemoveAll(entry => entry.EndRow <= rowIndex);
+                foreach ((TableCell span, _) in activeSpans)
+                {
+                    if (!writtenCells.Any(cell => cell.ColumnIndex < span.ColumnIndex + span.ColumnSpan && cell.ColumnIndex + cell.ColumnSpan > span.ColumnIndex))
+                    {
                         writtenCells.Add(new TableCell(table.ParagraphEnd, 0, span.ColumnIndex, span.ColumnSpan,
                             shading: span.Shading, borders: span.Borders, isRowSpanContinuation: true,
                             padding: span.Padding, verticalAlignment: span.VerticalAlignment));
+                    }
+                }
+            }
+
+            foreach (TableCell cell in row.Cells)
+            {
+                if (!cell.IsRowSpanContinuation && cell.RowSpan > 1)
+                {
+                    activeSpans ??= [];
+                    activeSpans.Add((cell, rowIndex + cell.RowSpan));
+                }
+            }
+
             if (writtenCells.Count > 0)
             {
                 int before = writtenCells.Min(cell => cell.ColumnIndex);
@@ -640,7 +720,11 @@ public static class DocxWriter
             }
             if (properties.HasElements) tr.Add(properties);
             foreach (TableCell cell in writtenCells.OrderBy(cell => cell.ColumnIndex))
+            {
+                context.EndLegacyList();
                 tr.Add(BuildTableCell(document, table, cell, context));
+            }
+            context.EndLegacyList();
 
             element.Add(tr);
             rowIndex++;
@@ -1511,13 +1595,24 @@ public static class DocxWriter
         context.InNote = true;
         for (int i = 0; i < notes.Count; i++)
         {
+            context.EndLegacyList();
+            DocumentNote note = notes[i];
             var written = new XElement(
                 DocxNamespaces.Wordprocessing + element,
                 WordAttribute("id", (i + 1).ToString(CultureInfo.InvariantCulture)));
-            foreach (RichTextParagraph paragraph in notes[i].Paragraphs)
-                written.Add(BuildParagraph(paragraph, context));
+            if (note.Paragraphs.Count > 0)
+            {
+                RichTextDocument noteDocument = RichTextDocument.FromParagraphs(note.Paragraphs).WithTables(note.Tables);
+                foreach (XElement block in BuildBlocks(noteDocument, note.Tables, 0, noteDocument.ParagraphCount, context))
+                    written.Add(block);
+            }
 
-            XElement first = written.Elements().First();
+            if (written.Descendants(DocxNamespaces.Wordprocessing + "p").FirstOrDefault() is not XElement first)
+            {
+                first = new XElement(DocxNamespaces.Wordprocessing + "p");
+                written.AddFirst(first);
+            }
+
             var label = new XElement(
                 DocxNamespaces.Wordprocessing + "r",
                 raisedLabels ? new XElement(DocxNamespaces.Wordprocessing + "rPr", SuperscriptElement()) : null,
@@ -1549,56 +1644,74 @@ public static class DocxWriter
     /// <summary>
     /// Hyperlinks and pictures registered by the shared paragraph writer.
     /// Body, note and running parts use the same IDs in their XML, and each
-    /// part needs its own relationships to resolve the IDs it uses.
+    /// part needs its own scoped relationships to resolve the IDs it uses.
     /// </summary>
-    private static XDocument BuildStoryRelationships(DocxWriteContext context)
+    private static Dictionary<string, XElement> BuildStoryRelationshipsMap(DocxWriteContext context)
     {
-        var root = new XElement(DocxNamespaces.PackageRelationships + "Relationships");
+        var map = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (KeyValuePair<string, string> relationship in context.HyperlinkRelationships.OrderBy(pair => pair.Value, StringComparer.Ordinal))
         {
-            root.Add(new XElement(
+            map[relationship.Value] = new XElement(
                 DocxNamespaces.PackageRelationships + "Relationship",
                 new XAttribute("Id", relationship.Value),
                 new XAttribute("Type", DocxNamespaces.HyperlinkRelationship),
                 new XAttribute("Target", relationship.Key),
-                new XAttribute("TargetMode", "External")));
+                new XAttribute("TargetMode", "External"));
         }
 
         foreach (DocxImagePart image in context.Images)
         {
-            root.Add(new XElement(
+            map[image.RelationshipId] = new XElement(
                 DocxNamespaces.PackageRelationships + "Relationship",
                 new XAttribute("Id", image.RelationshipId),
                 new XAttribute("Type", DocxNamespaces.ImageRelationship),
-                new XAttribute("Target", image.RelativeTarget)));
+                new XAttribute("Target", image.RelativeTarget));
         }
 
-        return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        return map;
     }
 
-    private static void WriteRunningParts(ZipArchive archive, DocxWriteContext context)
+    private static void WriteScopedStoryRelationships(
+        ZipArchive archive,
+        string partPath,
+        XDocument partXml,
+        Dictionary<string, XElement> sharedRelationships)
+    {
+        if (sharedRelationships.Count == 0 || partXml.Root is null)
+            return;
+
+        var local = new XElement(DocxNamespaces.PackageRelationships + "Relationships");
+        foreach (string id in partXml.Descendants().Attributes()
+            .Where(attribute => attribute.Name.Namespace == DocxNamespaces.Relationships)
+            .Select(attribute => attribute.Value)
+            .Distinct(StringComparer.Ordinal))
+        {
+            if (sharedRelationships.TryGetValue(id, out XElement? relationship))
+                local.Add(new XElement(relationship));
+        }
+
+        if (local.HasElements)
+        {
+            AddXmlEntry(
+                archive,
+                DocxPackage.RelationshipsPartPath(partPath),
+                new XDocument(new XDeclaration("1.0", "utf-8", "yes"), local));
+        }
+    }
+
+    private static void WriteRunningParts(
+        ZipArchive archive,
+        DocxWriteContext context,
+        Dictionary<string, XElement>? sharedStoryRelationships = null)
     {
         if (context.RunningParts.Count == 0)
             return;
 
-        var relationships = BuildStoryRelationships(context).Root!.Elements()
-            .ToDictionary(element => (string)element.Attribute("Id")!, StringComparer.Ordinal);
+        Dictionary<string, XElement> relationships = sharedStoryRelationships ?? BuildStoryRelationshipsMap(context);
         foreach (DocxRunningPart part in context.RunningParts)
         {
             AddXmlEntry(archive, part.PartPath, part.Xml);
-            // References are scoped to the XML part that uses them. Keep only
-            // the shared relationships that this header or footer names.
-            var local = new XElement(DocxNamespaces.PackageRelationships + "Relationships");
-            foreach (string id in part.Xml.Descendants().Attributes()
-                .Where(attribute => attribute.Name.Namespace == DocxNamespaces.Relationships)
-                .Select(attribute => attribute.Value).Distinct(StringComparer.Ordinal))
-            {
-                if (relationships.TryGetValue(id, out XElement? relationship))
-                    local.Add(relationship);
-            }
-            if (local.HasElements)
-                AddXmlEntry(archive, DocxPackage.RelationshipsPartPath(part.PartPath),
-                    new XDocument(new XDeclaration("1.0", "utf-8", "yes"), local));
+            WriteScopedStoryRelationships(archive, part.PartPath, part.Xml, relationships);
         }
     }
 
@@ -1684,15 +1797,15 @@ public static class DocxWriter
         DocxWriteContext context)
     {
         DocxImagePart part = context.GetImagePart(image, data, contentType);
-        string index = part.Index.ToString(CultureInfo.InvariantCulture);
-        string name = "Picture " + index;
+        string drawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
+        string name = "Picture " + drawingId;
         var pictureProperties = new XElement(
             DocxNamespaces.Picture + "cNvPr",
-            new XAttribute("id", index),
+            new XAttribute("id", drawingId),
             new XAttribute("name", name));
         var frameProperties = new XElement(
             DocxNamespaces.WordDrawing + "docPr",
-            new XAttribute("id", index),
+            new XAttribute("id", drawingId),
             new XAttribute("name", name));
         // An attribute is as much XML as an element, and a description arrives
         // from the same document the run text did.
@@ -1800,46 +1913,10 @@ public static class DocxWriter
     /// </remarks>
     private static string XmlText(string value, DocxWriteContext context)
     {
-        int first = -1;
-        for (int i = 0; i < value.Length; i++)
-        {
-            if (!XmlConvert.IsXmlChar(value[i]))
-            {
-                first = i;
-                break;
-            }
-        }
-
-        // Nothing to drop, which is every ordinary document: no allocation and
-        // the original string is handed straight on.
-        if (first < 0)
-            return value;
-
-        var clean = new StringBuilder(value.Length);
-        clean.Append(value, 0, first);
-
-        for (int i = first; i < value.Length; i++)
-        {
-            char character = value[i];
-
-            // A surrogate is not an XML character on its own and a valid pair
-            // is, so the pair is recognized before the test rejects its halves.
-            if (char.IsHighSurrogate(character) &&
-                i + 1 < value.Length &&
-                char.IsLowSurrogate(value[i + 1]))
-            {
-                clean.Append(character).Append(value[i + 1]);
-                i++;
-                continue;
-            }
-
-            if (XmlConvert.IsXmlChar(character))
-                clean.Append(character);
-            else
-                context.AddDiagnosticOnce("docx.text.control", "A control character that XML cannot represent was dropped.");
-        }
-
-        return clean.ToString();
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+        if (dropped)
+            context.AddDiagnosticOnce("docx.text.control", "A control character that XML cannot represent was dropped.");
+        return clean;
     }
 
     /// <summary>
@@ -1921,10 +1998,12 @@ public static class DocxWriter
         var wsp = new XElement(DocxNamespaces.WordShape + "wsp", properties);
         if (shape.HasText)
         {
+            context.EndLegacyList();
             var content = new XElement(DocxNamespaces.Wordprocessing + "txbxContent");
             RichTextDocument shapeDocument = RichTextDocument.FromParagraphs(shape.Paragraphs).WithTables(shape.Tables);
             foreach (XElement block in BuildBlocks(shapeDocument, shape.Tables, 0, shapeDocument.ParagraphCount, context))
                 content.Add(block);
+            context.EndLegacyList();
 
             wsp.Add(new XElement(DocxNamespaces.WordShape + "txbx", content));
             wsp.Add(new XElement(DocxNamespaces.WordShape + "bodyPr",
@@ -1937,12 +2016,13 @@ public static class DocxWriter
                 shape.GrowsToText ? new XElement(DocxNamespaces.Drawing + "spAutoFit") : null));
         }
 
+        string shapeDrawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
         return BuildAnchorRun(
             shape,
             new XElement(
                 DocxNamespaces.WordDrawing + "docPr",
-                new XAttribute("id", "1"),
-                new XAttribute("name", "Shape")),
+                new XAttribute("id", shapeDrawingId),
+                new XAttribute("name", "Shape " + shapeDrawingId)),
             new XElement(
                 DocxNamespaces.Drawing + "graphic",
                 new XElement(
@@ -2627,27 +2707,11 @@ public static class DocxWriter
         _ => "decimal",
     };
 
-    private static void AddXmlEntry(ZipArchive archive, string path, XDocument document)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(path, CompressionLevel.Fastest);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        using var writer = XmlWriter.Create(stream, new XmlWriterSettings
-        {
-            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            Indent = false,
-            NewLineHandling = NewLineHandling.None,
-        });
-        document.Save(writer);
-    }
+    private static void AddXmlEntry(ZipArchive archive, string path, XDocument document) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteXmlEntry(archive, path, document, CompressionLevel.Fastest);
 
-    private static void AddBinaryEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(path, CompressionLevel.Fastest);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        stream.Write(data);
-    }
+    private static void AddBinaryEntry(ZipArchive archive, string path, ReadOnlySpan<byte> data) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteBinaryEntry(archive, path, data, CompressionLevel.Fastest);
 
     private static XAttribute WordAttribute(string name, string value) =>
         new(DocxNamespaces.Wordprocessing + name, value);
@@ -2794,9 +2858,13 @@ public static class DocxWriter
         public bool InDeletion { get; set; }
 
         private int _nextRevisionId;
+        private int _nextDrawingId = 1;
 
         /// <summary>The next <c>w:id</c> for a tracked change.</summary>
         public int NextRevisionId() => _nextRevisionId++;
+
+        /// <summary>The next unique <c>wp:docPr/@id</c> across all serialized drawings and shapes.</summary>
+        public int NextDrawingId() => _nextDrawingId++;
 
         private readonly Dictionary<ListDefinition, int> _listNumIds = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<ListDefinition, ListDefinition> _listRestarts = new(ReferenceEqualityComparer.Instance);

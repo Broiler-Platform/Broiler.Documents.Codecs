@@ -1,5 +1,8 @@
 using System.IO.Compression;
 using System.Text;
+using Broiler.Documents.Pdf.Filters;
+using Broiler.Documents.Pdf.Structure;
+using Broiler.Documents.Pdf.Syntax;
 
 namespace Broiler.Documents.Pdf.Tests;
 
@@ -108,6 +111,182 @@ public sealed class PdfStructureTests
         Assert.Contains("Second revision", result.Document.PlainText);
         Assert.DoesNotContain("First revision", result.Document.PlainText);
         Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.RevisionsHistoryDropped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_Incremental_Update_Keeps_A_Removed_Object_Free(bool streamXref)
+    {
+        (byte[] pdf, int optional, int previousXref) = BuildOptionalObject();
+        using var updated = new MemoryStream();
+        updated.Write(pdf);
+        long xref = updated.Position;
+        if (streamXref)
+        {
+            int revisionObject = optional + 1;
+            Write(updated, $"{revisionObject} 0 obj\n" +
+                $"<< /Type /XRef /Size {revisionObject + 1} /Root 1 0 R /Prev {previousXref} " +
+                $"/Index [0 1 {optional} 2] /W [1 4 2] /Length 21 >>\nstream\n");
+            WriteXrefRow(updated, 0, optional, 65535);
+            WriteXrefRow(updated, 0, 0, 1);
+            WriteXrefRow(updated, 1, xref, 0);
+            Write(updated, "\nendstream\nendobj\n");
+        }
+        else
+        {
+            Write(updated, $"xref\n0 1\n{optional:D10} 65535 f \n{optional} 1\n0000000000 00001 f \n");
+            Write(updated, $"trailer\n<< /Size {optional + 1} /Root 1 0 R /Prev {previousXref} >>\n");
+        }
+        Write(updated, $"startxref\n{xref}\n%%EOF\n");
+
+        PdfObjectStore store = ReadObjectStore(updated.ToArray());
+
+        Assert.IsType<PdfDictionary>(store.Resolve(store.Trailer["Root"]));
+        Assert.Null(store.Resolve(new PdfReference(optional, 0)));
+        Assert.Null(store.Resolve(new PdfReference(optional, 1)));
+        Assert.False(store.WasRecovered);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_Indirect_Reference_Must_Match_The_Generation_Even_When_Cached(bool cacheFirst)
+    {
+        (byte[] pdf, int optional, _) = BuildOptionalObject();
+        PdfObjectStore store = ReadObjectStore(pdf);
+        var current = new PdfReference(optional, 0);
+        var other = new PdfReference(optional, 1);
+        if (cacheFirst)
+            Assert.IsType<PdfString>(store.Resolve(current));
+
+        Assert.Null(store.Resolve(other));
+        Assert.IsType<PdfString>(store.Resolve(current));
+    }
+
+    [Fact]
+    public void A_Hybrid_Companion_Supplies_The_Current_Compressed_Object()
+    {
+        (byte[] pdf, int optional, int previousXref) = BuildOptionalObject();
+        using var updated = new MemoryStream();
+        updated.Write(pdf);
+        int container = optional + 1;
+        int companion = container + 1;
+        long containerOffset = updated.Position;
+        string header = $"{optional} 0 ";
+        string objectData = header + "(Current optional label)";
+        Write(updated, $"{container} 0 obj\n" +
+            $"<< /Type /ObjStm /N 1 /First {header.Length} /Length {objectData.Length} >>\n" +
+            $"stream\n{objectData}\nendstream\nendobj\n");
+        long companionOffset = updated.Position;
+        Write(updated, $"{companion} 0 obj\n" +
+            $"<< /Type /XRef /Size {companion + 1} /Index [{optional} 1] /W [1 4 2] /Length 7 >>\nstream\n");
+        WriteXrefRow(updated, 2, container, 0);
+        Write(updated, "\nendstream\nendobj\n");
+        long xref = updated.Position;
+        Write(updated, $"xref\n{container} 2\n{containerOffset:D10} 00000 n \n{companionOffset:D10} 00000 n \n"
+            + $"trailer\n<< /Size {companion + 1} /Root 1 0 R /XRefStm {companionOffset} /Prev {previousXref} >>\n"
+            + $"startxref\n{xref}\n%%EOF\n");
+
+        PdfObjectStore store = ReadObjectStore(updated.ToArray());
+
+        var label = Assert.IsType<PdfString>(store.Resolve(new PdfReference(optional, 0)));
+        Assert.Equal("Current optional label", Encoding.ASCII.GetString(label.Bytes));
+        Assert.False(store.WasRecovered);
+    }
+
+    private static (byte[] Pdf, int Optional, int Xref) BuildOptionalObject()
+    {
+        var builder = new PdfFileBuilder().WithVersion("1.5");
+        int catalog = builder.AddObject("<< /Type /Catalog /Pages 2 0 R >>");
+        builder.AddObject("<< /Type /Pages /Kids [] /Count 0 >>");
+        int optional = builder.AddObject("(Original optional label)");
+        byte[] pdf = builder.Build(catalog);
+        return (pdf, optional, Encoding.Latin1.GetString(pdf).IndexOf("\nxref\n", StringComparison.Ordinal) + 1);
+    }
+
+    private static PdfObjectStore ReadObjectStore(byte[] pdf, PdfLimits? limits = null)
+    {
+        PdfLimits effective = limits ?? PdfLimits.Default;
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        return Assert.IsType<PdfObjectStore>(PdfObjectStore.Load(pdf,
+            new PdfWorkBudget(effective, cancellation),
+            new PdfDiagnosticSink(effective.MaxDiagnostics),
+            new PdfFilterPipeline(PdfCodecServices.Base.StreamFilters, cancellation)));
+    }
+
+    private static void WriteXrefRow(MemoryStream output, byte type, long second, int third) =>
+        output.Write([type, (byte)(second >> 24), (byte)(second >> 16), (byte)(second >> 8),
+            (byte)second, (byte)(third >> 8), (byte)third]);
+
+    [Fact]
+    public void Loading_A_Stream_And_Its_Indirect_Length_Uses_Two_Object_Loads()
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.AddObject("<< /Type /Catalog /Pages 2 0 R >>");
+        builder.AddObject("<< /Type /Pages /Kids [] /Count 0 >>");
+        int length = builder.AddObject("4");
+        int data = builder.AddObject($"<< /Length {length} 0 R >>\nstream\nABCD\nendstream");
+        byte[] pdf = builder.Build(catalog);
+
+        PdfObjectStore sufficient = ReadObjectStore(pdf, new PdfLimits(maxNestingDepth: 2));
+        var stream = Assert.IsType<PdfStream>(sufficient.GetObject(data));
+        Assert.Equal("ABCD", Encoding.ASCII.GetString(stream.RawData));
+
+        PdfObjectStore limited = ReadObjectStore(pdf, new PdfLimits(maxNestingDepth: 1));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => limited.GetObject(data));
+        Assert.Equal(nameof(PdfLimits.MaxNestingDepth), exception.LimitName);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void Stream_Length_Recovery_Honors_The_Payload_Limit(string lineEnding)
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.AddObject("<< /Type /Catalog /Pages 2 0 R >>");
+        builder.AddObject("<< /Type /Pages /Kids [] /Count 0 >>");
+        int data = builder.AddObject($"<< /Length 1 >>\nstream{lineEnding}ABCD{lineEnding}endstream");
+        byte[] pdf = builder.Build(catalog);
+
+        PdfObjectStore sufficient = ReadObjectStore(pdf, new PdfLimits(maxSingleStreamBytes: 4));
+        var stream = Assert.IsType<PdfStream>(sufficient.GetObject(data));
+        Assert.Equal("ABCD", Encoding.ASCII.GetString(stream.RawData));
+        Assert.Contains(sufficient.Diagnostics.Build(), diagnostic => diagnostic.Code == PdfDiagnosticCodes.ObjectMalformed);
+
+        PdfObjectStore limited = ReadObjectStore(pdf, new PdfLimits(maxSingleStreamBytes: 3));
+        var exception = Assert.Throws<PdfLimitExceededException>(() => limited.GetObject(data));
+        Assert.Equal(nameof(PdfLimits.MaxSingleStreamBytes), exception.LimitName);
+    }
+
+    [Fact]
+    public void Preamble_Damaged_Xref_Recovery_And_PdfDocEncoding_Euro_RoundTrip()
+    {
+        // Build a valid 1-page PDF, prepend a 24-byte preamble, and corrupt startxref so ScanForObjects runs
+        byte[] valid = PdfFileBuilder.SinglePage(PdfFileBuilder.ShowText("RecoveredAfterPreamble"));
+        byte[] preamble = Encoding.ASCII.GetBytes("PREAMBLE-BYTES-BEFORE!!\n");
+        var damaged = new byte[preamble.Length + valid.Length];
+        Buffer.BlockCopy(preamble, 0, damaged, 0, preamble.Length);
+        Buffer.BlockCopy(valid, 0, damaged, preamble.Length, valid.Length);
+
+        string latin = Encoding.Latin1.GetString(damaged);
+        int xrefIdx = latin.LastIndexOf("xref\n", StringComparison.Ordinal);
+        Assert.True(xrefIdx > 0);
+        damaged[xrefIdx] = (byte)'X'; // invalidate xref keyword so recovery scanner runs
+
+        PdfReadResult recovered = Read(damaged);
+        Assert.Contains("RecoveredAfterPreamble", recovered.Document.PlainText, StringComparison.Ordinal);
+        Assert.Contains(recovered.Diagnostics, d => d.Code == PdfDiagnosticCodes.XrefRecovered);
+
+        // PDFDocEncoding 0xA0 <-> Euro sign ('€', U+20AC), while U+00A0 NBSP is outside PDFDocEncoding
+        Assert.Equal('€', Structure.PdfDocEncoding.ToChar(0xA0));
+        Assert.True(Structure.PdfDocEncoding.TryFromChar('€', out byte euroByte));
+        Assert.Equal(0xA0, euroByte);
+        Assert.False(Structure.PdfDocEncoding.TryFromChar('\u00A0', out _));
+
+        // PdfTextString UTF-16BE replaces lone surrogates and odd trailing bytes with U+FFFD
+        string sanitized = Structure.PdfTextString.Decode([0xFE, 0xFF, 0xD8, 0x00, 0x00, 0x41, 0x12]);
+        Assert.Equal("\uFFFDA\uFFFD", sanitized);
     }
 
     [Fact]
@@ -246,6 +425,40 @@ public sealed class PdfStructureTests
         Assert.False(Structure.PdfMetadataReader.TryParseDate("not a date", out _));
     }
 
+    [Theory]
+    [InlineData("D:00010101140000+14'00'", 14)]
+    [InlineData("D:99991231095959-14'00'", -14)]
+    [InlineData("D:20260101120000+14'01'", null)]
+    [InlineData("D:00010101000000+00'01'", null)]
+    [InlineData("D:99991231235959-00'01'", null)]
+    public void Info_Date_Range_Preserves_Other_Metadata(string date, int? offsetHours)
+    {
+        var builder = new PdfFileBuilder();
+        int catalog = builder.Reserve();
+        int pages = builder.Reserve();
+        int page = builder.Reserve();
+        int content = builder.AddStream(string.Empty, "BT ET");
+        int info = builder.AddObject($"<< /Title (A Title) /CreationDate ({date}) >>");
+
+        builder.SetObject(catalog, $"<< /Type /Catalog /Pages {pages} 0 R >>");
+        builder.SetObject(pages, $"<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>");
+        builder.SetObject(page, $"<< /Type /Page /Parent {pages} 0 R /Contents {content} 0 R >>");
+
+        PdfReadResult result = Read(builder.Build(catalog, $"/Info {info} 0 R"));
+
+        Assert.NotEqual(DocumentResultStatus.Rejected, result.Status);
+        Assert.Equal("A Title", result.Metadata.Title);
+        if (offsetHours is int hours)
+        {
+            Assert.True(result.Metadata.CreationDate!.Value.HasUtcOffset);
+            Assert.Equal(TimeSpan.FromHours(hours), result.Metadata.CreationDate.Value.Value.Offset);
+        }
+        else
+        {
+            Assert.Null(result.Metadata.CreationDate);
+        }
+    }
+
     [Fact]
     public void An_Xmp_Packet_Is_Detected_And_Dropped()
     {
@@ -297,6 +510,82 @@ public sealed class PdfStructureTests
         Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.Limit);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void Input_Limit_Uses_The_Stricter_Of_Shared_And_Pdf_Limits(bool sharedLimitIsLower, bool fits)
+    {
+        byte[] pdf = PdfFileBuilder.SinglePage(PdfFileBuilder.ShowText("Hello"));
+        long lower = pdf.LongLength - (fits ? 0 : 1);
+        long higher = pdf.LongLength + 1;
+        var options = new PdfReadOptions(
+            limits: new DocumentLimits(maxDocumentBytes: sharedLimitIsLower ? lower : higher),
+            pdfLimits: new PdfLimits(maxInputBytes: sharedLimitIsLower ? higher : lower));
+        var codec = new PdfDocumentCodec();
+
+        using var typedSource = new ForwardOnlyReadStream(pdf);
+        PdfReadResult typed = codec.ReadPdf(typedSource, options, TestContext.Current.CancellationToken);
+        using var requestSource = new ForwardOnlyReadStream(pdf);
+        using DocumentInput input = DocumentInput.FromStream(requestSource);
+        Assert.Equal("%PDF-", Encoding.ASCII.GetString(input.Peek(5).Span));
+        DocumentReadResult requested = codec.Read(new DocumentReadRequest(input, options));
+
+        if (fits)
+        {
+            Assert.Equal(DocumentResultStatus.Success, typed.Status);
+            Assert.Equal(DocumentResultStatus.Success, requested.Status);
+            Assert.Equal("Hello", typed.Document.PlainText);
+            Assert.Equal("Hello", requested.Document.PlainText);
+        }
+        else
+        {
+            Assert.Equal(DocumentResultStatus.Rejected, typed.Status);
+            DocumentDiagnostic limit = Assert.Single(typed.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+            Assert.Contains(
+                sharedLimitIsLower ? nameof(DocumentLimits.MaxDocumentBytes) : nameof(PdfLimits.MaxInputBytes),
+                limit.Message, StringComparison.Ordinal);
+            Assert.Equal(DocumentResultStatus.Rejected, requested.Status);
+            Assert.Contains(requested.Diagnostics, diagnostic => diagnostic.Code == DocumentDiagnosticCodes.InputTooLarge);
+        }
+    }
+
+    [Fact]
+    public void A_Cancelled_Read_Does_Not_Consume_The_Source()
+    {
+        byte[] pdf = PdfFileBuilder.SinglePage(PdfFileBuilder.ShowText("Hello"));
+        var codec = new PdfDocumentCodec();
+        var cancellation = new CancellationToken(canceled: true);
+
+        using var typedSource = new ForwardOnlyReadStream(pdf);
+        PdfReadResult typed = codec.ReadPdf(typedSource, cancellationToken: cancellation);
+        using var requestSource = new ForwardOnlyReadStream(pdf);
+        using DocumentInput input = DocumentInput.FromStream(requestSource);
+        DocumentReadResult requested = codec.Read(new DocumentReadRequest(input, cancellationToken: cancellation));
+
+        Assert.Equal(0, typedSource.ReadCount);
+        Assert.Equal(0, requestSource.ReadCount);
+        Assert.Equal(DocumentResultStatus.Rejected, typed.Status);
+        Assert.Equal(DocumentResultStatus.Rejected, requested.Status);
+        Assert.Contains(typed.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Cancelled);
+        Assert.Contains(requested.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Cancelled);
+    }
+
+    [Fact]
+    public void A_Typed_Read_Checks_Cancellation_Between_Stream_Reads()
+    {
+        byte[] pdf = PdfFileBuilder.SinglePage(PdfFileBuilder.ShowText("Hello"));
+        using var cancellation = new CancellationTokenSource();
+        using var source = new ForwardOnlyReadStream(pdf, cancellation.Cancel);
+
+        PdfReadResult result = new PdfDocumentCodec().ReadPdf(source, cancellationToken: cancellation.Token);
+
+        Assert.Equal(1, source.ReadCount);
+        Assert.Equal(DocumentResultStatus.Rejected, result.Status);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Cancelled);
+    }
+
     [Fact]
     public void Rejects_Input_With_No_Pdf_Header()
     {
@@ -307,6 +596,20 @@ public sealed class PdfStructureTests
     }
 
     // ---- fixtures -------------------------------------------------------------
+
+    private sealed class ForwardOnlyReadStream(byte[] bytes, Action? onRead = null) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+        public int ReadCount { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            ReadCount++;
+            int read = base.Read(buffer, offset, count);
+            onRead?.Invoke();
+            return read;
+        }
+    }
 
     private static byte[] BuildStreamedFile()
     {

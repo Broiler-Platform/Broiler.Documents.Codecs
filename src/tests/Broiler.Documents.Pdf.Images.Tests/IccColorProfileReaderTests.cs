@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Broiler.Documents.Pdf.Text;
 
 namespace Broiler.Documents.Pdf.Images.Tests;
@@ -258,6 +259,38 @@ public sealed class IccColorProfileReaderTests
     [Fact]
     public void A_Profile_Past_The_Ceiling_Is_Declined_Before_It_Is_Read() =>
         Assert.Equal("a profile past the reader's byte ceiling", Declined(SrgbProfile(), 3, maxBytes: 100));
+
+    [Theory]
+    [InlineData(96)]
+    [InlineData(136)]
+    [InlineData(145)]
+    public void A_Tag_Must_Start_In_The_Aligned_Data_Area(int offset)
+    {
+        byte[] profile = new IccProfileBuilder().With("rTRC", IccProfileBuilder.Gamma(1)).Build();
+        BinaryPrimitives.WriteUInt32BigEndian(profile.AsSpan(136), (uint)offset);
+
+        Assert.Equal("a profile with a tag outside the aligned tag data area", Declined(profile, 3));
+    }
+
+    [Fact]
+    public void Multiple_Tag_Signatures_Can_Reference_The_Same_Payload()
+    {
+        byte[] tag = IccProfileBuilder.Gamma(1);
+        byte[] profile = new IccProfileBuilder().With("rTRC", tag).With("gTRC", tag).Build();
+        const int firstEntryOffset = 136;
+        const int secondEntryOffset = 148;
+        int nextData = BinaryPrimitives.ReadInt32BigEndian(profile.AsSpan(secondEntryOffset));
+        profile.AsSpan(firstEntryOffset, 4).CopyTo(profile.AsSpan(secondEntryOffset));
+        profile = profile[..nextData];
+        BinaryPrimitives.WriteUInt32BigEndian(profile, (uint)profile.Length);
+
+        Assert.True(IccProfile.TryParse(profile, out IccProfile? parsed, out string? declined), declined);
+        Assert.NotNull(parsed);
+        Assert.True(parsed.TryTag("rTRC", out ReadOnlySpan<byte> red));
+        Assert.True(parsed.TryTag("gTRC", out ReadOnlySpan<byte> green));
+        Assert.True(red.SequenceEqual(tag));
+        Assert.True(green.SequenceEqual(tag));
+    }
 
     // ---- fixtures --------------------------------------------------------------
 

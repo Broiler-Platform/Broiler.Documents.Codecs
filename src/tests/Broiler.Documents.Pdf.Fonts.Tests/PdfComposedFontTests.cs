@@ -46,6 +46,24 @@ public sealed class PdfComposedFontTests
     }
 
     [Fact]
+    public void A_Composite_Font_Follows_Its_Cid_To_Glyph_Stream()
+    {
+        PdfReadResult result = Read(Document("ABC", Glyphs(1, 2, 3),
+            cidToGid: [0, 0, 0, 3, 0, 1, 0, 2]), composed: true);
+
+        Assert.Equal("CAB", result.Document.PlainText.Trim());
+    }
+
+    [Fact]
+    public void An_Unknown_Predefined_Encoding_Does_Not_Guess_Glyph_Ids()
+    {
+        PdfReadResult result = Read(Document("ABC", Glyphs(1, 2, 3), encoding: "/UniJIS-UCS2-H"), composed: true);
+
+        Assert.Empty(result.Document.PlainText.Trim());
+        Assert.Contains(result.Diagnostics, d => d.Code == PdfDiagnosticCodes.TextMappingMissing);
+    }
+
+    [Fact]
     public void The_Recovery_Is_Reported_Rather_Than_Silent()
     {
         PdfReadResult result = Read(Document("ABC", Glyphs(1, 2, 3)), composed: true);
@@ -363,6 +381,19 @@ public sealed class PdfComposedFontTests
     // ---- bare CFF -------------------------------------------------------------
 
     [Fact]
+    public void A_Cff_Index_Accepts_Wide_Offsets_And_Requires_All_Declared_Bytes()
+    {
+        byte[] font = GeneratedCff.WithNames(["A", "B", "C"], nameOffsetSize: 4);
+        var reader = new GraphicsFontProgramReader();
+        var context = new PdfFontProgramContext(1024 * 1024);
+
+        PdfFontProgramMap? map = reader.Read(font, "FontFile3", "Type1C", context);
+        Assert.NotNull(map);
+        Assert.Equal("C", map.GlyphNames[3]);
+        Assert.Null(reader.Read(font[..^1], "FontFile3", "Type1C", context));
+    }
+
+    [Fact]
     public void The_Standard_String_Table_Is_The_Length_The_Format_Fixes()
     {
         Assert.Equal(CffStandardStrings.Count, CffStandardStrings.Length);
@@ -495,7 +526,9 @@ public sealed class PdfComposedFontTests
         string? toUnicode = null,
         string programKey = "FontFile2",
         byte[]? program = null,
-        string? programSubtype = null)
+        string? programSubtype = null,
+        byte[]? cidToGid = null,
+        string encoding = "/Identity-H")
     {
         var objects = new List<byte[]>();
 
@@ -507,17 +540,18 @@ public sealed class PdfComposedFontTests
             "<< /Type /FontDescriptor /FontName /ABCDEF+Generated /Flags 4 /ItalicAngle 0 " +
             $"/Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /{programKey} {programObject} 0 R >>"));
 
+        string cidMap = cidToGid is null ? "/Identity" : $"{Add(objects, Stream(string.Empty, cidToGid))} 0 R";
         int descendant = Add(objects, Latin1(
             "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Generated " +
             "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
-            $"/FontDescriptor {descriptor} 0 R /DW 500 /CIDToGIDMap /Identity >>"));
+            $"/FontDescriptor {descriptor} 0 R /DW 500 /CIDToGIDMap {cidMap} >>"));
 
         string map = toUnicode is null
             ? string.Empty
             : $" /ToUnicode {Add(objects, Stream(string.Empty, Latin1(toUnicode)))} 0 R";
 
         int font = Add(objects, Latin1(
-            "<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Generated /Encoding /Identity-H " +
+            $"<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Generated /Encoding {encoding} " +
             $"/DescendantFonts [{descendant} 0 R]{map} >>"));
 
         int content = Add(objects, Stream(string.Empty, Latin1(

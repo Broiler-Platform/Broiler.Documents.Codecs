@@ -245,6 +245,32 @@ public sealed partial class PdfWriterTests
     }
 
     [Fact]
+    public void Generic_Write_Preserves_Metadata_Encodes_Nbsp_As_Utf16_And_Wraps_Oversized_First_Word()
+    {
+        var codec = new PdfDocumentCodec();
+        var meta = new DocumentMetadata(title: "Alpha\u00A0Beta €");
+        using var genericOut = new MemoryStream();
+        codec.Write(RichTextDocument.FromPlainText("Hello"), genericOut, new DocumentWriteOptions(metadata: meta));
+
+        genericOut.Position = 0;
+        PdfReadResult reread = codec.ReadPdf(genericOut, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("Alpha\u00A0Beta €", reread.Metadata.Title);
+
+        // Mailto URI that expands past MaxLength on percent-encoding is rejected consistently
+        var tightMailtoPolicy = new PdfUriPolicy(maxLength: 30, allowMailto: true);
+        Assert.False(tightMailtoPolicy.TryAdmit("mailto:a@b.test?subject=äöüß", out _, out string? mailtoReason));
+        Assert.NotNull(mailtoReason);
+
+        // Oversized first word in a narrow 96pt column is broken across multiple lines
+        var narrowSetup = new PdfPageSetup(width: 240, height: 400, marginLeft: 72, marginRight: 72);
+        (byte[] wrappedBytes, _) = Write(
+            RichTextDocument.FromPlainText(new string('W', 40)),
+            new PdfWriteOptions(pageSetup: narrowSetup, compressStreams: false));
+        string content = Latin1(wrappedBytes);
+        Assert.DoesNotContain("(" + new string('W', 40) + ")", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Omits_The_Info_Dictionary_When_No_Metadata_Is_Supplied()
     {
         Assert.DoesNotContain("/Info", Latin1(Write(RichTextDocument.FromPlainText("x")).Bytes));
@@ -341,6 +367,49 @@ public sealed partial class PdfWriterTests
 
         Assert.Equal(DocumentResultStatus.Rejected, result.Status);
         Assert.Equal(DocumentDestinationState.NotStarted, result.DestinationState);
+        Assert.Empty(bytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Output_Byte_Limit_Allows_The_Exact_Size(bool compress)
+    {
+        RichTextDocument document = RichTextDocument.FromPlainText(
+            string.Join(" ", Enumerable.Repeat("Budget", 210)));
+        byte[] expected = Write(document, new PdfWriteOptions(compressStreams: compress)).Bytes;
+
+        (byte[] exact, PdfWriteResult accepted) = Write(document,
+            new PdfWriteOptions(pdfLimits: new PdfLimits(maxOutputBytes: expected.Length), compressStreams: compress));
+        Assert.Equal(DocumentDestinationState.Committed, accepted.DestinationState);
+        Assert.Equal(expected, exact);
+
+        (byte[] below, PdfWriteResult rejected) = Write(document,
+            new PdfWriteOptions(pdfLimits: new PdfLimits(maxOutputBytes: expected.Length - 1), compressStreams: compress));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Equal(DocumentDestinationState.NotStarted, rejected.DestinationState);
+        Assert.Contains(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+        Assert.Empty(below);
+    }
+
+    [Fact]
+    public void A_Page_Break_Cannot_Create_A_Page_Past_The_Limit()
+    {
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("First"),
+            RichTextParagraph.Plain("Second").WithParagraphStyle(ParagraphStyle.Default with { PageBreakBefore = true }),
+        ]);
+
+        (_, PdfWriteResult accepted) = Write(document, new PdfWriteOptions(pdfLimits: new PdfLimits(maxPageCount: 2)));
+        Assert.Equal(DocumentDestinationState.Committed, accepted.DestinationState);
+        Assert.Equal(2, accepted.PageCount);
+
+        (byte[] bytes, PdfWriteResult rejected) = Write(document,
+            new PdfWriteOptions(pdfLimits: new PdfLimits(maxPageCount: 1)));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Equal(DocumentDestinationState.NotStarted, rejected.DestinationState);
+        Assert.Contains(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
         Assert.Empty(bytes);
     }
 
@@ -534,8 +603,15 @@ public sealed partial class PdfWriterTests
         var shape = new DocumentShape(0, 0, 100, 50, 20, ShapeFill.Solid(BColor.Black), anchorPage: 3);
         RichTextDocument document = RichTextDocument.FromPlainText("body").WithShapes([shape]);
 
-        (_, PdfWriteResult result) = Write(document);
+        (_, PdfWriteResult result) = Write(document, new PdfWriteOptions(pdfLimits: new PdfLimits(maxPageCount: 3)));
 
         Assert.Equal(3, result.PageCount);
+
+        (byte[] bytes, PdfWriteResult rejected) = Write(document,
+            new PdfWriteOptions(pdfLimits: new PdfLimits(maxPageCount: 2)));
+        Assert.Equal(DocumentResultStatus.Rejected, rejected.Status);
+        Assert.Equal(DocumentDestinationState.NotStarted, rejected.DestinationState);
+        Assert.Contains(rejected.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+        Assert.Empty(bytes);
     }
 }

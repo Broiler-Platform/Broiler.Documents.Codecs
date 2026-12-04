@@ -47,7 +47,9 @@ internal sealed class PdfTextFragment(
     bool turned = false,
     double clipLeft = double.NegativeInfinity,
     double clipRight = double.PositiveInfinity,
-    PdfTextFrame? frame = null)
+    PdfTextFrame? frame = null,
+    string? linkHref = null,
+    bool usesActualText = false)
 {
     /// <summary>
     /// How far a turned run's letters reach above and below its baseline, in
@@ -59,7 +61,13 @@ internal sealed class PdfTextFragment(
     /// <inheritdoc cref="BoxAscent"/>
     private const double BoxDescent = 0.2;
 
+    internal const double TurnedLinkCenter = (BoxAscent - BoxDescent) * 0.5;
+
     public string Text { get; } = text;
+
+    public string? LinkHref { get; } = linkHref;
+
+    public bool UsesActualText { get; } = usesActualText;
 
     /// <summary>The frame the run reads in: <see cref="PdfTextFrame.Upright"/> unless it is turned.</summary>
     public PdfTextFrame Frame { get; } = frame ?? PdfTextFrame.Upright;

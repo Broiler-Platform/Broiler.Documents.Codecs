@@ -74,23 +74,31 @@ internal readonly struct PdfToken(PdfTokenType type, int start, int length)
 /// <see cref="PdfTokenType.Keyword"/> tokens.
 /// </summary>
 /// <remarks>
-/// Every loop that consumes input is bounded by the buffer length and by
-/// <see cref="PdfLimits.MaxTokenLength"/>. There is no unbounded scan for a
-/// terminator anywhere, which is what keeps a truncated or hostile file from
-/// turning into a hang.
+/// Token payloads have length bounds. Scanning also charges source bytes to
+/// the document work budget, including comments, whitespace and lookahead.
 /// </remarks>
 internal sealed class PdfLexer
 {
     private readonly byte[] _data;
     private readonly int _end;
     private readonly PdfLimits _limits;
+    private readonly PdfWorkBudget? _budget;
+    private readonly long _stringSourceLimit;
+    private int _firstUnchargedPosition;
 
     public PdfLexer(byte[] data, PdfLimits limits, int start = 0, int? end = null)
     {
         _data = data ?? throw new ArgumentNullException(nameof(data));
         _limits = limits ?? throw new ArgumentNullException(nameof(limits));
         _end = Math.Min(end ?? data.Length, data.Length);
+        _stringSourceLimit = 4L * limits.MaxTokenLength;
         Position = Math.Clamp(start, 0, _end);
+    }
+
+    public PdfLexer(byte[] data, PdfWorkBudget budget, int start = 0, int? end = null)
+        : this(data, budget.Limits, start, end)
+    {
+        _budget = budget;
     }
 
     public int Position { get; set; }
@@ -110,30 +118,55 @@ internal sealed class PdfLexer
     /// <summary>Skips whitespace and <c>%</c> comments up to the next token.</summary>
     public void SkipWhitespace()
     {
+        _firstUnchargedPosition = Position;
         while (Position < _end)
         {
             byte b = _data[Position];
             if (IsWhitespace(b))
             {
                 Position++;
+                ChargeScannedBytes();
                 continue;
             }
 
             if (b == (byte)'%')
             {
                 while (Position < _end && _data[Position] is not 10 and not 13)
+                {
                     Position++;
+                    ChargeScannedBytes();
+                }
                 continue;
             }
 
-            return;
+            break;
         }
+
+        ChargeScannedBytes(complete: true);
+    }
+
+    private void ChargeScannedBytes(bool complete = false)
+    {
+        int consumed = Position - _firstUnchargedPosition;
+        if (_budget is null || consumed < (complete ? 1 : 4096))
+            return;
+
+        _budget.ThrowIfCancelled();
+        _budget.ChargeWork(consumed);
+        _firstUnchargedPosition = Position;
     }
 
     /// <summary>Reads the next token, or an <see cref="PdfTokenType.EndOfData"/> token at the end.</summary>
     public PdfToken ReadToken()
     {
         SkipWhitespace();
+        PdfToken token = ReadTokenAtPosition();
+        ChargeScannedBytes(complete: true);
+        return token;
+    }
+
+    private PdfToken ReadTokenAtPosition()
+    {
         if (Position >= _end)
             return new PdfToken(PdfTokenType.EndOfData, Position, 0);
 
@@ -189,9 +222,14 @@ internal sealed class PdfLexer
     public PdfToken PeekToken()
     {
         int saved = Position;
-        PdfToken token = ReadToken();
-        Position = saved;
-        return token;
+        try
+        {
+            return ReadToken();
+        }
+        finally
+        {
+            Position = saved;
+        }
     }
 
     private PdfToken ReadName()
@@ -202,6 +240,7 @@ internal sealed class PdfLexer
         var builder = new StringBuilder();
         while (Position < _end && IsRegular(_data[Position]))
         {
+            ChargeScannedBytes();
             if (builder.Length >= _limits.MaxTokenLength)
                 throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
 
@@ -229,6 +268,7 @@ internal sealed class PdfLexer
 
         while (Position < _end && IsRegular(_data[Position]))
         {
+            ChargeScannedBytes();
             byte b = _data[Position];
             if (b == (byte)'.')
                 real = true;
@@ -245,6 +285,7 @@ internal sealed class PdfLexer
                 throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
         }
 
+        ChargeScannedBytes(complete: true);
         string text = Latin1(_data, start, Position - start);
         if (!real && long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long integer))
             return new PdfToken(PdfTokenType.Integer, start, Position - start, integer);
@@ -299,8 +340,7 @@ internal sealed class PdfLexer
 
         while (Position < _end)
         {
-            if (bytes.Count > _limits.MaxTokenLength)
-                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
+            CheckStringLength(start, bytes.Count);
 
             byte b = _data[Position++];
             switch (b)
@@ -331,6 +371,7 @@ internal sealed class PdfLexer
 
         // Unterminated at end of input: return what was read so the caller can
         // record a malformed-object diagnostic instead of looping.
+        CheckStringLength(start, bytes.Count);
         return new PdfToken(PdfTokenType.LiteralString, start, Position - start, [.. bytes]);
     }
 
@@ -387,14 +428,11 @@ internal sealed class PdfLexer
         var bytes = new List<byte>();
         int pending = -1;
 
-        while (Position < _end)
+        while (Position < _end && _data[Position] != (byte)'>')
         {
-            if (bytes.Count > _limits.MaxTokenLength)
-                throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
+            CheckStringLength(start, bytes.Count);
 
             byte b = _data[Position++];
-            if (b == (byte)'>')
-                break;
             if (!TryHexDigit(b, out int digit))
                 continue; // whitespace and stray characters are ignored inside <>
 
@@ -409,10 +447,20 @@ internal sealed class PdfLexer
         }
 
         // An odd final digit is padded with a trailing zero (clause 7.3.4.3).
+        CheckStringLength(start, bytes.Count + (pending >= 0 ? 1 : 0));
         if (pending >= 0)
             bytes.Add((byte)(pending << 4));
 
+        if (Position < _end)
+            Position++;
         return new PdfToken(PdfTokenType.HexString, start, Position - start, [.. bytes]);
+    }
+
+    private void CheckStringLength(int start, int decodedBytes)
+    {
+        ChargeScannedBytes();
+        if (Position - start - 1 > _stringSourceLimit || decodedBytes > _limits.MaxTokenLength)
+            throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
     }
 
     private PdfToken ReadKeyword()
@@ -421,6 +469,7 @@ internal sealed class PdfLexer
         while (Position < _end && IsRegular(_data[Position]))
         {
             Position++;
+            ChargeScannedBytes();
             if (Position - start > _limits.MaxTokenLength)
                 throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxTokenLength), _limits.MaxTokenLength);
         }

@@ -40,6 +40,16 @@ public sealed class DocxDiagramTests
     }
 
     [Fact]
+    public void Cached_Diagram_Copy_Retains_Text_And_Frame_Properties()
+    {
+        var shape = Assert.Single(Read(Shape(text: "  cached label  ", run: "b='1'", frame: "lIns='0'")).Document.Shapes);
+        var paragraph = Assert.Single(shape.Paragraphs);
+        Assert.Equal("  cached label  ", paragraph.Text);
+        Assert.True(paragraph.StyleAt(0).Bold);
+        Assert.Equal(0, shape.TextPadding.Left);
+    }
+
+    [Fact]
     public void An_Uncached_Alternating_Process_Retains_All_Steps_In_Connection_Order()
     {
         const string diagram = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
@@ -266,6 +276,20 @@ public sealed class DocxDiagramTests
     }
 
     [Fact]
+    public void Repeated_Diagram_Stories_Share_Their_Own_Paragraph_Allowance()
+    {
+        string body = "<w:p>" + Drawing(inline: false) + Drawing(inline: false) +
+            "<w:r><w:t>body</w:t></w:r></w:p>";
+        var result = Read(Shape("label"), body: body,
+            options: new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 1)));
+
+        Assert.Equal("body", result.Document.PlainText);
+        Assert.Equal(2, result.Document.Shapes.Count);
+        Assert.Equal("label", Assert.Single(result.Document.Shapes.SelectMany(shape => shape.Paragraphs)).Text);
+        Assert.Single(result.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.paragraphs");
+    }
+
+    [Fact]
     public void An_Empty_Cached_Diagram_Keeps_Its_Inline_Extent_Without_Inventing_Paint()
     {
         var result = Read(""); Assert.Empty(result.Document.Shapes); Assert.Equal(100, result.Document.Paragraphs[0].Style.LineHeight);
@@ -279,6 +303,46 @@ public sealed class DocxDiagramTests
         var shape = Assert.Single(result.Document.Shapes);
         Assert.Equal(25, shape.OffsetX); Assert.Equal(-25, shape.OffsetY); Assert.Equal(50, shape.Width); Assert.Equal(100, shape.Height);
         Assert.Contains(result.Diagnostics, d => d.Code == "docx.diagram.transform");
+    }
+
+    [Fact]
+    public void Chart_And_Diagram_Parts_Share_The_Expanded_Xml_Allowance()
+    {
+        string chart = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='" + A + "'>" +
+            "<!--" + new string('x', 5200) + "--><c:chart><c:autoTitleDeleted val='1'/><c:plotArea>" +
+            "<c:barChart><c:barDir val='bar'/><c:grouping val='clustered'/><c:gapWidth val='100'/>" +
+            DocxIssue242ChartTests.TwoSeries + "</c:barChart><c:catAx><c:delete val='1'/></c:catAx>" +
+            "<c:valAx><c:delete val='1'/></c:valAx></c:plotArea></c:chart></c:chartSpace>";
+        string model = Model("saved");
+        string cache = Cache(Shape("diagram"));
+        var parts = new Dictionary<string, string>
+        {
+            ["word/_rels/document.xml.rels"] = Relationships(DocxIssue242ChartTests.ChartRelationship +
+                Relation("data", DataType, "odd/data.xml") + Relation("saved", CacheType, "odd/saved.xml")),
+            ["word/charts/chart1.xml"] = chart,
+            ["word/odd/data.xml"] = model,
+            ["word/odd/saved.xml"] = cache,
+        };
+        string body = DocxIssue242ChartTests.ChartDrawing + "<w:p>" + Drawing(inline: false) + "</w:p>";
+        byte[] package = DocxTestPackage.FromBody(body, parts, compression: System.IO.Compression.CompressionLevel.Optimal);
+        long allowance = System.Text.Encoding.UTF8.GetByteCount(chart + model + cache);
+        Assert.True(package.LongLength < allowance - 1);
+
+        var admitted = ReadWithin(allowance);
+        var limited = ReadWithin(allowance - 1);
+
+        Assert.Contains(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.chart.preview");
+        Assert.Equal("diagram", Assert.Single(Assert.Single(admitted.Document.Shapes).Paragraphs).Text);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.diagram.limit");
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.chart.preview");
+        Assert.Empty(limited.Document.Shapes);
+        Assert.Single(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.diagram.limit");
+
+        DocumentReadResult ReadWithin(long maxBytes)
+        {
+            using var stream = new MemoryStream(package, writable: false);
+            return new DocxDocumentCodec().Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: maxBytes)));
+        }
     }
 
     [Fact]

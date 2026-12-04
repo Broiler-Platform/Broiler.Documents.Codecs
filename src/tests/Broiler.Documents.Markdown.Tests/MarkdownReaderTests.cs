@@ -157,4 +157,39 @@ public sealed class MarkdownReaderTests
         Assert.Contains("[^1]: First note line\\.", writtenText);
     }
 
+    [Fact]
+    public void Fenced_Code_Preserves_Literal_Footnote_Syntax()
+    {
+        DocumentReadResult result = ReadResult("```\n[^1]: exact code\n```\n");
+
+        Assert.Empty(result.Document.Notes);
+        Assert.Equal("[^1]: exact code", Assert.Single(result.Document.Paragraphs).Text);
+    }
+
+    [Fact]
+    public void Heading_Preserves_Terminal_Hash_Not_Preceded_By_Whitespace()
+    {
+        RichTextDocument document = Read("# C#\n\n## Heading ##\n\n### ###\n");
+
+        Assert.Equal(3, document.ParagraphCount);
+        Assert.Equal("C#", document.Paragraphs[0].Text);
+        Assert.Equal(1, document.Paragraphs[0].Style.HeadingLevel);
+        Assert.Equal("Heading", document.Paragraphs[1].Text);
+        Assert.Equal(2, document.Paragraphs[1].Style.HeadingLevel);
+        Assert.Equal(string.Empty, document.Paragraphs[2].Text);
+        Assert.Equal(3, document.Paragraphs[2].Style.HeadingLevel);
+    }
+
+    [Fact]
+    public void Note_Paragraphs_Enforce_Scalar_Safe_MaxRunLength()
+    {
+        var codec = new MarkdownDocumentCodec();
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("Ref[^1].\n\n[^1]: ab\U0001F600cd\n"));
+        DocumentReadResult result = codec.Read(stream, new DocumentReadOptions(limits: new DocumentLimits(maxRunLength: 3)));
+
+        Assert.Contains(result.Diagnostics, d => d.Code == "markdown.limit.run");
+        DocumentNote note = Assert.Single(result.Document.Notes);
+        Assert.Equal("ab", note.Paragraphs.Single().Text);
+    }
+
 }

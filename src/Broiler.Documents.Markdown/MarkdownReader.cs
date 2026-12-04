@@ -25,7 +25,7 @@ internal static class MarkdownReader
         string[] lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         var resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
         var builder = new MarkdownDocumentBuilder(options.Limits, diagnostics, resources);
-        var footnotes = ExtractFootnotes(lines, diagnostics, options.Limits, resources, out HashSet<int> footnoteLineIndices);
+        var footnotes = ExtractFootnotes(lines, builder, out HashSet<int> footnoteLineIndices);
 
         var paragraph = new List<string>();
         ParagraphStyle paragraphStyle = ParagraphStyle.Default;
@@ -35,7 +35,7 @@ internal static class MarkdownReader
 
         for (int index = 0; index < lines.Length; index++)
         {
-            if (footnoteLineIndices.Contains(index))
+            if (!inFence && footnoteLineIndices.Contains(index))
             {
                 FlushParagraph(builder, paragraph, paragraphStyle, options.Limits, resources, footnotes);
                 paragraphStyle = ParagraphStyle.Default;
@@ -47,7 +47,7 @@ internal static class MarkdownReader
 
             if (inFence)
             {
-                if (trimmed.StartsWith(fence, StringComparison.Ordinal))
+                if (IsClosingFence(trimmed, fence))
                 {
                     builder.AddParagraph(
                         string.Join(((char)0x2028).ToString(), codeLines),
@@ -65,11 +65,11 @@ internal static class MarkdownReader
                 continue;
             }
 
-            if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+            if (TryGetOpeningFence(trimmed, out string openingFence))
             {
                 FlushParagraph(builder, paragraph, paragraphStyle, options.Limits, resources, footnotes);
                 inFence = true;
-                fence = trimmed.StartsWith("```", StringComparison.Ordinal) ? "```" : "~~~";
+                fence = openingFence;
                 continue;
             }
 
@@ -156,16 +156,33 @@ internal static class MarkdownReader
 
     private static Dictionary<string, DocumentNote> ExtractFootnotes(
         string[] lines,
-        List<DocumentDiagnostic> diagnostics,
-        DocumentLimits limits,
-        DocumentConversionContextBuilder resources,
+        MarkdownDocumentBuilder builder,
         out HashSet<int> lineIndices)
     {
         var footnotes = new Dictionary<string, DocumentNote>(StringComparer.Ordinal);
         lineIndices = [];
+        bool inFence = false;
+        string fence = string.Empty;
         for (int i = 0; i < lines.Length; i++)
         {
             string trimmed = lines[i].TrimStart();
+            if (inFence)
+            {
+                if (IsClosingFence(trimmed, fence))
+                {
+                    inFence = false;
+                    fence = string.Empty;
+                }
+                continue;
+            }
+
+            if (TryGetOpeningFence(trimmed, out string openingFence))
+            {
+                inFence = true;
+                fence = openingFence;
+                continue;
+            }
+
             if (trimmed.StartsWith("[^", StringComparison.Ordinal))
             {
                 int close = trimmed.IndexOf("]:", StringComparison.Ordinal);
@@ -188,7 +205,7 @@ internal static class MarkdownReader
                             {
                                 if (currentLines.Count > 0)
                                 {
-                                    noteParagraphs.Add(BuildNoteParagraph(currentLines, diagnostics, limits, resources));
+                                    noteParagraphs.Add(BuildNoteParagraph(currentLines, builder));
                                     currentLines.Clear();
                                 }
                                 lineIndices.Add(j);
@@ -210,7 +227,7 @@ internal static class MarkdownReader
                         }
                     }
                     if (currentLines.Count > 0)
-                        noteParagraphs.Add(BuildNoteParagraph(currentLines, diagnostics, limits, resources));
+                        noteParagraphs.Add(BuildNoteParagraph(currentLines, builder));
                     if (noteParagraphs.Count == 0)
                         noteParagraphs.Add(RichTextParagraph.Empty);
                     footnotes[label] = new DocumentNote(NoteKind.Footnote, noteParagraphs, label);
@@ -221,11 +238,38 @@ internal static class MarkdownReader
         return footnotes;
     }
 
+    private static bool TryGetOpeningFence(string trimmed, out string fence)
+    {
+        if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+        {
+            char marker = trimmed[0];
+            int count = 0;
+            while (count < trimmed.Length && trimmed[count] == marker)
+                count++;
+            fence = new string(marker, count);
+            return true;
+        }
+
+        fence = string.Empty;
+        return false;
+    }
+
+    private static bool IsClosingFence(string trimmed, string fence)
+    {
+        if (fence.Length == 0 || !trimmed.StartsWith(fence, StringComparison.Ordinal))
+            return false;
+        char marker = fence[0];
+        int i = fence.Length;
+        while (i < trimmed.Length && trimmed[i] == marker)
+            i++;
+        while (i < trimmed.Length && trimmed[i] is ' ' or '\t')
+            i++;
+        return i == trimmed.Length;
+    }
+
     private static RichTextParagraph BuildNoteParagraph(
         List<string> lines,
-        List<DocumentDiagnostic> diagnostics,
-        DocumentLimits limits,
-        DocumentConversionContextBuilder resources)
+        MarkdownDocumentBuilder builder)
     {
         var text = new StringBuilder();
         for (int i = 0; i < lines.Count; i++)
@@ -234,15 +278,8 @@ internal static class MarkdownReader
                 text.Append(IsHardBreakLine(lines[i - 1]) ? (char)0x2028 : ' ');
             text.Append(TrimHardBreakMarker(lines[i]));
         }
-        var segments = MarkdownInlineParser.Parse(text.ToString(), InlineStyle.Default, diagnostics, limits, resources);
-        RichTextParagraph paragraph = RichTextParagraph.Empty;
-        int offset = 0;
-        foreach (MarkdownSegment segment in segments)
-        {
-            paragraph = paragraph.InsertText(offset, segment.Text, segment.Style);
-            offset += segment.Text.Length;
-        }
-        return paragraph;
+        var segments = MarkdownInlineParser.Parse(text.ToString(), InlineStyle.Default, builder.Diagnostics, builder.Limits, builder.Resources);
+        return builder.BuildParagraph(segments, ParagraphStyle.Default);
     }
 
     private static bool IsHardBreakLine(string line) =>
@@ -267,8 +304,11 @@ internal static class MarkdownReader
             return false;
 
         text = trimmed[(level + 1)..].Trim();
-        if (text.EndsWith('#'))
-            text = text.TrimEnd('#').TrimEnd();
+        int hashStart = text.Length;
+        while (hashStart > 0 && text[hashStart - 1] == '#')
+            hashStart--;
+        if (hashStart < text.Length && (hashStart == 0 || text[hashStart - 1] is ' ' or '\t'))
+            text = text[..hashStart].TrimEnd();
         return true;
     }
 

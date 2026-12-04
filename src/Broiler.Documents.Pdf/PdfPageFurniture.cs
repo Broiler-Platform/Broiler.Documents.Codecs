@@ -83,23 +83,78 @@ internal sealed class PdfPageFurniture
         if (!footer.Lifted)
             reinserted.AddRange(_footers);
 
-        // Last first, so every earlier index still means what it meant. A
-        // header and a footer can share an index where a page drew nothing
-        // else; the footer belongs after the header, so it goes in first.
-        reinserted.Sort(static (left, right) =>
-        {
-            int byIndex = right.Index.CompareTo(left.Index);
-            return byIndex != 0 ? byIndex : right.IsFooter.CompareTo(left.IsFooter);
-        });
-
+        // Resolve each band's pre-insertion target index once (in forward order,
+        // preserving header-before-footer when both share an index) and merge in a
+        // single linear pass over paragraphs and tables.
         var pagesInBody = new SortedSet<int>();
-        foreach (Band band in reinserted)
+        if (reinserted.Count > 0)
         {
-            if (band.Paragraphs.Count == 0)
-                continue;
+            var resolved = new List<(int TargetIndex, bool IsFooter, int Order, Band Band)>(reinserted.Count);
+            for (int i = 0; i < reinserted.Count; i++)
+            {
+                Band band = reinserted[i];
+                if (band.Paragraphs.Count == 0)
+                    continue;
+                int target = AfterJoinedTable(tables, band.Index);
+                resolved.Add((target, band.IsFooter, i, band));
+                pagesInBody.Add(band.Page);
+            }
 
-            Insert(paragraphs, tables, AfterJoinedTable(tables, band.Index), band.Paragraphs);
-            pagesInBody.Add(band.Page);
+            if (resolved.Count > 0)
+            {
+                resolved.Sort(static (left, right) =>
+                {
+                    int byIndex = left.TargetIndex.CompareTo(right.TargetIndex);
+                    if (byIndex != 0)
+                        return byIndex;
+                    int byKind = left.IsFooter.CompareTo(right.IsFooter);
+                    return byKind != 0 ? byKind : left.Order.CompareTo(right.Order);
+                });
+
+                int addedTotal = 0;
+                foreach (var item in resolved)
+                    addedTotal += item.Band.Paragraphs.Count;
+
+                int oldCount = paragraphs.Count;
+                var shiftBeforeOrAt = new int[oldCount + 1];
+                foreach (var item in resolved)
+                {
+                    int clamped = Math.Clamp(item.TargetIndex, 0, oldCount);
+                    shiftBeforeOrAt[clamped] += item.Band.Paragraphs.Count;
+                }
+
+                int runningShift = 0;
+                for (int i = 0; i <= oldCount; i++)
+                {
+                    runningShift += shiftBeforeOrAt[i];
+                    shiftBeforeOrAt[i] = runningShift;
+                }
+
+                for (int t = 0; t < tables.Count; t++)
+                {
+                    DocumentTable table = tables[t];
+                    int delta = table.ParagraphIndex <= oldCount ? shiftBeforeOrAt[table.ParagraphIndex] : runningShift;
+                    if (delta > 0)
+                        tables[t] = table.Shifted(table.ParagraphIndex - 1, 0, delta) ?? table;
+                }
+
+                var merged = new List<RichTextParagraph>(oldCount + addedTotal);
+                int rIdx = 0;
+                for (int p = 0; p <= oldCount; p++)
+                {
+                    while (rIdx < resolved.Count && Math.Clamp(resolved[rIdx].TargetIndex, 0, oldCount) == p)
+                    {
+                        merged.AddRange(resolved[rIdx].Band.Paragraphs);
+                        rIdx++;
+                    }
+
+                    if (p < oldCount)
+                        merged.Add(paragraphs[p]);
+                }
+
+                paragraphs.Clear();
+                paragraphs.AddRange(merged);
+            }
         }
 
         return new Settlement(

@@ -247,15 +247,19 @@ internal sealed class OdtDocumentBuilder(DocumentLimits limits, List<DocumentDia
 
         if (_length + text.Length > _limits.MaxRunLength)
         {
-            text = text[..(_limits.MaxRunLength - _length)];
+            int cut = _limits.MaxRunLength - _length;
+            if (cut > 0 && cut < text.Length && char.IsHighSurrogate(text[cut - 1]) && char.IsLowSurrogate(text[cut]))
+                cut--;
             AddDiagnosticOnce("odt.limit.run", "An ODT paragraph exceeded MaxRunLength and was truncated.");
+            if (cut <= 0)
+                return;
+            text = text[..cut];
         }
 
         _length += text.Length;
         if (_segments.Count > 0 && _segments[^1].Style.Equals(style))
         {
-            Segment previous = _segments[^1];
-            _segments[^1] = new Segment(previous.Text + text, style);
+            _segments[^1].Append(text);
             return;
         }
 
@@ -287,13 +291,7 @@ internal sealed class OdtDocumentBuilder(DocumentLimits limits, List<DocumentDia
         if (markStyle.Revision is null && Revision is { Kind: RevisionKind.Insertion or RevisionKind.Deletion })
             markStyle = markStyle with { Revision = Revision };
 
-        RichTextParagraph paragraph = RichTextParagraph.Empty.WithMarkStyle(markStyle);
-        int offset = 0;
-        foreach (Segment segment in _segments)
-        {
-            paragraph = paragraph.InsertText(offset, segment.Text, segment.Style);
-            offset += segment.Text.Length;
-        }
+        RichTextParagraph paragraph = BuildParagraphModel(_segments, markStyle);
 
         if (_spacingContext is { } spacing)
             _spacingContexts[_paragraphs.Count] = spacing;
@@ -306,6 +304,27 @@ internal sealed class OdtDocumentBuilder(DocumentLimits limits, List<DocumentDia
         _length = 0;
         _paragraphStyle = ParagraphStyle.Default;
         _markStyle = InlineStyle.Default;
+    }
+
+    private static RichTextParagraph BuildParagraphModel(List<Segment> segments, InlineStyle markStyle)
+    {
+        if (segments.Count == 0)
+            return RichTextParagraph.Empty.WithMarkStyle(markStyle);
+        if (segments.Count == 1)
+            return RichTextParagraph.Create(segments[0].GetText(), segments[0].Style).WithMarkStyle(markStyle);
+
+        return MergeSegments(segments, 0, segments.Count).WithMarkStyle(markStyle);
+    }
+
+    private static RichTextParagraph MergeSegments(List<Segment> segments, int start, int count)
+    {
+        if (count == 1)
+            return RichTextParagraph.Create(segments[start].GetText(), segments[start].Style);
+
+        int half = count / 2;
+        RichTextParagraph left = MergeSegments(segments, start, half);
+        RichTextParagraph right = MergeSegments(segments, start + half, count - half);
+        return left.Append(right);
     }
 
     // The named paragraph style of each body paragraph, and whether it asks
@@ -507,7 +526,39 @@ internal sealed class OdtDocumentBuilder(DocumentLimits limits, List<DocumentDia
     private static bool IsCollapsibleWhiteSpace(char character) =>
         character is ' ' or '\t' or '\r' or '\n';
 
-    internal readonly record struct Segment(string Text, InlineStyle Style);
+    internal sealed class Segment(string text, InlineStyle style)
+    {
+        private string _text = text;
+        private System.Text.StringBuilder? _buffer;
+
+        public InlineStyle Style { get; } = style;
+
+        public string Text => GetText();
+
+        public int Length => _buffer?.Length ?? _text.Length;
+
+        public void Append(string more)
+        {
+            if (_buffer is null)
+            {
+                _buffer = new System.Text.StringBuilder(_text.Length + Math.Max(more.Length, 32));
+                _buffer.Append(_text);
+            }
+
+            _buffer.Append(more);
+        }
+
+        public string GetText()
+        {
+            if (_buffer is not null)
+            {
+                _text = _buffer.ToString();
+                _buffer = null;
+            }
+
+            return _text;
+        }
+    }
 
     /// <summary>A paragraph taken out of the builder by <see cref="Suspend"/>.</summary>
     internal sealed record OpenParagraph(

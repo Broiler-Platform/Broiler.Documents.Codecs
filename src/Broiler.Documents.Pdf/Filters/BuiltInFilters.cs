@@ -134,19 +134,24 @@ public sealed class AsciiHexDecodeFilter : IPdfStreamFilter
     public PdfFilterResult Decode(ReadOnlySpan<byte> input, PdfFilterParameters parameters, PdfFilterContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var cancellation = context.CancellationToken;
+        cancellation.ThrowIfCancellationRequested();
 
-        // Two hex digits make one byte, so the output can never exceed half the
-        // input and needs no incremental ceiling check beyond this one.
+        const string LimitMessage = "An ASCIIHexDecode stream would exceed its decoded-byte ceiling.";
+        // Whitespace and bytes after the terminator contribute no samples.
+        // Bound allocation by the ceiling, then check as bytes are emitted.
         long ceiling = context.CeilingFor(input.Length);
-        if (input.Length / 2 + 1 > ceiling)
-            return PdfFilterResult.LimitExceeded("An ASCIIHexDecode stream would exceed its decoded-byte ceiling.");
-
-        var output = new byte[input.Length / 2 + 1];
+        int maxBytesFromInput = input.Length / 2 + (input.Length & 1);
+        var output = new byte[(int)Math.Min(ceiling, maxBytesFromInput)];
         int count = 0;
         int pending = -1;
 
-        foreach (byte b in input)
+        for (int index = 0; index < input.Length; index++)
         {
+            if ((index & 0xFFF) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
+            byte b = input[index];
             if (b == (byte)'>')
                 break;
             if (Syntax.PdfLexer.IsWhitespace(b))
@@ -160,12 +165,18 @@ public sealed class AsciiHexDecodeFilter : IPdfStreamFilter
                 continue;
             }
 
+            if (count == output.Length)
+                return PdfFilterResult.LimitExceeded(LimitMessage);
             output[count++] = (byte)((pending << 4) | digit);
             pending = -1;
         }
 
         if (pending >= 0)
+        {
+            if (count == output.Length)
+                return PdfFilterResult.LimitExceeded(LimitMessage);
             output[count++] = (byte)(pending << 4);
+        }
 
         Array.Resize(ref output, count);
         return PdfFilterResult.Success(output);
@@ -186,6 +197,8 @@ public sealed class Ascii85DecodeFilter : IPdfStreamFilter
     public PdfFilterResult Decode(ReadOnlySpan<byte> input, PdfFilterParameters parameters, PdfFilterContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var cancellation = context.CancellationToken;
+        cancellation.ThrowIfCancellationRequested();
 
         // Five characters make four bytes, and a 'z' makes four from one, so four
         // times the input length bounds the output.
@@ -200,14 +213,23 @@ public sealed class Ascii85DecodeFilter : IPdfStreamFilter
         if (input.Length >= 2 && input[0] == (byte)'<' && input[1] == (byte)'~')
             index = 2;
 
+        bool sawTerminator = false;
         for (; index < input.Length; index++)
         {
+            if ((index & 0xFFF) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
             byte b = input[index];
             if (Syntax.PdfLexer.IsWhitespace(b))
                 continue;
 
             if (b == (byte)'~')
+            {
+                if (index + 1 >= input.Length || input[index + 1] != (byte)'>')
+                    return PdfFilterResult.Malformed("An ASCII85Decode stream had an incomplete '~>' end-of-data marker.");
+                sawTerminator = true;
                 break;
+            }
 
             if (b == (byte)'z')
             {
@@ -243,14 +265,23 @@ public sealed class Ascii85DecodeFilter : IPdfStreamFilter
             count = 0;
         }
 
+        _ = sawTerminator;
         if (count == 1)
             return PdfFilterResult.Malformed("An ASCII85Decode stream ended with a single-character group.");
 
         if (count > 1)
         {
             // Pad the short final group with 'u' (84) before extracting count-1 bytes.
-            for (int i = count; i < 5; i++)
-                tuple = tuple * 85 + 84;
+            try
+            {
+                for (int i = count; i < 5; i++)
+                    tuple = checked(tuple * 85 + 84);
+            }
+            catch (OverflowException)
+            {
+                return PdfFilterResult.Malformed("An ASCII85Decode group exceeded the 32-bit value it encodes.");
+            }
+
             if (output.Length + count - 1 > ceiling)
                 return PdfFilterResult.LimitExceeded("An ASCII85Decode stream would exceed its decoded-byte ceiling.");
             WriteBigEndian(output, tuple, count - 1);
@@ -288,13 +319,19 @@ public sealed class RunLengthDecodeFilter : IPdfStreamFilter
     public PdfFilterResult Decode(ReadOnlySpan<byte> input, PdfFilterParameters parameters, PdfFilterContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var cancellation = context.CancellationToken;
+        cancellation.ThrowIfCancellationRequested();
 
         long ceiling = context.CeilingFor(input.Length);
         var output = new MemoryStream();
         int index = 0;
+        int runs = 0;
 
         while (index < input.Length)
         {
+            if ((++runs & 0xFFF) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
             byte length = input[index++];
             if (length == 128)
                 break;

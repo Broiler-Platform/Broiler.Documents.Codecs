@@ -257,6 +257,78 @@ public sealed class DocxReaderBlockContentTests
     }
 
     [Fact]
+    public void A_Paragraph_Keeps_Its_Slot_While_Its_Text_Box_Is_Read()
+    {
+        string box = "<w:r><w:pict xmlns:v='urn:schemas-microsoft-com:vml'>" +
+            "<v:rect fillcolor='#d0d0d0' stroked='f' style='position:absolute;width:60pt;height:20pt'>" +
+            "<v:textbox><w:txbxContent>" + DocxTestPackage.Paragraph("inside") +
+            "</w:txbxContent></v:textbox></v:rect></w:pict></w:r>";
+        string body = "<w:p>" + box + "<w:r><w:t>outside</w:t></w:r></w:p>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 1)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 2)));
+
+        Assert.Equal("outside", limited.Document.PlainText);
+        Assert.Empty(Assert.Single(limited.Document.Shapes).Paragraphs);
+        Assert.Single(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.paragraphs");
+        Assert.Equal("inside", Assert.Single(Assert.Single(admitted.Document.Shapes).Paragraphs).Text);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.paragraphs");
+    }
+
+    [Fact]
+    public void Text_Box_Stories_Keep_The_Depth_Of_Their_Anchor()
+    {
+        string text = DocxTestPackage.Paragraph("inside");
+        string box = "<w:r><w:pict xmlns:v='urn:schemas-microsoft-com:vml'>" +
+            "<v:rect fillcolor='#d0d0d0' stroked='f' style='position:absolute;width:60pt;height:20pt'>" +
+            "<v:textbox><w:txbxContent>" + text + "</w:txbxContent></v:textbox></v:rect></w:pict></w:r>";
+        string body = "<w:customXml><w:p>" + box + "<w:r><w:t>outside</w:t></w:r></w:p></w:customXml>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 1)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+
+        Assert.Equal("outside", limited.Document.PlainText);
+        Assert.Empty(Assert.Single(limited.Document.Shapes).Paragraphs);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+        Assert.Equal("inside", Assert.Single(Assert.Single(admitted.Document.Shapes).Paragraphs).Text);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+    }
+
+    [Theory]
+    [InlineData("<w:smartTag><w:r><w:t>inner</w:t></w:r></w:smartTag>")]
+    [InlineData("<w:r><mc:AlternateContent><mc:Choice Requires='w'><w:t>inner</w:t></mc:Choice></mc:AlternateContent></w:r>")]
+    public void Inline_Groups_Keep_The_Depth_Of_Their_Block(string inline)
+    {
+        string body = "<w:customXml><w:p><w:r><w:t>before</w:t></w:r>" + inline +
+            "<w:r><w:t>after</w:t></w:r></w:p></w:customXml>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 1)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+
+        Assert.Equal("beforeafter", limited.Document.PlainText);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+        Assert.Equal("beforeinnerafter", admitted.Document.PlainText);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+    }
+
+    [Fact]
+    public void Row_And_Cell_Wrappers_Share_The_Table_Depth()
+    {
+        string shallowCell = "<w:tc>" + DocxTestPackage.Paragraph("shallow") + "</w:tc>";
+        string nestedCell = "<w:customXml><w:tc>" + DocxTestPackage.Paragraph("nested") + "</w:tc></w:customXml>";
+        string body = "<w:tbl><w:tr>" + shallowCell + "</w:tr>" +
+            "<w:sdt><w:sdtContent><w:tr>" + nestedCell + "</w:tr></w:sdtContent></w:sdt></w:tbl>";
+
+        var limited = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+        var admitted = DocxTestPackage.ReadBody(body, new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 4)));
+
+        Assert.Equal("shallow", limited.Document.PlainText);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+        Assert.Equal(["shallow", "nested"], admitted.Document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.depth");
+    }
+
+    [Fact]
     public void Stops_At_MaxGroupDepth_Instead_Of_Recursing_Without_Bound()
     {
         var body = new StringBuilder(DocxTestPackage.Paragraph("deepest"));

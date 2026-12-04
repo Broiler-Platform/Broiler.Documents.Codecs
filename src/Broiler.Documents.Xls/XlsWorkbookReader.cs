@@ -199,8 +199,7 @@ internal static class XlsWorkbookReader
 
     private static void NoteContainerOmissions(CompoundFile file, XlsDiagnostics diagnostics)
     {
-        if (file.FindRootStream("\u0005SummaryInformation") is not null
-            || file.FindRootStream("\u0005DocumentSummaryInformation") is not null)
+        if (file.HasSummaryPropertySets)
             diagnostics.Warn(DocumentDiagnosticCodes.MetadataDropped, "Compound-file property sets were omitted.");
 
         foreach (string name in file.RootStorageNames)

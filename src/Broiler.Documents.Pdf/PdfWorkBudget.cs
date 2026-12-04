@@ -66,10 +66,16 @@ internal sealed class PdfWorkBudget(PdfLimits limits, CancellationToken cancella
     {
         if (bytes <= 0)
             return;
-        _decodedBytes = AddChecked(_decodedBytes, bytes, nameof(PdfLimits.MaxDecodedStreamBytes));
-        if (_decodedBytes > _limits.MaxDecodedStreamBytes)
+
+        if (bytes > _limits.MaxDecodedStreamBytes - _decodedBytes)
             throw Exceeded(nameof(PdfLimits.MaxDecodedStreamBytes), _limits.MaxDecodedStreamBytes);
+
+        // A projection that cannot reserve both allowances must spend neither.
+        if (bytes > _limits.MaxWorkUnits - _workUnits)
+            throw Exceeded(nameof(PdfLimits.MaxWorkUnits), _limits.MaxWorkUnits);
+
         ChargeWork(bytes);
+        _decodedBytes += bytes;
     }
 
     public void ChargeObject()
@@ -150,6 +156,37 @@ internal sealed class PdfWorkBudget(PdfLimits limits, CancellationToken cancella
 }
 
 /// <summary>
+/// Counts paragraphs as they are projected across the entire read, including
+/// per-page furniture held until running content is settled.
+/// </summary>
+internal sealed class PdfParagraphBudget
+{
+    private readonly int _maximum;
+    private int _remaining;
+
+    public PdfParagraphBudget(int maximum)
+    {
+        _maximum = maximum;
+        _remaining = maximum;
+    }
+
+    public bool TryCharge()
+    {
+        if (_remaining == 0)
+            return false;
+
+        _remaining--;
+        return true;
+    }
+
+    public void Charge()
+    {
+        if (!TryCharge())
+            throw PdfWorkBudget.Exceeded(nameof(DocumentLimits.MaxParagraphCount), _maximum);
+    }
+}
+
+/// <summary>
 /// Collects diagnostics under the document's diagnostic cap, de-duplicating by
 /// code so one malformed construct repeated on every page produces one entry
 /// with a count rather than thousands of lines.
@@ -183,6 +220,7 @@ internal sealed class PdfDiagnosticSink(int maxDiagnostics)
     private readonly Dictionary<string, Entry> _byCode = new(StringComparer.Ordinal);
     private readonly int _maxDiagnostics = maxDiagnostics > 0 ? maxDiagnostics : PdfLimits.DefaultMaxDiagnostics;
     private int _suppressed;
+    private int _suppressedErrors;
 
     /// <summary>True when at least one error-severity diagnostic was recorded.</summary>
     public bool HasErrors { get; private set; }
@@ -224,9 +262,18 @@ internal sealed class PdfDiagnosticSink(int maxDiagnostics)
 
         if (_suppressed > 0)
         {
-            all.Add(DocumentDiagnostic.Info(
-                PdfDiagnosticCodes.DiagnosticsTruncated,
-                $"{_suppressed} further diagnostics were suppressed by the diagnostic limit."));
+            if (_suppressedErrors > 0)
+            {
+                all.Add(DocumentDiagnostic.Error(
+                    PdfDiagnosticCodes.DiagnosticsTruncated,
+                    $"{_suppressed} further diagnostics (including {_suppressedErrors} error(s)) were suppressed by the diagnostic limit."));
+            }
+            else
+            {
+                all.Add(DocumentDiagnostic.Info(
+                    PdfDiagnosticCodes.DiagnosticsTruncated,
+                    $"{_suppressed} further diagnostics were suppressed by the diagnostic limit."));
+            }
         }
 
         return all;
@@ -237,17 +284,19 @@ internal sealed class PdfDiagnosticSink(int maxDiagnostics)
         if (severity == DocumentDiagnosticSeverity.Error)
             HasErrors = true;
 
-        // First occurrence of a code is always kept; repeats bump its count and
-        // widen the set of pages it names.
+        // First occurrence of a code is always kept; repeats bump its count,
+        // promote severity when a stronger occurrence arrives, and widen pages.
         if (_byCode.TryGetValue(code, out Entry? seen))
         {
-            seen.Repeat(CurrentPage);
+            seen.Repeat(CurrentPage, severity);
             return;
         }
 
         if (_entries.Count >= _maxDiagnostics)
         {
             _suppressed++;
+            if (severity == DocumentDiagnosticSeverity.Error)
+                _suppressedErrors++;
             return;
         }
 
@@ -264,7 +313,7 @@ internal sealed class PdfDiagnosticSink(int maxDiagnostics)
     private sealed class Entry
     {
         private readonly SortedSet<int> _pages = [];
-        private readonly DocumentDiagnosticSeverity _severity;
+        private DocumentDiagnosticSeverity _severity;
         private readonly string _code;
         private readonly string _message;
         private readonly int? _firstPage;
@@ -282,8 +331,10 @@ internal sealed class PdfDiagnosticSink(int maxDiagnostics)
 
         public int Count { get; private set; }
 
-        public void Repeat(int? page)
+        public void Repeat(int? page, DocumentDiagnosticSeverity severity)
         {
+            if (severity > _severity)
+                _severity = severity;
             // Saturating rather than checked: a count is a description, and a
             // hostile file must not turn one into an overflow.
             if (Count < int.MaxValue)

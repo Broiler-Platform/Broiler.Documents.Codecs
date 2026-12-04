@@ -102,25 +102,34 @@ internal sealed partial class DocReader
         return inline;
     }
 
-    private List<StyleRecord> Inheritance(Styles styles, int index, int type)
+    private StyleRecord[] Inheritance(Styles styles, int index, int type)
     {
+        Dictionary<int, StyleRecord[]> cache = type == 1 ? styles.ParagraphChains : styles.CharacterChains;
+        if (cache.TryGetValue(index, out StyleRecord[]? cached))
+            return cached;
+
         var inherited = new List<StyleRecord>();
         var seen = new HashSet<int>();
-        while (index != 0xfff && (uint)index < (uint)styles.Records.Length && styles.Records[index] is StyleRecord record)
+        int current = index;
+        while (current != 0xfff && (uint)current < (uint)styles.Records.Length && styles.Records[current] is StyleRecord record)
         {
-            Require(seen.Add(index), "The DOC style hierarchy contains a cycle.");
+            Require(seen.Add(current), "The DOC style hierarchy contains a cycle.");
             CheckBudget(seen.Count, _request.Limits.MaxGroupDepth);
             if (record.Type != type)
                 break;
             inherited.Add(record);
-            index = record.Parent;
+            current = record.Parent;
         }
         inherited.Reverse();
-        return inherited;
+        StyleRecord[] chain = [.. inherited];
+        cache[index] = chain;
+        return chain;
     }
 
     private sealed record Styles(StyleRecord?[] Records, string?[] Fonts, InlineStyle Default)
     {
+        internal Dictionary<int, StyleRecord[]> ParagraphChains { get; } = [];
+        internal Dictionary<int, StyleRecord[]> CharacterChains { get; } = [];
         internal string? GetFont(int index) => (uint)index < (uint)Fonts.Length ? Fonts[index] : null;
     }
 

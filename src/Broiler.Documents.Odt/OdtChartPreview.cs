@@ -358,14 +358,14 @@ internal static class OdtChartPreview
     /// </summary>
     private static List<string[]>? ReadCategories(string? address, Dictionary<(int Row, int Column), XElement> table)
     {
-        if (Range(address) is not ((int row1, int column1), (int row2, int column2)))
+        if (ReadRangeBounds(address) is not (int firstRow, int firstColumn, int rows, int columns))
             return null;
-        var labels = new List<string[]>();
-        for (int row = row1; row <= row2; row++)
+        var labels = new List<string[]>(rows * columns);
+        for (int r = 0; r < rows; r++)
         {
-            for (int column = column1; column <= column2; column++)
+            for (int c = 0; c < columns; c++)
             {
-                if (!table.TryGetValue((row, column), out XElement? cell))
+                if (!table.TryGetValue((firstRow + r, firstColumn + c), out XElement? cell))
                 {
                     labels.Add([""]);
                     continue;
@@ -438,13 +438,14 @@ internal static class OdtChartPreview
     /// </summary>
     private static double?[]? ReadRange(string? address, Dictionary<(int Row, int Column), XElement> table)
     {
-        if (Range(address) is not ((int row1, int column1), (int row2, int column2)))
+        if (ReadRangeBounds(address) is not (int firstRow, int firstColumn, int rows, int columns))
             return null;
-        var values = new List<double?>();
-        for (int row = row1; row <= row2; row++)
-            for (int column = column1; column <= column2; column++)
-                values.Add(table.TryGetValue((row, column), out XElement? cell) ? CellValue(cell) : null);
-        return [.. values];
+        var values = new double?[rows * columns];
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < columns; c++)
+                if (table.TryGetValue((firstRow + r, firstColumn + c), out XElement? cell))
+                    values[r * columns + c] = CellValue(cell);
+        return values;
     }
 
     private static double? CellValue(XElement cell)
@@ -455,8 +456,8 @@ internal static class OdtChartPreview
         return value;
     }
 
-    /// <summary>The first and last cell of a range address in the chart's own table; null for one this reader does not follow.</summary>
-    private static ((int Row, int Column) First, (int Row, int Column) Last)? Range(string? address)
+    /// <summary>The start and size of a bounded range in the chart's own table.</summary>
+    internal static (int Row, int Column, int Rows, int Columns)? ReadRangeBounds(string? address)
     {
         if (string.IsNullOrWhiteSpace(address) || address.Contains(' '))
             return null;
@@ -464,9 +465,10 @@ internal static class OdtChartPreview
         if (ends.Length is not (1 or 2) || Cell(ends[0]) is not (int row1, int column1))
             return null;
         (int row2, int column2) = ends.Length == 2 && Cell(ends[1]) is (int r, int c) ? (r, c) : (row1, column1);
-        if (row2 < row1 || column2 < column1 || (long)(row2 - row1 + 1) * (column2 - column1 + 1) > MaxCategories)
+        if (row2 < row1 || column2 < column1)
             return null;
-        return ((row1, column1), (row2, column2));
+        int rows = row2 - row1 + 1, columns = column2 - column1 + 1;
+        return (long)rows * columns <= MaxCategories ? (row1, column1, rows, columns) : null;
 
         static (int Row, int Column)? Cell(string text)
         {
@@ -501,10 +503,7 @@ internal static class OdtChartPreview
     }
 
     private static BColor? Color(string? value) =>
-        value is { Length: 7 } && value[0] == '#' &&
-        int.TryParse(value.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb)
-            ? BColor.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)
-            : null;
+        OdtUnits.TryParseColor(value, out BColor color) ? color : null;
 
     private static double? Number(string? value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) &&

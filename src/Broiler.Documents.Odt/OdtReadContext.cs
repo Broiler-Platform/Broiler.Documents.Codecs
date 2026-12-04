@@ -26,6 +26,7 @@ internal sealed record OdtReadContext(
     PageGeometry? Page = null)
 {
     public PageGeometry? ActivePage { get; set; } = Page;
+    public System.Threading.CancellationToken CancellationToken { get; init; }
     public double? FrameTextWidth { get; init; }
     /// <summary>True while reading the text of a text box or custom shape, whose own shapes would be lost.</summary>
     public bool InShapeText { get; init; }

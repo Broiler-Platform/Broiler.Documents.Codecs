@@ -146,7 +146,7 @@ internal static class SvmRasterizer
     private static bool SetsStateOnly(ushort type) =>
         type is 0 or (>= 128 and <= 141) or 144 or 145 or (>= 149 and <= 151);
 
-    public static byte[]? RenderPng(ReadOnlySpan<byte> data)
+    public static byte[]? RenderPng(ReadOnlySpan<byte> data, int maxDecodedBitmapBytes = EmfRasterizer.MaxDecodedBitmapBytes)
     {
         if (!IsSvm(data))
             return null;
@@ -188,6 +188,7 @@ internal static class SvmRasterizer
         ushort charSet = 0;
         var saved = new Stack<State>();
         var ops = new List<Op>();
+        var bitmapBudget = new EmfRasterizer.DibBudget(maxDecodedBitmapBytes);
         int totalPoints = 0;
 
         PointF Map(double x, double y) => new((float)(map.X(x) * sx), (float)(map.Y(y) * sy));
@@ -246,13 +247,33 @@ internal static class SvmRasterizer
             else if (stretchWidth > 0 && text.Length > 1)
             {
                 // Stretched text spreads its characters over the stated width.
-                double natural = BTextMeasurer.MeasureAdvance(text, style);
-                if (natural > 0)
+                // Measure each distinct BMP code unit once rather than measuring O(N^2) prefixes.
+                if (EmfRasterizer.IsPerCharacterText(text))
                 {
-                    double k = stretchWidth * alongScale / natural;
-                    offsets = new double[text.Length];
-                    for (int i = 1; i < offsets.Length; i++)
-                        offsets[i] = BTextMeasurer.MeasureAdvance(text[..i], style) * k;
+                    var charWidths = new Dictionary<char, double>(Math.Min(text.Length, 64));
+                    var charBuffer = new char[1];
+                    double totalAdvance = 0;
+                    var rawOffsets = new double[text.Length];
+                    for (int i = 0; i < text.Length; i++)
+                    {
+                        rawOffsets[i] = totalAdvance;
+                        char ch = text[i];
+                        if (!charWidths.TryGetValue(ch, out double w))
+                        {
+                            charBuffer[0] = ch;
+                            w = BTextMeasurer.MeasureAdvance(new string(charBuffer), style);
+                            charWidths[ch] = w;
+                        }
+                        totalAdvance += w;
+                    }
+
+                    if (totalAdvance > 0)
+                    {
+                        double k = stretchWidth * alongScale / totalAdvance;
+                        for (int i = 1; i < rawOffsets.Length; i++)
+                            rawOffsets[i] *= k;
+                        offsets = rawOffsets;
+                    }
                 }
             }
 
@@ -335,7 +356,7 @@ internal static class SvmRasterizer
         }
 
         int offset = 6 + 6 + headerLength;
-        for (uint action = 0; action < actionCount && action < MaxActions && offset + 8 <= data.Length; action++)
+        for (uint action = 0; action < actionCount && action < MaxActions && offset + 8 <= data.Length && !bitmapBudget.Exceeded; action++)
         {
             ushort type = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
             ushort version = BinaryPrimitives.ReadUInt16LittleEndian(data[(offset + 2)..]);
@@ -396,7 +417,7 @@ internal static class SvmRasterizer
                     ReadOnlySpan<byte> place = payload[^16..];
                     int x = BinaryPrimitives.ReadInt32LittleEndian(place), y = BinaryPrimitives.ReadInt32LittleEndian(place[4..]);
                     int w = BinaryPrimitives.ReadInt32LittleEndian(place[8..]), h = BinaryPrimitives.ReadInt32LittleEndian(place[12..]);
-                    if (w != 0 && h != 0 && ReadDib(payload[..^16], type == ActionBmpExScale) is EmfRasterizer.Dib dib)
+                    if (w != 0 && h != 0 && ReadDib(payload[..^16], type == ActionBmpExScale, bitmapBudget) is EmfRasterizer.Dib dib)
                     {
                         ops.Add(new Op([], BColor.Empty, 0, Blit: new EmfRasterizer.Blit(dib, Map(x, y), Map(x + w, y), Map(x, y + h),
                             0, 0, dib.Width, dib.Height, SourceAlpha: false, ConstantAlpha: 255)));
@@ -491,7 +512,7 @@ internal static class SvmRasterizer
             }
         }
 
-        if (ops.Count == 0)
+        if (ops.Count == 0 || bitmapBudget.Exceeded)
             return null;
 
         byte[] rgba = new byte[checked(pixelsWide * pixelsHigh * 4)];
@@ -547,28 +568,28 @@ internal static class SvmRasterizer
     /// and its transparency type, and is read only when it has none: a mask or
     /// alpha this does not apply would paint over what lies under it.
     /// </summary>
-    private static EmfRasterizer.Dib? ReadDib(ReadOnlySpan<byte> data, bool extended)
+    private static EmfRasterizer.Dib? ReadDib(ReadOnlySpan<byte> data, bool extended, EmfRasterizer.DibBudget budget)
     {
         if (data.Length < 54 || data[0] != (byte)'B' || data[1] != (byte)'M')
             return null;
         int bitsAt = BinaryPrimitives.ReadInt32LittleEndian(data[10..]);
         int headerSize = BinaryPrimitives.ReadInt32LittleEndian(data[14..]);
-        if (headerSize < 40 || bitsAt < 14 + headerSize || bitsAt > data.Length)
+        if (bitsAt < 54 || bitsAt > data.Length || headerSize < 40 || headerSize > bitsAt - 14)
             return null;
         byte[] info = data[14..bitsAt].ToArray();
         uint compression = BinaryPrimitives.ReadUInt32LittleEndian(info.AsSpan(16));
         int width = BinaryPrimitives.ReadInt32LittleEndian(info.AsSpan(4));
-        int height = Math.Abs(BinaryPrimitives.ReadInt32LittleEndian(info.AsSpan(8)));
+        long height = Math.Abs((long)BinaryPrimitives.ReadInt32LittleEndian(info.AsSpan(8)));
         int bitCount = BinaryPrimitives.ReadUInt16LittleEndian(info.AsSpan(14));
         long stride = ((long)width * bitCount + 31) / 32 * 4;
-        if (width <= 0 || height <= 0 || stride * height > MaxDibBytes)
+        if (width <= 0 || height <= 0 || stride <= 0 || height > MaxDibBytes / stride)
             return null;
 
         ReadOnlySpan<byte> bits;
         int end;
         if (compression == ZCompress)
         {
-            if (bitsAt + 12 > data.Length)
+            if (data.Length - bitsAt < 12)
                 return null;
             uint coded = BinaryPrimitives.ReadUInt32LittleEndian(data[bitsAt..]);
             uint uncoded = BinaryPrimitives.ReadUInt32LittleEndian(data[(bitsAt + 4)..]);
@@ -591,13 +612,13 @@ internal static class SvmRasterizer
         }
 
         // BitmapEx: 0x25091962, 0xACB20201, then TransparentType NONE (0).
-        if (extended && (end + 9 > data.Length ||
+        if (extended && (data.Length - end < 9 ||
                 BinaryPrimitives.ReadUInt32LittleEndian(data[end..]) != 0x25091962 ||
                 BinaryPrimitives.ReadUInt32LittleEndian(data[(end + 4)..]) != 0xACB20201 ||
                 data[end + 8] != 0))
             return null;
 
-        return EmfRasterizer.DecodeDib(info, bits);
+        return EmfRasterizer.DecodeDib(info, bits, budget);
     }
 
     private static byte[]? Inflate(ReadOnlySpan<byte> coded, int uncoded)
@@ -607,8 +628,7 @@ internal static class SvmRasterizer
             using var input = new MemoryStream(coded.ToArray(), writable: false);
             using var zlib = new ZLibStream(input, CompressionMode.Decompress);
             byte[] output = new byte[uncoded];
-            zlib.ReadAtLeast(output, uncoded, throwOnEndOfStream: false);
-            return output;
+            return zlib.ReadAtLeast(output, uncoded, throwOnEndOfStream: false) == uncoded ? output : null;
         }
         catch (InvalidDataException)
         {

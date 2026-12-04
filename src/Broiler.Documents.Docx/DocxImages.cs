@@ -1,3 +1,4 @@
+using Broiler.Documents.Packaging;
 using Broiler.Documents.Resources;
 using System;
 using System.Collections.Generic;
@@ -28,10 +29,13 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
     /// </summary>
     private const double MaxDisplayExtent = 20000.0;
     private readonly DocxDiagram.ReadState _diagrams = new();
-    private long _generatedImageBytes;
-    private long _chartBytes;
+    private GeneratedImageBudget _generatedBudget = new(limits);
+    private long _remainingMediaBytes = limits.MaxDocumentBytes;
+    private long _remainingPreviewXmlBytes = limits.MaxDocumentBytes;
+    private long _remainingControlBytes = limits.MaxDocumentBytes;
     private enum LoadResult { Success, Missing, Limit, Format }
     private readonly Dictionary<string, (MediaPart? Part, LoadResult Result)> _parts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DocxActiveX.Control?> _controls = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Puts a loaded picture through the caller's resource policy and, when it
@@ -61,15 +65,27 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
     public InlineImage? AdmitGeneratedImage(byte[] png, double width, double height, IDocxImageDiagnostics diagnostics,
         string? altText = null, string? name = null)
     {
-        if (png.LongLength > limits.MaxBinBytes || png.LongLength > limits.MaxDocumentBytes - _generatedImageBytes)
+        if (!_generatedBudget.TryReserve(png.LongLength))
             return null;
-        _generatedImageBytes += png.LongLength;
-        return Admit(new InlineImage(png, "image/png", width, height, altText, name), DocumentResourceDisposition.Embedded, diagnostics);
+        var resource = DocumentImageFormats.CreateEncodedResource(png, "image/png");
+        return Admit(new InlineImage(resource, default, width, height, altText, name), DocumentResourceDisposition.Embedded, diagnostics);
     }
 
     /// <summary>Reads an embedded diagram cache through the package's existing XML limits.</summary>
     public DocxDiagram.Cache? ReadDiagram(XElement references, XElement anchor, DocxRelationships relationships,
-        DocxDocumentBuilder builder, DocxTheme theme) => DocxDiagram.Load(archive, references, anchor, relationships, builder, theme, _diagrams);
+        DocxDocumentBuilder builder, DocxTheme theme) =>
+        DocxDiagram.Load(archive, references, anchor, relationships, builder, theme, _diagrams, TryReservePreviewXml);
+
+    private bool TryReservePreviewXml(long length)
+    {
+        if (length > _remainingPreviewXmlBytes)
+            return false;
+        _remainingPreviewXmlBytes -= length;
+        return true;
+    }
+
+    /// <summary>Diagram text has its own document-wide allowance, independent of body paragraphs.</summary>
+    public DocxParagraphBudget DiagramParagraphBudget { get; } = new(limits.MaxParagraphCount);
 
     /// <summary>How many pictures this read turned into inline images.</summary>
     public int ImageCount { get; private set; }
@@ -167,16 +183,20 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
                     if (id is not null && relationships.TryGet(id, out DocxRelationship? relationship) &&
                         relationship is { TargetModeExternal: false, Type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" } &&
                         DocxPackage.FindEntry(archive, relationship.Target) is { } part &&
-                        part.Length <= limits.MaxDocumentBytes - _chartBytes &&
                         diagnostics is DocxDocumentBuilder builder)
                     {
-                        _chartBytes += part.Length;
-                        XElement? root = DocxPackage.LoadEntryXml(part, limits, builder.Diagnostics, "docx.chart.xml")?.Root;
-                        if (root is not null && DocxChartPreview.Render(root, width, height, theme) is byte[] png)
+                        if (TryReservePreviewXml(part.Length))
                         {
-                            diagnostics.AddDiagnosticOnce("docx.chart.preview", "A chart was drawn from its cached values with simplified axes and styling.");
-                            return AdmitGeneratedImage(png, width, height, diagnostics, altText, name);
+                            XElement? root = DocxPackage.LoadEntryXml(part, Math.Min(part.Length, limits.MaxBinBytes),
+                                builder.Diagnostics, "docx.chart.xml")?.Root;
+                            if (root is not null && DocxChartPreview.Render(root, width, height, theme) is byte[] png)
+                            {
+                                diagnostics.AddDiagnosticOnce("docx.chart.preview", "A chart was drawn from its cached values with simplified axes and styling.");
+                                return AdmitGeneratedImage(png, width, height, diagnostics, altText, name);
+                            }
                         }
+                        else
+                            diagnostics.AddDiagnosticOnce("docx.chart.limit", "DOCX chart and diagram parts exceeded the cumulative XML byte allowance.");
                     }
                     diagnostics.AddDiagnosticOnce("docx.image.shape", "A DOCX chart had no supported embedded preview and retained its display size.");
                     return Admit(InlineImage.CreateMissingPayload(width, height, altText, name),
@@ -488,26 +508,60 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
     /// <c>activeX</c> part's class id and, through that part's relationships,
     /// the persisted compound file. Null for any other control or a broken chain.
     /// </summary>
-    public DocxActiveX.Control? ReadControl(XElement control, DocxRelationships relationships)
+    public DocxActiveX.Control? ReadControl(XElement control, DocxRelationships relationships, IDocxImageDiagnostics diagnostics)
     {
         string? id = (string?)control.Attribute(DocxNamespaces.Relationships + "id");
         if (id is null || !relationships.TryGet(id, out DocxRelationship? relationship) || relationship is null ||
-            relationship.TargetModeExternal || DocxPackage.FindEntry(archive, relationship.Target) is not ZipArchiveEntry entry)
+            relationship.TargetModeExternal)
+            return null;
+
+        if (!_controls.TryGetValue(relationship.Target, out DocxActiveX.Control? parsed))
+        {
+            parsed = ReadControlPart(relationship.Target, diagnostics);
+            _controls.Add(relationship.Target, parsed);
+        }
+        return parsed;
+    }
+
+    private DocxActiveX.Control? ReadControlPart(string target, IDocxImageDiagnostics diagnostics)
+    {
+        if (DocxPackage.FindEntry(archive, target) is not ZipArchiveEntry entry ||
+            !TryReserveControlPart(entry, diagnostics))
             return null;
 
         var ignored = new List<DocumentDiagnostic>();
-        XElement? root = DocxPackage.LoadEntryXml(entry, limits, ignored, "docx.control")?.Root;
+        XElement? root = DocxPackage.LoadEntryXml(entry, entry.Length, ignored, "docx.control")?.Root;
         string? binaryId = (string?)root?.Attribute(DocxNamespaces.Relationships + "id");
         if (root is null || binaryId is null)
             return null;
+
+        string relationshipsPath = DocxPackage.RelationshipsPartPath(target);
+        if (DocxPackage.FindEntry(archive, relationshipsPath) is not ZipArchiveEntry relationshipEntry ||
+            !TryReserveControlPart(relationshipEntry, diagnostics))
+            return null;
+
         XNamespace activeX = "http://schemas.microsoft.com/office/2006/activeX";
         DocxRelationships binaryRelationships = DocxPackage.ReadRelationships(archive,
-            DocxPackage.RelationshipsPartPath(relationship.Target), DocxPackage.BasePartDirectory(relationship.Target), limits, ignored);
+            relationshipsPath, DocxPackage.BasePartDirectory(target), limits, ignored, maxExpandedBytes: relationshipEntry.Length);
         if (!binaryRelationships.TryGet(binaryId, out DocxRelationship? binary) || binary is null || binary.TargetModeExternal ||
             DocxPackage.FindEntry(archive, binary.Target) is not ZipArchiveEntry binaryEntry ||
-            ReadEntryBytes(binaryEntry, limits.MaxBinBytes) is not byte[] bytes)
+            !TryReserveControlPart(binaryEntry, diagnostics) ||
+            DocumentPackage.ReadEntryBytes(binaryEntry, binaryEntry.Length) is not byte[] bytes)
             return null;
         return DocxActiveX.Read((string?)root.Attribute(activeX + "classid"), bytes);
+    }
+
+    private bool TryReserveControlPart(ZipArchiveEntry part, IDocxImageDiagnostics diagnostics)
+    {
+        long length = part.Length;
+        if (length > limits.MaxBinBytes || length > _remainingControlBytes)
+        {
+            diagnostics.AddDiagnosticOnce("docx.control.limit", "A DOCX ActiveX part exceeded its expanded byte allowance and was skipped.");
+            return false;
+        }
+
+        _remainingControlBytes -= length;
+        return true;
     }
 
     /// <summary>
@@ -539,31 +593,54 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
             return null;
         }
 
-        if (entry.Length > limits.MaxBinBytes)
+        long length = entry.Length;
+        if (length > limits.MaxBinBytes)
         {
             diagnostics.AddDiagnosticOnce("docx.image.limit", "A DOCX image part exceeded MaxBinBytes and was skipped.");
             result = LoadResult.Limit;
             return null;
         }
 
-        byte[]? data = ReadEntryBytes(entry, limits.MaxBinBytes);
+        if (length > _remainingMediaBytes)
+        {
+            diagnostics.AddDiagnosticOnce("docx.image.limit.total",
+                "DOCX media parts exceeded the cumulative expanded byte allowance. Affected pictures were skipped.");
+            result = LoadResult.Limit;
+            return null;
+        }
+
+        _remainingMediaBytes -= length;
+        byte[]? data = DocumentPackage.ReadEntryBytes(entry, length);
         if (data is null)
         {
-            diagnostics.AddDiagnosticOnce("docx.image.limit", "A DOCX image part exceeded MaxBinBytes and was skipped.");
+            diagnostics.AddDiagnosticOnce("docx.image.limit", "A DOCX image part exceeded its reserved size and was skipped.");
             result = LoadResult.Limit;
             return null;
         }
 
         string? contentType = DocumentImageFormats.ContentTypeForExtension(Path.GetExtension(partPath)) ?? DocumentImageFormats.ContentTypeForSignature(data);
-        if (contentType is null && EmfRasterizer.IsEmf(data) && EmfRasterizer.RenderPng(data) is byte[] png)
+        if (contentType is null)
         {
-            // An EMF is rasterized to the subset EmfRasterizer draws, as RTF does.
-            (data, contentType) = (png, "image/png");
-        }
-        else if (contentType is null && WmfRasterizer.IsWmf(data) && WmfRasterizer.RenderPng(data) is byte[] metafile)
-        {
-            // A WMF is drawn through the same subset, its records read as their EMF counterparts.
-            (data, contentType) = (metafile, "image/png");
+            byte[]? preview = null;
+            if (EmfRasterizer.IsEmf(data))
+                preview = EmfRasterizer.RenderPng(data);
+            else if (WmfRasterizer.IsWmf(data))
+                preview = WmfRasterizer.RenderPng(data);
+            else if (SvgRasterizer.IsSvg(data))
+                preview = SvgRasterizer.RenderPng(data);
+
+            if (preview is not null)
+            {
+                if (!_generatedBudget.TryReserve(preview.LongLength))
+                {
+                    diagnostics.AddDiagnosticOnce("docx.image.limit.preview",
+                        "A rasterized DOCX media preview exceeded the generated image allowance and was skipped.");
+                    result = LoadResult.Limit;
+                    return null;
+                }
+
+                (data, contentType) = (preview, "image/png");
+            }
         }
 
         if (contentType is null)
@@ -577,32 +654,6 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
 
         result = LoadResult.Success;
         return new MediaPart(data, contentType);
-    }
-
-    /// <summary>
-    /// Reads an entry with the limit applied to what actually decompresses, not
-    /// to the size its ZIP header claims — a compressed part can lie about its
-    /// length (ADR 0004).
-    /// </summary>
-    private static byte[]? ReadEntryBytes(ZipArchiveEntry entry, long maxBytes)
-    {
-        using Stream stream = entry.Open();
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        long total = 0;
-
-        while (true)
-        {
-            int read = stream.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                return buffer.ToArray();
-
-            total += read;
-            if (total > maxBytes)
-                return null;
-
-            buffer.Write(chunk, 0, read);
-        }
     }
 
     /// <summary>
@@ -647,57 +698,14 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
     /// </summary>
     private static (double Width, double Height) ReadVmlStyleExtent(string? style)
     {
-        if (string.IsNullOrWhiteSpace(style))
-            return (0, 0);
-
-        double width = 0;
-        double height = 0;
-        foreach (string declaration in style.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            int colon = declaration.IndexOf(':');
-            if (colon <= 0)
-                continue;
-
-            string property = declaration[..colon].Trim();
-            string value = declaration[(colon + 1)..].Trim();
-            if (property.Equals("width", StringComparison.OrdinalIgnoreCase))
-                width = CssLengthToPoints(value);
-            else if (property.Equals("height", StringComparison.OrdinalIgnoreCase))
-                height = CssLengthToPoints(value);
-        }
-
+        Dictionary<string, string> declarations = DocxVml.ReadStyle(style);
+        double width = declarations.TryGetValue("width", out string? w) && DocxVml.TryLength(w, out double wp) && wp > 0
+            ? Math.Min(wp, MaxDisplayExtent)
+            : 0;
+        double height = declarations.TryGetValue("height", out string? h) && DocxVml.TryLength(h, out double hp) && hp > 0
+            ? Math.Min(hp, MaxDisplayExtent)
+            : 0;
         return (width, height);
-    }
-
-    /// <summary>
-    /// Converts a VML CSS length to points. VML's own default unit is the point,
-    /// which is what a bare number means here.
-    /// </summary>
-    private static double CssLengthToPoints(string value)
-    {
-        int end = 0;
-        while (end < value.Length && (char.IsAsciiDigit(value[end]) || value[end] is '.' or '-' or '+'))
-            end++;
-
-        if (end == 0 ||
-            !double.TryParse(value[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ||
-            number <= 0)
-        {
-            return 0;
-        }
-
-        double points = value[end..].Trim().ToLowerInvariant() switch
-        {
-            "pt" or "" => number,
-            "in" => number * 72,
-            "cm" => number * 72 / 2.54,
-            "mm" => number * 72 / 25.4,
-            "pc" => number * 12,
-            "px" => number * 72 / 96,
-            _ => 0,
-        };
-
-        return Math.Min(points, MaxDisplayExtent);
     }
 
     /// <summary>

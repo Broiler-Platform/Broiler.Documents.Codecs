@@ -50,16 +50,19 @@ internal static class CsvTextDecoder
 
         if (explicitEncoding is not null)
         {
+            ReadOnlySpan<byte> explicitBytes = truncated && explicitEncoding.CodePage == 65001
+                ? WithoutIncompleteUtf8Tail(bytes)
+                : bytes;
             try
             {
-                return (explicitEncoding.GetString(bytes), explicitEncoding);
+                return (Strict(explicitEncoding).GetString(explicitBytes), explicitEncoding);
             }
             catch (DecoderFallbackException)
             {
                 diagnostics.Add(DocumentDiagnostic.Warning(
                     CsvDiagnosticCodes.EncodingInvalid,
                     "The input breaks the specified encoding; invalid sequences were replaced with U+FFFD."));
-                return (Lenient(explicitEncoding).GetString(bytes), explicitEncoding);
+                return (Lenient(explicitEncoding).GetString(explicitBytes), explicitEncoding);
             }
         }
 
@@ -109,6 +112,13 @@ internal static class CsvTextDecoder
         var lenient = (Encoding)encoding.Clone();
         lenient.DecoderFallback = new DecoderReplacementFallback(((char)0xFFFD).ToString());
         return lenient;
+    }
+
+    private static Encoding Strict(Encoding encoding)
+    {
+        var strict = (Encoding)encoding.Clone();
+        strict.DecoderFallback = DecoderFallback.ExceptionFallback;
+        return strict;
     }
 
     private static bool TryDecodeMarked(ReadOnlySpan<byte> bytes, List<DocumentDiagnostic> diagnostics, out string text, out Encoding encoding)

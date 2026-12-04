@@ -229,4 +229,56 @@ public sealed class DocxNoteTests
         Assert.Null(archive.GetEntry("word/footnotes.xml"));
         Assert.Null(archive.GetEntry("word/endnotes.xml"));
     }
+
+    [Fact]
+    public void Footnote_Tables_Scoped_Links_And_Note_Only_Lists_Round_Trip()
+    {
+        var noteParagraphs = new[]
+        {
+            RichTextParagraph.Plain("Lead"),
+            RichTextParagraph.Create("Cell link", InlineStyle.Default with { LinkHref = "https://note.example/" }),
+            RichTextParagraph.Plain("Cell two"),
+            RichTextParagraph.Create("Note item", InlineStyle.Default, ParagraphStyle.Default with { ListKind = ListKind.Bullet }),
+        };
+        var noteTable = new DocumentTable(
+            paragraphIndex: 1,
+            paragraphCount: 2,
+            rows:
+            [
+                new TableRow(
+                [
+                    new TableCell(1, 1, 0),
+                    new TableCell(2, 1, 1),
+                ]),
+            ],
+            columnWidths: [120, 120]);
+        var footnote = new DocumentNote(NoteKind.Footnote, noteParagraphs) { Tables = [noteTable] };
+
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Create("Body link", InlineStyle.Default with { LinkHref = "https://body.example/" })
+                .InsertText(9, DocumentNote.PlaceholderText, InlineStyle.Default with { Note = footnote }),
+        ]);
+
+        byte[] bytes = DocxDocumentCodec.WriteToArray(document);
+        using (var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
+        {
+            Assert.NotNull(archive.GetEntry("word/numbering.xml"));
+            ZipArchiveEntry? noteRels = archive.GetEntry("word/_rels/footnotes.xml.rels");
+            Assert.NotNull(noteRels);
+            using var reader = new StreamReader(noteRels.Open(), Encoding.UTF8);
+            string relsXml = reader.ReadToEnd();
+            Assert.Contains("https://note.example/", relsXml, StringComparison.Ordinal);
+            Assert.DoesNotContain("https://body.example/", relsXml, StringComparison.Ordinal);
+        }
+
+        using var stream = new MemoryStream(bytes, writable: false);
+        DocumentReadResult read = new DocxDocumentCodec().Read(stream);
+        DocumentNote readNote = Assert.Single(read.Document.Notes);
+        DocumentTable readTable = Assert.Single(readNote.Tables);
+        Assert.Equal(2, Assert.Single(readTable.Rows).Cells.Count);
+        Assert.Equal("Cell link", readNote.Paragraphs[readTable.Rows[0].Cells[0].ParagraphIndex].Text);
+        Assert.Equal("https://note.example/", readNote.Paragraphs[readTable.Rows[0].Cells[0].ParagraphIndex].StyleAt(0).LinkHref);
+        Assert.Equal(ListKind.Bullet, readNote.Paragraphs[^1].Style.ListKind);
+    }
 }

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 
 namespace Broiler.Documents.Csv;
 
@@ -23,10 +24,11 @@ namespace Broiler.Documents.Csv;
 /// text runs to the end, noted in <see cref="SawUnterminatedQuote"/>.
 /// </para>
 /// </remarks>
-internal sealed class CsvParser(string text, char delimiter)
+internal sealed class CsvParser(string text, char delimiter, CancellationToken cancellationToken = default)
 {
-    private readonly StringBuilder _field = new();
+    private StringBuilder? _field;
     private int _position;
+    private long _nextCancellationCheck;
 
     /// <summary>True once a quote has been read where the grammar does not allow one.</summary>
     public bool SawStrayQuote { get; private set; }
@@ -34,36 +36,52 @@ internal sealed class CsvParser(string text, char delimiter)
     /// <summary>True once a quoted field has run to the end of the text.</summary>
     public bool SawUnterminatedQuote { get; private set; }
 
-    /// <summary>The next record's fields, or null when the text is exhausted.</summary>
-    public List<string>? ReadRecord()
-    {
-        if (_position >= text.Length)
-            return null;
+    /// <summary>Counts the next record without allocating field strings.</summary>
+    public bool TryCountRecord(out int fieldCount, out bool hasText) =>
+        ScanRecord(fields: null, int.MaxValue, out fieldCount, out hasText);
 
+    /// <summary>The next record's fields, or null if its line breaks exceed the available paragraphs.</summary>
+    public List<string>? ReadRecord(int extraParagraphs)
+    {
         var fields = new List<string>();
+        return ScanRecord(fields, extraParagraphs, out _, out _) ? fields : null;
+    }
+
+    private bool ScanRecord(List<string>? fields, int extraParagraphs, out int fieldCount, out bool hasText)
+    {
+        fieldCount = 0;
+        hasText = false;
+        if (_position >= text.Length)
+            return false;
+
+        StringBuilder? field = fields is null ? null : _field ??= new StringBuilder();
         while (true)
         {
-            _field.Clear();
-            bool endOfRecord = ReadField();
-            fields.Add(_field.ToString());
+            CheckCancellation();
+            field?.Clear();
+            bool endOfRecord = ReadField(field, ref hasText, ref extraParagraphs);
+            if (extraParagraphs < 0)
+                return false;
+
+            fieldCount++;
+            fields?.Add(field!.ToString());
             if (endOfRecord)
-                return fields;
+                return true;
         }
     }
 
     /// <summary>
-    /// Reads one field into <see cref="_field"/>. Returns true when the field
-    /// ended its record - at a line break or the end of the text - and false
-    /// when a delimiter followed it.
+    /// Scans one field and optionally collects its text. Returns true when the field ends the record.
     /// </summary>
-    private bool ReadField()
+    private bool ReadField(StringBuilder? field, ref bool hasText, ref int extraParagraphs)
     {
         if (_position < text.Length && text[_position] == '"')
         {
             _position++;
-            if (!ReadQuoted())
+            if (!ReadQuoted(field, ref hasText, ref extraParagraphs))
             {
-                SawUnterminatedQuote = true;
+                if (extraParagraphs >= 0)
+                    SawUnterminatedQuote = true;
                 return true;
             }
 
@@ -71,24 +89,31 @@ internal sealed class CsvParser(string text, char delimiter)
                 SawStrayQuote = true;
         }
 
-        return ReadUnquoted();
+        return ReadUnquoted(field, ref hasText);
     }
 
-    /// <summary>Reads a quoted field's content up to its closing quote; false when the text ended first.</summary>
-    private bool ReadQuoted()
+    /// <summary>Reads a quoted field's content up to its closing quote.</summary>
+    private bool ReadQuoted(StringBuilder? field, ref bool hasText, ref int extraParagraphs)
     {
         while (_position < text.Length)
         {
+            CheckCancellation();
             char c = text[_position++];
             if (c != '"')
             {
-                _field.Append(c);
+                hasText = true;
+                if (field is not null && (c == '\n' || (c == '\r' && (_position == text.Length || text[_position] != '\n')))
+                    && --extraParagraphs < 0)
+                    return false;
+
+                field?.Append(c);
                 continue;
             }
 
             if (_position < text.Length && text[_position] == '"')
             {
-                _field.Append('"');
+                hasText = true;
+                field?.Append('"');
                 _position++;
                 continue;
             }
@@ -100,25 +125,15 @@ internal sealed class CsvParser(string text, char delimiter)
     }
 
     /// <summary>Reads unquoted text up to the delimiter, a line break, or the end.</summary>
-    private bool ReadUnquoted()
+    private bool ReadUnquoted(StringBuilder? field, ref bool hasText)
     {
         int start = _position;
         while (_position < text.Length)
         {
+            CheckCancellation();
             char c = text[_position];
-            if (c == delimiter)
-            {
-                _field.Append(text, start, _position - start);
-                _position++;
-                return false;
-            }
-
-            if (IsLineBreak(c))
-            {
-                _field.Append(text, start, _position - start);
-                ConsumeLineBreak();
-                return true;
-            }
+            if (c == delimiter || IsLineBreak(c))
+                break;
 
             if (c == '"')
                 SawStrayQuote = true;
@@ -126,8 +141,27 @@ internal sealed class CsvParser(string text, char delimiter)
             _position++;
         }
 
-        _field.Append(text, start, _position - start);
+        hasText |= _position != start;
+        field?.Append(text, start, _position - start);
+        if (_position == text.Length)
+            return true;
+        if (text[_position] == delimiter)
+        {
+            _position++;
+            return false;
+        }
+
+        ConsumeLineBreak();
         return true;
+    }
+
+    private void CheckCancellation()
+    {
+        if (_position >= _nextCancellationCheck)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _nextCancellationCheck = (long)_position + DelimitedTableBuilder.CancellationStride;
+        }
     }
 
     private void ConsumeLineBreak()

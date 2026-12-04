@@ -389,13 +389,18 @@ internal static class PdfReadingOrder
         // Items that continue one line are read as that line, and the line
         // keeps the position, and the block, of the item it started in.
         List<PdfTextFragment>? current = null;
+        PdfTextFrame? currentFrame = null;
+        LineEdge currentEnd = default;
         int currentOrder = 0;
         int currentBlock = -1;
         foreach ((int at, List<PdfTextFragment> group) in groups)
         {
-            if (current is not null && ContinuesLine(current, group))
+            PdfTextFrame? groupFrame = CommonFrame(group);
+            if (current is not null && groupFrame is { } frame && currentFrame == frame &&
+                ContinuesLine(currentEnd, group, frame))
             {
                 current.AddRange(group);
+                currentEnd = FindLineEnd(group, frame, currentEnd);
                 continue;
             }
 
@@ -403,6 +408,9 @@ internal static class PdfReadingOrder
                 AddKeyed(lines, BuildFramedLines(current, links), currentOrder, currentBlock);
 
             current = [.. group];
+            currentFrame = groupFrame;
+            if (groupFrame is { } newFrame)
+                currentEnd = FindLineEnd(group, newFrame, LineEdge.InFrame(group[0], newFrame));
             currentOrder = at;
             currentBlock = block?.Invoke(group[0]) ?? -1;
         }
@@ -449,50 +457,61 @@ internal static class PdfReadingOrder
     /// Only items that read the same way can share a line, and they are
     /// measured in the frame they read in.
     /// </remarks>
-    private static bool ContinuesLine(List<PdfTextFragment> current, List<PdfTextFragment> next)
+    private static PdfTextFrame? CommonFrame(List<PdfTextFragment> group)
     {
-        PdfTextFrame frame = FrameOf(next[0]);
-        foreach (PdfTextFragment fragment in current)
+        PdfTextFrame frame = FrameOf(group[0]);
+        foreach (PdfTextFragment fragment in group)
         {
             if (FrameOf(fragment) != frame)
-                return false;
+                return null;
         }
 
-        foreach (PdfTextFragment fragment in next)
-        {
-            if (FrameOf(fragment) != frame)
-                return false;
-        }
-
-        return frame == PdfTextFrame.Upright
-            ? ContinuesLineIn(current, next)
-            : ContinuesLineIn(current.ConvertAll(f => f.InFrame(frame)), next.ConvertAll(f => f.InFrame(frame)));
+        return frame;
     }
 
-    /// <summary><see cref="ContinuesLine"/>, for items measured in one frame.</summary>
-    private static bool ContinuesLineIn(List<PdfTextFragment> current, List<PdfTextFragment> next)
+    private readonly record struct LineEdge(double X, double Y, double EndX, double FontSize, double SpaceWidth)
     {
-        // Where the current item stopped: the right end of its lowest line.
-        PdfTextFragment last = current[0];
-        foreach (PdfTextFragment fragment in current)
+        public static LineEdge InFrame(PdfTextFragment fragment, PdfTextFrame frame)
         {
-            double tolerance = Math.Max(1.0, Math.Max(fragment.FontSize, last.FontSize) * 0.35);
-            if (fragment.Y < last.Y - tolerance ||
-                (Math.Abs(fragment.Y - last.Y) <= tolerance && fragment.EndX > last.EndX))
+            if (frame == PdfTextFrame.Upright)
+                return new(fragment.X, fragment.Y, fragment.EndX, fragment.FontSize, fragment.SpaceWidth);
+
+            (double x, double y) = fragment.Frame.ToPage(fragment.FrameX, fragment.FrameY);
+            double along = frame.Along(x, y);
+            return new(along, frame.Across(x, y), along + (fragment.FrameEndX - fragment.FrameX),
+                fragment.FontSize, fragment.SpaceWidth);
+        }
+    }
+
+    private static LineEdge FindLineEnd(List<PdfTextFragment> group, PdfTextFrame frame, LineEdge last)
+    {
+        // Continue the same scan as if the accumulated items formed one group.
+        foreach (PdfTextFragment fragment in group)
+        {
+            LineEdge edge = LineEdge.InFrame(fragment, frame);
+            double tolerance = Math.Max(1.0, Math.Max(edge.FontSize, last.FontSize) * 0.35);
+            if (edge.Y < last.Y - tolerance ||
+                (Math.Abs(edge.Y - last.Y) <= tolerance && edge.EndX > last.EndX))
             {
-                last = fragment;
+                last = edge;
             }
         }
 
+        return last;
+    }
+
+    private static bool ContinuesLine(LineEdge last, List<PdfTextFragment> next, PdfTextFrame frame)
+    {
         // Where the next one starts: the left end of its highest line.
-        PdfTextFragment first = next[0];
+        LineEdge first = LineEdge.InFrame(next[0], frame);
         foreach (PdfTextFragment fragment in next)
         {
-            double tolerance = Math.Max(1.0, Math.Max(fragment.FontSize, first.FontSize) * 0.35);
-            if (fragment.Y > first.Y + tolerance ||
-                (Math.Abs(fragment.Y - first.Y) <= tolerance && fragment.X < first.X))
+            LineEdge edge = LineEdge.InFrame(fragment, frame);
+            double tolerance = Math.Max(1.0, Math.Max(edge.FontSize, first.FontSize) * 0.35);
+            if (edge.Y > first.Y + tolerance ||
+                (Math.Abs(edge.Y - first.Y) <= tolerance && edge.X < first.X))
             {
-                first = fragment;
+                first = edge;
             }
         }
 
@@ -1021,15 +1040,28 @@ internal static class PdfReadingOrder
     private static List<PdfTextSpan> Merge(List<PdfTextSpan> spans)
     {
         var merged = new List<PdfTextSpan>(spans.Count);
-        foreach (PdfTextSpan span in spans)
+        StringBuilder? text = null;
+        for (int start = 0; start < spans.Count;)
         {
-            if (merged.Count > 0 && merged[^1].Style.Equals(span.Style))
+            PdfTextSpan first = spans[start];
+            int end = start + 1;
+            while (end < spans.Count && first.Style.Equals(spans[end].Style))
+                end++;
+
+            if (end == start + 1)
             {
-                merged[^1] = new PdfTextSpan(merged[^1].Text + span.Text, span.Style);
-                continue;
+                merged.Add(first);
+            }
+            else
+            {
+                text ??= new StringBuilder();
+                for (int i = start; i < end; i++)
+                    text.Append(spans[i].Text);
+                merged.Add(new PdfTextSpan(text.ToString(), spans[end - 1].Style));
+                text.Clear();
             }
 
-            merged.Add(span);
+            start = end;
         }
 
         return merged;
@@ -1037,15 +1069,17 @@ internal static class PdfReadingOrder
 
     private static InlineStyle StyleFor(PdfTextFragment fragment, IReadOnlyList<PdfLinkRegion> links)
     {
-        // A link covers part of the page, so a run measured in its own frame is
-        // looked for where it lies on the page.
         PdfTextFragment onPage = fragment.Source ?? fragment;
-        string? href = null;
-        double midX = (onPage.X + onPage.EndX) / 2;
-        foreach (PdfLinkRegion region in links)
+        string? href = onPage.LinkHref;
+        // A replacement may have a different length from its source glyphs.
+        // Treat it as a unit and retain its placement-based link attribution.
+        if (onPage.UsesActualText)
         {
-            if (region.Contains(midX, onPage.Y))
+            double midX = (onPage.X + onPage.EndX) / 2;
+            foreach (PdfLinkRegion region in links)
             {
+                if (!region.Contains(midX, onPage.Y))
+                    continue;
                 href = region.Href;
                 break;
             }

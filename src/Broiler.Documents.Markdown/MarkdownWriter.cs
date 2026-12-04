@@ -18,9 +18,14 @@ public static class MarkdownWriter
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(destination);
-        DocumentConversionContext resources = (options ?? DocumentWriteOptions.Default).Resources;
+        DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
+        DocumentConversionContext resources = writeOptions.Resources;
 
         var diagnostics = new List<DocumentDiagnostic>();
+        DocumentMetadataReport.Describe(
+            writeOptions.Metadata,
+            DocumentMetadataReport.StatedFields(writeOptions.Metadata),
+            diagnostics);
         if (document.Sections.Any(section => section.Hidden))
             diagnostics.Add(DocumentDiagnostic.Warning("markdown.section.hidden",
                 "Hidden section visibility was not written; its retained content is exported as visible paragraphs."));
@@ -278,7 +283,7 @@ public static class MarkdownWriter
             return EscapeText(text.Replace(InlineImage.PlaceholderText, string.Empty, StringComparison.Ordinal));
         }
 
-        string destination = "data:" + contentType + ";base64," + Convert.ToBase64String(data.Span);
+        string destination = DataUriParser.FormatBase64(contentType, data.Span);
         string alt = image.AltText.Replace("]", "\\]", StringComparison.Ordinal);
         var builder = new StringBuilder();
         foreach (char character in text)

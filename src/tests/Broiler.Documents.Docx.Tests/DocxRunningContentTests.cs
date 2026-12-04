@@ -41,7 +41,7 @@ public sealed class DocxRunningContentTests
         "</wps:wsp></a:graphicData></a:graphic></wp:anchor>" +
         "</w:drawing></w:r>";
 
-    private static DocumentReadResult Read(string sectPr, string? headerInnerXml = null, string? body = null)
+    private static DocumentReadResult Read(string sectPr, string? headerInnerXml = null, string? body = null, DocumentReadOptions? options = null)
     {
         // Null rather than a literal default: the body is block XML, and passing
         // bare text here silently produced a document with no paragraphs at all.
@@ -61,7 +61,7 @@ public sealed class DocxRunningContentTests
         using var stream = new MemoryStream(
             DocxTestPackage.FromBody(body + sectPr, parts),
             writable: false);
-        return new DocxDocumentCodec().Read(stream);
+        return new DocxDocumentCodec().Read(stream, options);
     }
 
     /// <summary>A package whose one default header holds <paramref name="headerInnerXml"/>.</summary>
@@ -83,6 +83,20 @@ public sealed class DocxRunningContentTests
         RunningContent running = result.Document.RunningContent;
         Assert.Equal("the letterhead", TextOf(running.Header(PageSelection.Default)));
         Assert.Equal("page one", TextOf(running.Footer(PageSelection.Default)));
+    }
+
+    [Fact]
+    public void The_Body_And_Header_Share_The_Paragraph_Allowance()
+    {
+        string header = DocxTestPackage.Paragraph("first") + DocxTestPackage.Paragraph("second");
+        var limited = Read(HeaderRef, header, options: new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 2)));
+        var admitted = Read(HeaderRef, header, options: new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 3)));
+
+        Assert.Equal("body", limited.Document.PlainText);
+        Assert.Equal("first", TextOf(limited.Document.RunningContent.Header(PageSelection.Default)));
+        Assert.Single(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.paragraphs");
+        Assert.Equal("first\nsecond", TextOf(admitted.Document.RunningContent.Header(PageSelection.Default)));
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.paragraphs");
     }
 
     [Fact]

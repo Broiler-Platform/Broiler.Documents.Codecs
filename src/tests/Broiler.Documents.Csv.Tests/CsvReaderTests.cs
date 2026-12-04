@@ -342,5 +342,33 @@ public sealed class CsvReaderTests
         Assert.True(result.Document.Tables[0].Rows[0].IsHeader);
     }
 
+    [Fact]
+    public void Run_Truncation_Preserves_Unicode_Scalar_Boundaries()
+    {
+        // "ab" + U+1F600 (2 UTF-16 code units at indices 2..3) + "cd"
+        DocumentReadResult result = Read("ab\U0001F600cd,ok\n", new CsvReadOptions(new DocumentLimits(maxRunLength: 3)));
+
+        string truncated = Grid(result.Document)[0][0];
+        Assert.Equal("ab", truncated);
+        Assert.True( truncated.EnumerateRunes().All(r => r.Value != 0xFFFD) );
+        Assert.Contains(CsvDiagnosticCodes.LimitRun, Codes(result.Diagnostics));
+    }
+
+    [Fact]
+    public void Paragraph_Limit_Preserves_Full_Column_Count_And_Stops_Multiline_Overflow()
+    {
+        string tallWithWiderTail = "a,b\nc,d,e\nf,g,h\n";
+        DocumentReadResult tallResult = Read(tallWithWiderTail, new CsvReadOptions(new DocumentLimits(maxParagraphCount: 3)));
+
+        Assert.Equal([["a", "b", ""]], Grid(tallResult.Document));
+        Assert.Contains(CsvDiagnosticCodes.LimitParagraphs, Codes(tallResult.Diagnostics));
+
+        string multilineOverflow = "a,b\n\"l1\nl2\nl3\",c\n";
+        DocumentReadResult multilineResult = Read(multilineOverflow, new CsvReadOptions(new DocumentLimits(maxParagraphCount: 4)));
+
+        Assert.Equal([["a", "b"]], Grid(multilineResult.Document));
+        Assert.Contains(CsvDiagnosticCodes.LimitParagraphs, Codes(multilineResult.Diagnostics));
+    }
+
     private sealed class OtherReadOptions : DocumentReadOptions;
 }

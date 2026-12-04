@@ -31,6 +31,23 @@ public sealed class OdtDocumentCodecProbeTests
     }
 
     [Fact]
+    public void Probe_Recognizes_The_Complete_Leading_Mimetype_Payload()
+    {
+        byte[] package = OdtTestPackage.FromBody(OdtTestPackage.Paragraph("x"));
+        byte[] mime = Encoding.ASCII.GetBytes(OdtTestPackage.TextMediaType);
+        int mimeStart = package.AsSpan().IndexOf(mime);
+        Assert.True(mimeStart >= 0);
+        int mimeEnd = mimeStart + mime.Length;
+
+        Assert.False(_codec.Probe(new DocumentProbeRequest(package.AsMemory(0, mimeEnd - 1))).IsMatch);
+        DocumentProbeResult result = _codec.Probe(new DocumentProbeRequest(package.AsMemory(0, mimeEnd)));
+
+        Assert.Equal(DocumentProbeConfidence.Certain, result.Confidence);
+        Assert.Equal(OdtTestPackage.TextMediaType, result.MimeType);
+        Assert.Equal((long)mimeEnd, result.BytesConsumed);
+    }
+
+    [Fact]
     public void A_Text_Template_Matches_Because_Its_Body_Is_The_Same()
     {
         byte[] package = OdtTestPackage.FromBody(

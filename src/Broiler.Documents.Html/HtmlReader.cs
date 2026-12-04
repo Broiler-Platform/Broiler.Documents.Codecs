@@ -89,6 +89,15 @@ internal static class HtmlReader
         foreach (HtmlParseDiagnostic diagnostic in parse.Diagnostics)
             diagnostics.Add(DocumentDiagnostic.Warning("html.parse", diagnostic.Message));
 
+        DomNode depthRoot = (DomNode?)parse.Document.DocumentElement ?? parse.Document;
+        if (ExceedsElementDepth(depthRoot, options.Limits.MaxGroupDepth))
+        {
+            diagnostics.Add(DocumentDiagnostic.Error(
+                "html.limit.depth",
+                "HTML element nesting exceeded MaxGroupDepth before document projection."));
+            return new DocumentReadResult(RichTextDocument.Empty, diagnostics, DocumentResultStatus.Rejected);
+        }
+
         // Gathered before the walk rather than after it, because the type rules
         // in it are a base for every element the walk touches. The page comes out
         // of the same text at the end: one collection of the style elements
@@ -104,10 +113,13 @@ internal static class HtmlReader
                 "only a bare element-name selector and the @page at-rule are read."));
         }
 
+        bool hasCustomPage = HtmlPage.TryRead(styleSheetText, PageGeometry.A4, out PageGeometry page);
+        PageGeometry effectivePage = hasCustomPage ? page : PageGeometry.A4;
         var resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
         var builder = new HtmlDocumentBuilder(options.Limits, diagnostics, resources)
         {
             ResolveImage = (options as HtmlReadOptions)?.ResolveImage,
+            EffectivePage = effectivePage,
         };
         DomNode root = parse.Document.Body is not null
             ? parse.Document.Body
@@ -125,7 +137,7 @@ internal static class HtmlReader
         RichTextDocument document = builder.Build();
         if (!running.IsEmpty)
             document = document.WithRunningContent(running);
-        if (HtmlPage.TryRead(styleSheetText, PageGeometry.A4, out PageGeometry page))
+        if (hasCustomPage)
             document = document.WithPageGeometry(page);
         BColor? canvas = PageBackground(parse.Document.DocumentElement, styleSheet)
             ?? PageBackground(parse.Document.Body, styleSheet);
@@ -137,6 +149,28 @@ internal static class HtmlReader
             document = document.WithPageBackground(ShapeFill.Solid(fill));
 
         return new DocumentReadResult(document, diagnostics, DocumentReadResult.StatusFrom(diagnostics), resources.Build());
+    }
+
+    private static bool ExceedsElementDepth(DomNode root, int limit)
+    {
+        var pending = new Stack<(DomNode Node, int ChildIndex)>();
+        pending.Push((root, 0));
+        while (pending.TryPop(out var frame))
+        {
+            if (frame.ChildIndex >= frame.Node.ChildNodes.Count)
+                continue;
+
+            pending.Push((frame.Node, frame.ChildIndex + 1));
+            if (frame.Node.ChildNodes[frame.ChildIndex] is not DomElement child)
+                continue;
+
+            // The head and body containers start at depth zero.
+            if (pending.Count - 1 > limit)
+                return true;
+            pending.Push((child, 0));
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -212,6 +246,7 @@ internal static class HtmlReader
             var partBuilder = new HtmlDocumentBuilder(builder.Limits, builder.Diagnostics, builder.Resources, builder.DiagnosticOnce)
             {
                 ResolveImage = builder.ResolveImage,
+                EffectivePage = builder.EffectivePage,
             };
             InlineStyle divInline = ApplyInlineElement(element, styleSheet, rootInline, builder.Diagnostics);
             ParagraphStyle divParagraph = ApplyParagraphElement(element, styleSheet, rootParagraph);
@@ -257,7 +292,8 @@ internal static class HtmlReader
     private static void ExtractFootnotes(DomNode root, HtmlDocumentBuilder builder, HtmlStyleSheet styleSheet)
     {
         var candidateLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        FindCandidateCitations(root, candidateLabels);
+        var linkedLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        FindCandidateCitations(root, candidateLabels, linkedLabels);
 
         // 1. Semantic containers: <section class="footnotes">, <aside class="footnote">, <div id="footnotes">
         var containers = new List<DomElement>();
@@ -265,41 +301,46 @@ internal static class HtmlReader
         foreach (DomElement container in containers)
         {
             builder.NodesToSkip.Add(container);
-            // Collect list items or paragraphs inside container
-            var items = new List<DomElement>();
+            var items = new List<(DomElement Element, bool FromOrderedList)>();
             foreach (DomNode child in container.ChildNodes)
             {
                 if (child is DomElement childEl)
                 {
-                    if (childEl.LocalName is "ol" or "ul")
+                    if (childEl.LocalName.Equals("ol", StringComparison.OrdinalIgnoreCase) ||
+                        childEl.LocalName.Equals("ul", StringComparison.OrdinalIgnoreCase))
                     {
+                        bool ordered = childEl.LocalName.Equals("ol", StringComparison.OrdinalIgnoreCase);
                         foreach (DomNode li in childEl.ChildNodes)
                         {
-                            if (li is DomElement liEl && liEl.LocalName == "li")
-                                items.Add(liEl);
+                            if (li is DomElement liEl && liEl.LocalName.Equals("li", StringComparison.OrdinalIgnoreCase))
+                                items.Add((liEl, ordered));
                         }
                     }
-                    else if (childEl.LocalName is "p" or "div")
+                    else if (childEl.LocalName.Equals("p", StringComparison.OrdinalIgnoreCase) ||
+                             childEl.LocalName.Equals("div", StringComparison.OrdinalIgnoreCase))
                     {
-                        items.Add(childEl);
+                        items.Add((childEl, false));
                     }
                 }
             }
 
             int index = 1;
-            foreach (DomElement item in items)
+            foreach ((DomElement item, bool fromOrderedList) in items)
             {
                 string? id = item.GetAttribute("id");
+                string indexText = index.ToString(CultureInfo.InvariantCulture);
                 string label = !string.IsNullOrEmpty(id) && id.StartsWith("fn", StringComparison.OrdinalIgnoreCase) && id.Length > 2
                     ? id[2..]
-                    : index.ToString(CultureInfo.InvariantCulture);
+                    : indexText;
+                bool isAuto = string.Equals(item.GetAttribute("data-note-auto"), "true", StringComparison.OrdinalIgnoreCase) ||
+                    (fromOrderedList && string.Equals(label, indexText, StringComparison.Ordinal));
                 index++;
 
                 IReadOnlyList<RichTextParagraph> paras = ReadNoteParagraphs(item, styleSheet, builder);
                 paras = StripLabelPrefix(paras, label);
                 if (paras.Count > 0)
                 {
-                    var docNote = new DocumentNote(NoteKind.Footnote, paras, label);
+                    var docNote = new DocumentNote(NoteKind.Footnote, paras, isAuto ? null : label);
                     builder.RegisterFootnote(label, docNote);
                     if (!string.IsNullOrEmpty(id))
                         builder.RegisterFootnote(id, docNote);
@@ -307,132 +348,176 @@ internal static class HtmlReader
             }
         }
 
-        // 2. Post-<hr> notes (as HtmlWriter formats them)
-        if (root.ChildNodes.Count > 0)
+        // 2. Post-<hr> notes (as HtmlWriter formats them, or an explicit trailing note block)
+        if (root.ChildNodes.Count > 0 && candidateLabels.Count > 0)
         {
-            int hrIndex = -1;
             var children = root.ChildNodes.ToList();
-            for (int i = 0; i < children.Count; i++)
+            int hrIndex = -1;
+            for (int i = children.Count - 1; i >= 0; i--)
             {
                 if (children[i] is DomElement el && el.LocalName.Equals("hr", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Check if subsequent paragraph matches candidate citation
-                    for (int j = i + 1; j < children.Count; j++)
+                    if (TryExtractPostHrNotes(children, i, candidateLabels, linkedLabels, styleSheet, builder))
                     {
-                        if (children[j] is DomElement nextEl && nextEl.LocalName.Equals("p", StringComparison.OrdinalIgnoreCase))
-                        {
-                            string text = GetInnerText(nextEl).TrimStart();
-                            foreach (string cand in candidateLabels)
-                            {
-                                if (text.StartsWith(cand + " ", StringComparison.Ordinal) ||
-                                    text.StartsWith(cand + ". ", StringComparison.Ordinal) ||
-                                    text.StartsWith(cand + ": ", StringComparison.Ordinal) ||
-                                    text.StartsWith("[" + cand + "] ", StringComparison.Ordinal))
-                                {
-                                    hrIndex = i;
-                                    break;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    if (hrIndex >= 0)
+                        hrIndex = i;
                         break;
+                    }
                 }
             }
-
             if (hrIndex >= 0)
-            {
                 builder.NodesToSkip.Add(children[hrIndex]);
-                string? currentLabel = null;
-                var currentElements = new List<DomElement>();
-
-                void FlushCurrent()
-                {
-                    if (currentLabel is not null && currentElements.Count > 0)
-                    {
-                        var noteParas = new List<RichTextParagraph>();
-                        foreach (DomElement elem in currentElements)
-                            noteParas.AddRange(ReadNoteParagraphs(elem, styleSheet, builder));
-
-                        IReadOnlyList<RichTextParagraph> cleaned = StripLabelPrefix(noteParas, currentLabel);
-                        if (cleaned.Count > 0)
-                        {
-                            var docNote = new DocumentNote(NoteKind.Footnote, cleaned, currentLabel);
-                            builder.RegisterFootnote(currentLabel, docNote);
-                        }
-                    }
-                    currentElements.Clear();
-                }
-
-                for (int i = hrIndex + 1; i < children.Count; i++)
-                {
-                    if (children[i] is DomElement el)
-                    {
-                        builder.NodesToSkip.Add(el);
-                        string text = GetInnerText(el).TrimStart();
-                        string? matchedLabel = null;
-                        foreach (string cand in candidateLabels)
-                        {
-                            if (text.StartsWith(cand + " ", StringComparison.Ordinal) ||
-                                text.StartsWith(cand + ". ", StringComparison.Ordinal) ||
-                                text.StartsWith(cand + ": ", StringComparison.Ordinal) ||
-                                text.StartsWith("[" + cand + "] ", StringComparison.Ordinal))
-                            {
-                                matchedLabel = cand;
-                                break;
-                            }
-                        }
-
-                        if (matchedLabel is not null)
-                        {
-                            FlushCurrent();
-                            currentLabel = matchedLabel;
-                            currentElements.Add(el);
-                        }
-                        else if (currentLabel is not null)
-                        {
-                            currentElements.Add(el);
-                        }
-                    }
-                }
-                FlushCurrent();
-            }
         }
     }
 
-    private static void FindCandidateCitations(DomNode node, HashSet<string> candidateLabels)
+    private static bool TryExtractPostHrNotes(
+        List<DomNode> children,
+        int hrIndex,
+        HashSet<string> candidateLabels,
+        HashSet<string> linkedLabels,
+        HtmlStyleSheet styleSheet,
+        HtmlDocumentBuilder builder)
+    {
+        var elementChildren = new List<DomElement>();
+        for (int i = hrIndex + 1; i < children.Count; i++)
+        {
+            if (children[i] is DomElement el)
+                elementChildren.Add(el);
+            else if (children[i] is DomText txt && !AllHtmlWhiteSpace(txt.Data))
+                return false;
+        }
+
+        if (elementChildren.Count == 0)
+            return false;
+
+        // Post-<hr> paragraphs: require every element after <hr> to be a <p> opening
+        // with a distinct candidate citation label (or a continuation paragraph emitted
+        // by HtmlWriter), and require either linked citations or a conventional first
+        // footnote mark ("1", "*", "†") so ordinary prose like
+        // "A<sup>2</sup> <hr> <p>2 Apples</p> <p>Conclusion</p>" is never swallowed.
+        var matched = new List<(DomElement First, string Label, List<DomElement> Elements)>(elementChildren.Count);
+        var seenLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (DomElement el in elementChildren)
+        {
+            if (!el.LocalName.Equals("p", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (matched.Count > 0 &&
+                string.Equals(el.GetAttribute("data-note-continuation"), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                matched[^1].Elements.Add(el);
+                continue;
+            }
+
+            string text = TrimStartHtmlWhiteSpace(GetInnerText(el));
+            string? matchedLabel = MatchNotePrefix(text, candidateLabels);
+            if (matchedLabel is null || !seenLabels.Add(matchedLabel))
+                return false;
+            matched.Add((el, matchedLabel, [el]));
+        }
+
+        if (matched.Count == 0)
+            return false;
+
+        string firstLabel = matched[0].Label;
+        bool startsConventionally = firstLabel is "1" or "*" or "\u2020" || linkedLabels.Contains(firstLabel);
+        if (!startsConventionally)
+            return false;
+
+        int nextAutoOrdinal = 1;
+        foreach ((DomElement firstEl, string label, List<DomElement> noteElements) in matched)
+        {
+            var rawParas = new List<RichTextParagraph>(noteElements.Count);
+            foreach (DomElement noteEl in noteElements)
+            {
+                builder.NodesToSkip.Add(noteEl);
+                rawParas.AddRange(ReadNoteParagraphs(noteEl, styleSheet, builder));
+            }
+
+            bool explicitCustom = string.Equals(firstEl.GetAttribute("data-note-custom"), "true", StringComparison.OrdinalIgnoreCase);
+            bool isAuto = !explicitCustom &&
+                string.Equals(label, nextAutoOrdinal.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            if (isAuto)
+                nextAutoOrdinal++;
+
+            IReadOnlyList<RichTextParagraph> noteParas = StripLabelPrefix(rawParas, label);
+            if (noteParas.Count > 0)
+                builder.RegisterFootnote(label, new DocumentNote(NoteKind.Footnote, noteParas, isAuto ? null : label));
+        }
+
+        return true;
+    }
+
+    private static string? MatchNotePrefix(string text, HashSet<string> candidateLabels)
+    {
+        string? best = null;
+        foreach (string cand in candidateLabels)
+        {
+            if (text.StartsWith(cand + " ", StringComparison.Ordinal) ||
+                text.StartsWith(cand + ". ", StringComparison.Ordinal) ||
+                text.StartsWith(cand + ": ", StringComparison.Ordinal) ||
+                text.StartsWith("[" + cand + "] ", StringComparison.Ordinal))
+            {
+                if (best is null || cand.Length > best.Length)
+                    best = cand;
+            }
+        }
+        return best;
+    }
+
+    private static void FindCandidateCitations(DomNode node, HashSet<string> candidateLabels, HashSet<string> linkedLabels)
     {
         if (node is DomElement el)
         {
             string tag = el.LocalName;
-            if (tag.Equals("sup", StringComparison.OrdinalIgnoreCase) ||
-                (tag.Equals("a", StringComparison.OrdinalIgnoreCase) &&
-                 (el.GetAttribute("class")?.Contains("footnote", StringComparison.OrdinalIgnoreCase) == true ||
-                  el.GetAttribute("href")?.StartsWith("#fn", StringComparison.OrdinalIgnoreCase) == true)))
+            bool isExplicitFootnoteAnchor = tag.Equals("a", StringComparison.OrdinalIgnoreCase) &&
+                (HasFootnoteReferenceClass(el.GetAttribute("class")) ||
+                 el.GetAttribute("href")?.StartsWith("#fn", StringComparison.OrdinalIgnoreCase) == true);
+            if (tag.Equals("sup", StringComparison.OrdinalIgnoreCase) || isExplicitFootnoteAnchor)
             {
                 string text = GetInnerText(el).Trim().Trim('[', ']');
                 if (!string.IsNullOrEmpty(text))
+                {
                     candidateLabels.Add(text);
+                    if (isExplicitFootnoteAnchor || el.ChildNodes.OfType<DomElement>().Any(c =>
+                        c.LocalName.Equals("a", StringComparison.OrdinalIgnoreCase) &&
+                        (HasFootnoteReferenceClass(c.GetAttribute("class")) ||
+                         c.GetAttribute("href")?.StartsWith("#fn", StringComparison.OrdinalIgnoreCase) == true)))
+                    {
+                        linkedLabels.Add(text);
+                    }
+                }
                 string? href = el.GetAttribute("href");
-                if (href?.StartsWith("#", StringComparison.Ordinal) == true)
+                if (href?.StartsWith("#", StringComparison.Ordinal) == true && href.Length > 1)
+                {
                     candidateLabels.Add(href[1..]);
+                    linkedLabels.Add(href[1..]);
+                }
             }
         }
 
         foreach (DomNode child in node.ChildNodes)
-            FindCandidateCitations(child, candidateLabels);
+            FindCandidateCitations(child, candidateLabels, linkedLabels);
+    }
+
+    private static bool HasFootnoteReferenceClass(string? classAttr)
+    {
+        if (string.IsNullOrWhiteSpace(classAttr))
+            return false;
+        foreach (string token in classAttr.Split([' ', '\t', '\r', '\n', '\f'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals("footnote-ref", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("footnote-link", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("noteref", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static void FindFootnoteContainers(DomNode node, List<DomElement> containers)
     {
         if (node is DomElement el)
         {
-            string? cls = el.GetAttribute("class");
-            string? id = el.GetAttribute("id");
-            if (cls?.Contains("footnotes", StringComparison.OrdinalIgnoreCase) == true ||
-                cls?.Contains("footnote", StringComparison.OrdinalIgnoreCase) == true ||
-                id?.Equals("footnotes", StringComparison.OrdinalIgnoreCase) == true)
+            if (IsFootnoteContainerElement(el))
             {
                 containers.Add(el);
                 return;
@@ -443,12 +528,46 @@ internal static class HtmlReader
             FindFootnoteContainers(child, containers);
     }
 
+    private static bool IsFootnoteContainerElement(DomElement el)
+    {
+        if (el.LocalName is not ("section" or "aside" or "div" or "footer" or "ol" or "ul") &&
+            !el.LocalName.Equals("section", StringComparison.OrdinalIgnoreCase) &&
+            !el.LocalName.Equals("aside", StringComparison.OrdinalIgnoreCase) &&
+            !el.LocalName.Equals("div", StringComparison.OrdinalIgnoreCase) &&
+            !el.LocalName.Equals("footer", StringComparison.OrdinalIgnoreCase) &&
+            !el.LocalName.Equals("ol", StringComparison.OrdinalIgnoreCase) &&
+            !el.LocalName.Equals("ul", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string? id = el.GetAttribute("id");
+        if (string.Equals(id, "footnotes", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(id, "footnote-list", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string? cls = el.GetAttribute("class");
+        if (string.IsNullOrWhiteSpace(cls))
+            return false;
+
+        foreach (string token in cls.Split([' ', '\t', '\r', '\n', '\f'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals("footnotes", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("footnote", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("endnotes", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
     private static IReadOnlyList<RichTextParagraph> ReadNoteParagraphs(
         DomElement element, HtmlStyleSheet styleSheet, HtmlDocumentBuilder builder)
     {
         var noteBuilder = new HtmlDocumentBuilder(builder.Limits, builder.Diagnostics, builder.Resources, builder.DiagnosticOnce)
         {
             ResolveImage = builder.ResolveImage,
+            EffectivePage = builder.EffectivePage,
         };
         ReadChildren(element, noteBuilder, styleSheet, InlineStyle.Default, ParagraphStyle.Default, preserveWhitespace: false);
         RichTextDocument doc = noteBuilder.Build();
@@ -1261,7 +1380,7 @@ internal static class HtmlReader
             // still takes that room on the page: LibreOffice draws the linked
             // file there, and leaving nothing put the rest of the page out of
             // place (issue #218). One that states no size has no box to keep.
-            TryParseImageDimensions(element, styleSheet, out double? statedWidth, out double? statedHeight);
+            TryParseImageDimensions(element, styleSheet, builder.EffectivePage, out double? statedWidth, out double? statedHeight);
             if (statedWidth is null && statedHeight is null)
                 return;
 
@@ -1275,7 +1394,9 @@ internal static class HtmlReader
             return;
         }
 
-        if (embedded && !DataUriParser.TryParse(src, out mediaType, out data, out _))
+        bool exceedsEmbeddedLimit = false;
+        if (embedded && !DataUriParser.TryParse(src, builder.Limits.MaxBinBytes, out mediaType, out data, out exceedsEmbeddedLimit)
+            && !exceedsEmbeddedLimit)
         {
             builder.Diagnostics.Add(DocumentDiagnostic.Warning(
                 "html.image.malformed",
@@ -1283,7 +1404,7 @@ internal static class HtmlReader
             return;
         }
 
-        if (data.Length > builder.Limits.MaxBinBytes)
+        if (exceedsEmbeddedLimit || data.Length > builder.Limits.MaxBinBytes)
         {
             builder.AddDiagnosticOnce(
                 "html.image.limit",
@@ -1295,7 +1416,7 @@ internal static class HtmlReader
         string? title = element.GetAttribute("title");
         string name = !string.IsNullOrWhiteSpace(title) ? title : (!string.IsNullOrWhiteSpace(alt) ? alt : "image");
 
-        TryParseImageDimensions(element, styleSheet, out double? width, out double? height);
+        TryParseImageDimensions(element, styleSheet, builder.EffectivePage, out double? width, out double? height);
 
         // A size given as a share of the page leaves the other side at the
         // picture's own size rather than in proportion: LibreOffice draws
@@ -1304,7 +1425,7 @@ internal static class HtmlReader
         // pixels alone keeps the picture's shape (tdf142781.html).
         if (((IsPercentage(element, styleSheet, "width") && height is null) ||
              (IsPercentage(element, styleSheet, "height") && width is null)) &&
-            HtmlImagePixels.Read(data.Span) is (int pixelsWide, int pixelsHigh))
+            DocumentImageFormats.ReadPixelDimensions(data.Span) is (int pixelsWide, int pixelsHigh))
         {
             width ??= pixelsWide * 72.0 / 96.0;
             height ??= pixelsHigh * 72.0 / 96.0;
@@ -1313,7 +1434,7 @@ internal static class HtmlReader
         BImageResource resource;
         try
         {
-            resource = BImageResource.FromEncoded(data, mediaType!);
+            resource = DocumentImageFormats.CreateEncodedResource(data, mediaType!);
         }
         catch (Exception ex)
         {
@@ -1345,6 +1466,7 @@ internal static class HtmlReader
     private static void TryParseImageDimensions(
         DomElement element,
         HtmlStyleSheet styleSheet,
+        PageGeometry page,
         out double? width,
         out double? height)
     {
@@ -1354,8 +1476,8 @@ internal static class HtmlReader
         string? attrWidth = element.GetAttribute("width");
         string? attrHeight = element.GetAttribute("height");
 
-        TryParseDimension(attrWidth, cssWidth, out width, PercentBase(PageGeometry.A4, horizontal: true));
-        TryParseDimension(attrHeight, cssHeight, out height, PercentBase(PageGeometry.A4, horizontal: false));
+        TryParseDimension(attrWidth, cssWidth, out width, PercentBase(page, horizontal: true));
+        TryParseDimension(attrHeight, cssHeight, out height, PercentBase(page, horizontal: false));
     }
 
     /// <summary>Whether the image's <paramref name="property"/> is a percentage, as CSS or as an attribute.</summary>
@@ -1367,7 +1489,7 @@ internal static class HtmlReader
     }
 
     /// <summary>
-    /// What a percentage size is a share of: the text area of the default page,
+    /// What a percentage size is a share of: the text area of the resolved page,
     /// which is the containing block an image directly in the body has.
     /// </summary>
     private static double PercentBase(PageGeometry page, bool horizontal) => horizontal
@@ -1415,6 +1537,24 @@ internal static class HtmlReader
         return false;
     }
 
+    private static bool AllHtmlWhiteSpace(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] is not (' ' or '\t' or '\n' or '\r' or '\f'))
+                return false;
+        }
+        return true;
+    }
+
+    private static string TrimStartHtmlWhiteSpace(string text)
+    {
+        int i = 0;
+        while (i < text.Length && text[i] is ' ' or '\t' or '\n' or '\r' or '\f')
+            i++;
+        return i == 0 ? text : text[i..];
+    }
+
     private sealed class HtmlDocumentBuilder(
         DocumentLimits limits,
         List<DocumentDiagnostic> diagnostics,
@@ -1424,6 +1564,7 @@ internal static class HtmlReader
         public DocumentLimits Limits => limits;
         public DocumentConversionContextBuilder Resources => resources;
         public Func<string, ReadOnlyMemory<byte>?>? ResolveImage { get; init; }
+        public PageGeometry EffectivePage { get; init; } = PageGeometry.A4;
         public HashSet<DomNode> NodesToSkip { get; } = [];
         public Dictionary<string, DocumentNote> Footnotes { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -1469,35 +1610,21 @@ internal static class HtmlReader
 
         public void AppendText(string text, InlineStyle style, bool preserveWhitespace, ParagraphStyle paragraphStyle)
         {
-            // DOM text already has its HTML character references decoded.
-            //
-            // A NUL is not text. The tree builder ignores one in body content,
-            // so a document's DOM never holds it there; this parser keeps it,
-            // and the renderer drew it as a missing glyph in the middle of a
-            // word. Where the standard turns a NUL into U+FFFD instead - &#0;,
-            // and inside a textarea - it is dropped here too, because by the
-            // time the text arrives the two cases look the same.
             text = text.Replace("\0", string.Empty, StringComparison.Ordinal);
             string normalized = NormalizeText(text, preserveWhitespace);
             if (normalized.Length == 0)
                 return;
 
-            if (!_paragraphOpen && string.IsNullOrWhiteSpace(normalized))
+            if (!_paragraphOpen && AllHtmlWhiteSpace(normalized))
                 return;
 
-            // Both trims are the collapsing rule, so both stop applying when the
-            // element has asked for the text verbatim: CSS `pre`, `pre-wrap` and
-            // `break-spaces` all keep white space at the start of a line, and a
-            // reader that trimmed anyway would drop what the declaration was
-            // written to protect. Without this, a paragraph the writer had
-            // correctly marked still lost its leading space.
             if (!preserveWhitespace)
             {
                 if (_segments.Count == 0)
-                    normalized = normalized.TrimStart();
+                    normalized = TrimStartHtmlWhiteSpace(normalized);
                 else if (EndsWithWhitespace(_segments[^1].Text) && normalized.Length > 0 &&
-                         char.IsWhiteSpace(normalized[0]))
-                    normalized = normalized.TrimStart();
+                         IsHtmlWhiteSpace(normalized[0]))
+                    normalized = TrimStartHtmlWhiteSpace(normalized);
             }
 
             if (normalized.Length == 0)
@@ -1505,9 +1632,12 @@ internal static class HtmlReader
 
             if (normalized.Length > limits.MaxRunLength)
             {
-                normalized = normalized[..limits.MaxRunLength];
+                normalized = TruncateScalarSafe(normalized, limits.MaxRunLength);
                 AddDiagnosticOnce("html.limit.run", "An HTML text run exceeded MaxRunLength and was truncated.");
             }
+
+            if (normalized.Length == 0)
+                return;
 
             EnsureParagraph(paragraphStyle);
             AddSegment(normalized, style);
@@ -1596,6 +1726,19 @@ internal static class HtmlReader
             if (!style.IsNote && !style.IsImage && _segments.Count > 0 && _segments[^1].Style.Equals(style))
             {
                 Segment previous = _segments[^1];
+                int remaining = limits.MaxRunLength - previous.Text.Length;
+                if (remaining <= 0)
+                {
+                    AddDiagnosticOnce("html.limit.run", "An HTML text run exceeded MaxRunLength and was truncated.");
+                    return;
+                }
+                if (text.Length > remaining)
+                {
+                    text = TruncateScalarSafe(text, remaining);
+                    AddDiagnosticOnce("html.limit.run", "An HTML text run exceeded MaxRunLength and was truncated.");
+                    if (text.Length == 0)
+                        return;
+                }
                 _segments[^1] = new Segment(previous.Text + text, style);
                 return;
             }
@@ -1603,8 +1746,18 @@ internal static class HtmlReader
             _segments.Add(new Segment(text, style));
         }
 
+        private static string TruncateScalarSafe(string text, int maxChars)
+        {
+            if (text.Length <= maxChars)
+                return text;
+            int cut = maxChars;
+            if (cut > 0 && char.IsHighSurrogate(text[cut - 1]) && cut < text.Length && char.IsLowSurrogate(text[cut]))
+                cut--;
+            return text[..cut];
+        }
+
         private static bool EndsWithWhitespace(string text) =>
-            text.Length > 0 && char.IsWhiteSpace(text[^1]);
+            text.Length > 0 && IsHtmlWhiteSpace(text[^1]);
 
         /// <summary>
         /// The white space HTML collapses, which is not the white space Unicode

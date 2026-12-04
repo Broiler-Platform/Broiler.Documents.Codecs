@@ -37,6 +37,21 @@ public sealed class DocxSectionShapePlacementTests
     }
 
     [Fact]
+    public void A_Section_In_A_Nested_Choice_Keeps_Its_Own_Margin()
+    {
+        string first = "<w:customXml><mc:AlternateContent><mc:Choice Requires='w'>" +
+            PageShape("0pt") + Section(2000, "nextPage", inParagraph: true) +
+            "</mc:Choice><mc:Fallback>" + Section(5000, "nextPage", inParagraph: true) +
+            "</mc:Fallback></mc:AlternateContent></w:customXml>";
+
+        var result = DocxTestPackage.ReadBody(first + DocxTestPackage.Paragraph("last") +
+            Section(400, "nextPage", inParagraph: false));
+
+        Assert.Equal(-100, Assert.Single(result.Document.Shapes).OffsetX, 3);
+        Assert.Contains("last", result.Document.PlainText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_Continuous_Section_Measures_From_The_Page_It_Follows_On()
     {
         // The continuous section states 50 pt, but it is laid out in the page

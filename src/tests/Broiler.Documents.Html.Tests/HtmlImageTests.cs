@@ -27,6 +27,39 @@ public sealed class HtmlImageTests
     private static string SamplePngDataUri =>
         "data:image/png;base64," + Convert.ToBase64String(SamplePng);
 
+    [Theory]
+    [InlineData("data:IMAGE/PNG; base64, Q Q = \t=", "41")]
+    [InlineData("data:image/png,%41%00B", "410042")]
+    [InlineData("data:image/png,%E2%98%83", "E29883")]
+    [InlineData("data:image/png,☃", "E29883")]
+    [InlineData("data:image/png,%89PNG%0D%0A%1A%0A%FF%FE", "89504E470D0A1A0AFFFE")]
+    public void Data_Resources_Use_The_Exact_Decoded_Byte_Allowance(string uri, string hex)
+    {
+        byte[] expected = Convert.FromHexString(hex);
+        Assert.True(DataUriParser.TryParse(uri, expected.Length, out string type, out ReadOnlyMemory<byte> data, out bool exceeded));
+        Assert.False(exceeded);
+        Assert.Equal("image/png", type);
+        Assert.Equal(expected, data.ToArray());
+
+        Assert.False(DataUriParser.TryParse(uri, expected.Length - 1, out _, out data, out exceeded));
+        Assert.True(exceeded);
+        Assert.True(data.IsEmpty);
+    }
+
+    [Fact]
+    public void Percent_Encoded_Binary_Png_Data_Uri_Decodes_Raw_Octets_Without_Utf8_Corruption()
+    {
+        var sb = new StringBuilder("data:image/png,");
+        foreach (byte b in SamplePng)
+            sb.Append('%').Append(b.ToString("X2"));
+
+        DocumentReadResult result = ReadResult($"<p><img src=\"{sb}\" alt=\"pct\"></p>");
+        InlineImage? image = Assert.Single(result.Document.Paragraphs).StyleAt(0).Image;
+        Assert.NotNull(image);
+        Assert.Equal("image/png", image.ContentType);
+        Assert.Equal(SamplePng, image.Data.ToArray());
+    }
+
     private static DocumentReadResult ReadResult(string html, DocumentReadOptions? options = null)
     {
         var codec = new HtmlDocumentCodec();
@@ -206,5 +239,72 @@ public sealed class HtmlImageTests
         Assert.Equal(25.0, readImage.Height);
         Assert.Equal("roundtrip logo", readImage.AltText);
         Assert.Equal(SamplePng, readImage.Data.ToArray());
+        Assert.True(readImage.Resource.PixelWidth > 0);
+        Assert.True(readImage.Resource.PixelHeight > 0);
     }
+
+    [Fact]
+    public void Codec_Rejects_Foreign_Options_And_Reports_Dropped_Metadata()
+    {
+        var codec = new HtmlDocumentCodec();
+        using var input = new MemoryStream("<p>Hello</p>"u8.ToArray());
+        DocumentReadResult badRead = codec.Read(input, new ForeignReadOptions());
+        Assert.Equal(DocumentResultStatus.Rejected, badRead.Status);
+        Assert.Contains(badRead.Diagnostics, d => d.Code == DocumentDiagnosticCodes.OptionsInvalid);
+
+        RichTextDocument doc = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("Hello")]);
+        using var output = new MemoryStream();
+        DocumentWriteResult badWrite = codec.Write(doc, output, new ForeignWriteOptions());
+        Assert.Equal(DocumentResultStatus.Rejected, badWrite.Status);
+        Assert.Contains(badWrite.Diagnostics, d => d.Code == DocumentDiagnosticCodes.OptionsInvalid);
+
+        DocumentWriteResult metaWrite = codec.Write(
+            doc,
+            output,
+            new DocumentWriteOptions(metadata: new DocumentMetadata(title: "Report")));
+        Assert.Contains(metaWrite.Diagnostics, d => d.Code == DocumentDiagnosticCodes.MetadataDropped);
+    }
+
+    [Fact]
+    public void Automatic_And_Single_Axis_Image_Dimensions_Round_Trip_And_Percent_Uses_Custom_Page()
+    {
+        var builder = new DocumentConversionContextBuilder(DocumentResourcePolicy.AllowOwnDocuments);
+        InlineImage autoImg = builder.AdmitImage(
+            new InlineImage(SamplePng, "image/png", 0, 0, "auto"),
+            DocumentResourceProvenance.CallerSupplied,
+            DocumentResourceDisposition.Embedded);
+        InlineImage widthOnlyImg = builder.AdmitImage(
+            new InlineImage(SamplePng, "image/png", 45, 0, "width-only"),
+            DocumentResourceProvenance.CallerSupplied,
+            DocumentResourceDisposition.Embedded);
+
+        RichTextDocument doc = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Create(InlineImage.PlaceholderText, InlineStyle.Default with { Image = autoImg }),
+            RichTextParagraph.Create(InlineImage.PlaceholderText, InlineStyle.Default with { Image = widthOnlyImg }),
+        ]);
+
+        using var stream = new MemoryStream();
+        new HtmlDocumentCodec().Write(doc, stream, new DocumentWriteOptions(resources: builder.Build()));
+        string html = Encoding.UTF8.GetString(stream.ToArray());
+        Assert.DoesNotContain("alt=\"auto\" style=", html, StringComparison.Ordinal);
+
+        DocumentReadResult readBack = ReadResult(html);
+        InlineImage? readAuto = readBack.Document.Paragraphs[0].StyleAt(0).Image;
+        InlineImage? readWidthOnly = readBack.Document.Paragraphs[1].StyleAt(0).Image;
+        Assert.NotNull(readAuto);
+        Assert.Null(readAuto.Width);
+        Assert.Null(readAuto.Height);
+        Assert.NotNull(readWidthOnly);
+        Assert.Equal(45.0, readWidthOnly.Width);
+        Assert.Null(readWidthOnly.Height);
+
+        DocumentReadResult customPage = ReadResult(
+            $"<style>@page {{ size: 500pt 700pt; margin: 50pt; }}</style><p><img src=\"{SamplePngDataUri}\" width=\"50%\"></p>");
+        InlineImage? pctImage = customPage.Document.Paragraphs[0].StyleAt(0).Image;
+        Assert.NotNull(pctImage);
+        Assert.Equal(200.0, pctImage.Width!.Value, 3);
+    }
+
+    private sealed class ForeignReadOptions : DocumentReadOptions;
+    private sealed class ForeignWriteOptions : DocumentWriteOptions;
 }

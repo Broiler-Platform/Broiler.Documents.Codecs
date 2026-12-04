@@ -37,31 +37,15 @@ public sealed class CsvDocumentCodec : DocumentCodec
 
     public override bool CanWrite => true;
 
-    public override DocumentProbeResult Probe(DocumentProbeRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        DocumentSourceHints hints = request.Hints;
-        bool hinted = Descriptor.MatchesExtension(GetExtension(hints.FileName)) ||
-            Descriptor.MatchesMimeType(WithoutParameters(hints.MimeType));
-        if (!hinted)
-            return DocumentProbeResult.NoMatch();
-
-        if (PrefixText(request.Prefix.Span) is not string text)
-            return DocumentProbeResult.NoMatch("Named as CSV, but the content is not text.");
-
-        return CsvSniffer.LooksTabular(WithoutPartialLastLine(text))
-            ? DocumentProbeResult.Match(
-                DocumentProbeConfidence.High,
-                Descriptor.Name,
-                TextCsv,
-                diagnostic: "Named as CSV, and the content reads as a grid.")
-            : DocumentProbeResult.Match(
-                DocumentProbeConfidence.Medium,
-                Descriptor.Name,
-                TextCsv,
-                diagnostic: "Named as CSV; CSV has no content signature, and this prefix does not read as a grid.");
-    }
+    public override DocumentProbeResult Probe(DocumentProbeRequest request) =>
+        DelimitedCodecHelper.Probe(
+            request,
+            Descriptor,
+            TextCsv,
+            "CSV",
+            CsvSniffer.LooksTabular,
+            "Named as CSV, and the content reads as a grid.",
+            "Named as CSV; CSV has no content signature, and this prefix does not read as a grid.");
 
     public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null)
     {
@@ -79,39 +63,10 @@ public sealed class CsvDocumentCodec : DocumentCodec
     public override DocumentReadResult Read(DocumentReadRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-
         if (!TryValidateOptions(request.Options, Name, out CsvReadOptions? _, out DocumentReadResult? rejection))
             return rejection!;
 
-        if (request.CancellationToken.IsCancellationRequested)
-            return DocumentReadResult.Rejected(DocumentDiagnosticCodes.Cancelled, "The read was cancelled before it began.");
-
-        CsvReadOptions baseOptions = CsvReadOptions.From(request.Options);
-        bool hasHeader = baseOptions.HasHeaderRow;
-        if (MediaTypeHeader.TryGetParameter(request.Hints.MimeType, "header", out string? headerVal))
-        {
-            if (string.Equals(headerVal, "present", StringComparison.OrdinalIgnoreCase))
-                hasHeader = true;
-        }
-
-        Encoding? explicitEncoding = null;
-        if (MediaTypeHeader.TryGetParameter(request.Hints.MimeType, "charset", out string? charsetVal))
-        {
-            explicitEncoding = MediaTypeHeader.ResolveEncoding(charsetVal);
-        }
-
-        CsvReadOptions effective = new(baseOptions.Limits, baseOptions.Delimiter, hasHeader);
-
-        try
-        {
-            using Stream source = request.Input.OpenStream();
-            return ReadCore(source, effective, request.CancellationToken, explicitEncoding);
-        }
-        catch (OperationCanceledException)
-        {
-            return DocumentReadResult.Rejected(DocumentDiagnosticCodes.Cancelled,
-                "The read was cancelled before it produced a usable document.");
-        }
+        return DelimitedCodecHelper.ReadRequest(request, Name, null, forcedDelimiter: null, ReadCore);
     }
 
     /// <summary>Reads a CSV file returning a format-specific <see cref="CsvReadResult"/>.</summary>
@@ -145,36 +100,10 @@ public sealed class CsvDocumentCodec : DocumentCodec
     public override DocumentWriteResult Write(DocumentWriteRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-
         if (!TryValidateOptions(request.Options, Name, out CsvWriteOptions? _, out DocumentWriteResult? rejection))
             return rejection!;
 
-        if (request.CancellationToken.IsCancellationRequested)
-        {
-            return DocumentWriteResult.Rejected(DocumentDiagnosticCodes.Cancelled,
-                "The write was cancelled before any byte reached the destination.");
-        }
-
-        if (request.RequireAtomic && !request.IsStaged)
-        {
-            return DocumentWriteResult.Rejected(
-                DocumentDiagnosticCodes.CommitAtomicRequired,
-                "The write request requires atomic commit, but the destination has no staging capability.");
-        }
-
-        try
-        {
-            return CsvWriter.Write(
-                request.Document,
-                request.Destination,
-                CsvWriteOptions.From(request.Options),
-                request.CancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            return DocumentWriteResult.Rejected(DocumentDiagnosticCodes.Cancelled,
-                "The write was cancelled before any byte reached the destination.");
-        }
+        return DelimitedCodecHelper.WriteRequest(request, CsvWriter.Write);
     }
 
     /// <summary>Writes <paramref name="document"/> to a new byte array.</summary>
@@ -191,69 +120,7 @@ public sealed class CsvDocumentCodec : DocumentCodec
         CancellationToken cancellationToken,
         Encoding? explicitEncoding = null)
     {
-        (byte[] bytes, bool truncated) = ReadAllBytes(source, options.Limits.MaxDocumentBytes, cancellationToken);
+        (byte[] bytes, bool truncated) = DelimitedCodecHelper.ReadAllBytes(source, options.Limits.MaxDocumentBytes, cancellationToken);
         return CsvReader.Read(bytes, truncated, options, cancellationToken, explicitEncoding);
     }
-
-    private static (byte[] Bytes, bool Truncated) ReadAllBytes(Stream source, long maxBytes, CancellationToken cancellationToken)
-    {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        long total = 0;
-
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            int read = source.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                return (buffer.ToArray(), false);
-
-            if (total + read > maxBytes)
-            {
-                int allowed = (int)Math.Max(0, maxBytes - total);
-                buffer.Write(chunk, 0, allowed);
-                return (buffer.ToArray(), true);
-            }
-
-            buffer.Write(chunk, 0, read);
-            total += read;
-        }
-    }
-
-    /// <summary>The prefix as text, or null when it holds bytes no text file would.</summary>
-    private static string? PrefixText(ReadOnlySpan<byte> prefix)
-    {
-        if (CsvTextDecoder.ByteOrderMark(prefix) is (Encoding encoding, int length))
-            return CsvTextDecoder.Lenient(encoding).GetString(prefix[length..]);
-
-        if (prefix.Contains((byte)0))
-            return null;
-
-        // Only the structure is looked at, and every delimiter, quote and line
-        // break is ASCII, so a lenient decode serves whatever the encoding.
-        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetString(prefix);
-    }
-
-    /// <summary>
-    /// The text without what follows its last line break. A prefix usually ends
-    /// part way through a record, and a cut record would count as a short row.
-    /// </summary>
-    private static string WithoutPartialLastLine(string text)
-    {
-        int last = text.LastIndexOfAny(['\r', '\n']);
-        return last < 0 ? text : text[..(last + 1)];
-    }
-
-    private static string? WithoutParameters(string? mimeType)
-    {
-        if (mimeType is null)
-            return null;
-
-        int semicolon = mimeType.IndexOf(';', StringComparison.Ordinal);
-        return semicolon < 0 ? mimeType : mimeType[..semicolon];
-    }
-
-    private static string? GetExtension(string? fileName) =>
-        string.IsNullOrEmpty(fileName) ? null : Path.GetExtension(fileName);
 }

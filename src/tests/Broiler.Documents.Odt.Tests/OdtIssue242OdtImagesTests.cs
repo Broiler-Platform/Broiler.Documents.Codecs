@@ -127,6 +127,18 @@ public sealed class OdtIssue242OdtImagesTests
         Assert.Equal((56.693, 56.693), (Math.Round(shapes[1].OffsetX, 3), Math.Round(shapes[1].OffsetY, 3)));
     }
 
+    [Fact]
+    public void Chart_Range_Bounds_Keep_Inclusive_Counts_At_Integer_Limits()
+    {
+        string last = int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string previous = (int.MaxValue - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Equal((int.MaxValue - 1, 1, 2, 2), OdtChartPreview.ReadRangeBounds($"local-table.$A${previous}:.$B${last}"));
+        Assert.Equal((1, 1, 512, 1), OdtChartPreview.ReadRangeBounds("local-table.$A$1:.$A$512"));
+        Assert.Null(OdtChartPreview.ReadRangeBounds("local-table.$A$1:.$A$513"));
+        Assert.Null(OdtChartPreview.ReadRangeBounds("local-table.$A$2:.$A$1"));
+    }
+
     private const string ChartNamespaces =
         "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" " +
         "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" " +

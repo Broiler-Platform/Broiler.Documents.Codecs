@@ -1,8 +1,7 @@
 using System;
 using System.Text;
-using Broiler.Documents.Text;
 
-namespace Broiler.Documents.Csv;
+namespace Broiler.Documents.Text;
 
 /// <summary>Parses MIME media-type parameters (such as <c>header=present</c> and <c>charset=utf-8</c>).</summary>
 internal static class MediaTypeHeader

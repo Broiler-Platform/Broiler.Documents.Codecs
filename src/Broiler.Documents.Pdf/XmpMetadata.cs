@@ -395,7 +395,7 @@ public static class XmpReader
         while (reader.Read())
         {
             if (reader.Depth > MaxDepth)
-                return new XmpReadResult(XmpReadOutcome.Unusable, XmpMetadata.Empty, failure: nameof(MaxDepth));
+                return DepthExceeded();
 
             switch (reader.NodeType)
             {
@@ -409,13 +409,17 @@ public static class XmpReader
                     break;
 
                 case XmlNodeType.Element when descriptionDepth >= 0 && reader.Depth == descriptionDepth + 1:
-                    ReadProperty(reader, bag);
+                    if (!ReadProperty(reader, bag))
+                        return DepthExceeded();
                     break;
             }
         }
 
         return bag.Build();
     }
+
+    private static XmpReadResult DepthExceeded() =>
+        new(XmpReadOutcome.Unusable, XmpMetadata.Empty, failure: nameof(MaxDepth));
 
     /// <summary>
     /// Reads the abbreviated form, in which a simple property is an attribute of
@@ -439,6 +443,9 @@ public static class XmpReader
                 continue;
             }
 
+            if (!bag.TryExamineProperty())
+                break;
+
             bag.Add(reader.NamespaceURI, reader.LocalName, Clamp(reader.Value), items: null);
         }
 
@@ -454,15 +461,18 @@ public static class XmpReader
     /// reader, so the bound on what a single property may cost is visible in this
     /// method instead of resting on how a helper happens to behave.
     /// </remarks>
-    private static void ReadProperty(XmlReader reader, PropertyBag bag)
+    private static bool ReadProperty(XmlReader reader, PropertyBag bag)
     {
+        if (!bag.TryExamineProperty())
+            return SkipProperty(reader);
+
         string propertyNamespace = reader.NamespaceURI;
         string propertyName = reader.LocalName;
 
         if (reader.IsEmptyElement)
         {
             bag.Add(propertyNamespace, propertyName, string.Empty, items: null);
-            return;
+            return true;
         }
 
         int propertyDepth = reader.Depth;
@@ -474,6 +484,9 @@ public static class XmpReader
 
         while (reader.Read())
         {
+            if (reader.Depth > MaxDepth)
+                return false;
+
             if (reader.NodeType == XmlNodeType.EndElement)
             {
                 if (itemDepth >= 0 && reader.Depth == itemDepth)
@@ -514,6 +527,25 @@ public static class XmpReader
         }
 
         bag.Add(propertyNamespace, propertyName, Clamp(text.ToString()), items);
+        return true;
+    }
+
+    private static bool SkipProperty(XmlReader reader)
+    {
+        if (reader.IsEmptyElement)
+            return true;
+
+        // Continue validating the XML after the property ceiling.
+        int propertyDepth = reader.Depth;
+        while (reader.Read())
+        {
+            if (reader.Depth > MaxDepth)
+                return false;
+            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == propertyDepth)
+                break;
+        }
+
+        return true;
     }
 
     private static bool IsRdf(XmlReader reader, string localName) =>
@@ -537,8 +569,21 @@ public static class XmpReader
     private sealed class PropertyBag
     {
         private readonly Dictionary<string, Property> _properties = new(StringComparer.Ordinal);
+        private int _examined;
         private int _ignored;
         private bool _truncated;
+
+        public bool TryExamineProperty()
+        {
+            if (_examined == MaxProperties)
+            {
+                _truncated = true;
+                return false;
+            }
+
+            _examined++;
+            return true;
+        }
 
         public void Add(string namespaceUri, string localName, string text, List<XmpItem>? items)
         {
@@ -552,12 +597,6 @@ public static class XmpReader
             if (_properties.ContainsKey(key))
             {
                 _ignored++;
-                return;
-            }
-
-            if (_properties.Count >= MaxProperties)
-            {
-                _truncated = true;
                 return;
             }
 

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using Broiler.Documents.Resources;
 using Broiler.Graphics.Geometry;
@@ -209,6 +210,91 @@ public sealed class DocxImageTests
 
         Assert.Empty(Assert.Single(result.Document.Paragraphs).Text);
         Assert.Contains(result.Diagnostics, d => d.Code == "docx.image.limit");
+    }
+
+    [Fact]
+    public void Expanded_Media_Parts_Share_A_Budget_And_Repeated_References_Reuse_Their_Part()
+    {
+        byte[] first = Bitmap(64);
+        byte[] second = Bitmap(160);
+        var binary = new Dictionary<string, byte[]>
+        {
+            ["word/media/first.bmp"] = first,
+            ["word/media/second.bmp"] = second,
+        };
+        var parts = new Dictionary<string, string>
+        {
+            ["word/_rels/document.xml.rels"] =
+                "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" +
+                DocxTestPackage.ImageRelationship("first", "media/first.bmp") +
+                DocxTestPackage.ImageRelationship("second", "media/second.bmp") + "</Relationships>",
+        };
+        string body = string.Concat(new[] { "first", "first", "second" }.Select(id =>
+            "<w:p>" + DocxTestPackage.DrawingRun(id, OneInchEmus, OneInchEmus) + "</w:p>"));
+        byte[] package = DocxTestPackage.FromBody(body, parts, binary, compression: CompressionLevel.Optimal);
+        long allowance = first.LongLength + second.LongLength;
+        Assert.True(package.LongLength < allowance - 1);
+
+        var admitted = Read(allowance);
+        var limited = Read(allowance - 1);
+
+        Assert.Equal(new byte[] { 64, 64, 160 }, Samples(admitted));
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "docx.image.limit.total");
+        Assert.Equal(new byte[] { 64, 64 }, Samples(limited));
+        Assert.Equal(DocumentResultStatus.Partial, limited.Status);
+        Assert.Single(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.image.limit.total");
+
+        DocumentReadResult Read(long bytes)
+        {
+            using var stream = new MemoryStream(package, writable: false);
+            return new DocxDocumentCodec().Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: bytes)));
+        }
+
+        static IEnumerable<byte> Samples(DocumentReadResult result) =>
+            result.Document.Paragraphs.SelectMany(paragraph => paragraph.Runs)
+                .Select(run => run.Style.Image).OfType<InlineImage>().Select(image => image.Data.Span[54]);
+
+        static byte[] Bitmap(byte gray)
+        {
+            const int side = 64, pixelOffset = 54, pixelBytes = side * side * 3;
+            var data = new byte[pixelOffset + pixelBytes];
+            "BM"u8.CopyTo(data);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(2), data.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(10), pixelOffset);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(14), 40);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(18), side);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(22), side);
+            data[26] = 1;
+            data[28] = 24;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(34), pixelBytes);
+            data.AsSpan(pixelOffset).Fill(gray);
+            return data;
+        }
+    }
+
+    [Fact]
+    public void A_Vector_Media_Preview_Must_Fit_The_Generated_Image_Allowance()
+    {
+        byte[] source = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+              <rect x="0" y="0" width="32" height="32" fill="#3264a0"/>
+            </svg>
+            """u8.ToArray();
+        byte[] png = Assert.IsType<byte[]>(SvgRasterizer.RenderPng(source));
+        string body = "<w:p>" + DocxTestPackage.DrawingRun("vector", OneInchEmus, OneInchEmus) + "</w:p>";
+        string relationship = DocxTestPackage.ImageRelationship("vector", "media/vector.svg");
+        Dictionary<string, byte[]> media = Media("word/media/vector.svg", source);
+
+        var admitted = DocxTestPackage.ReadWithMedia(body, relationship, media,
+            new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length)));
+        var limited = DocxTestPackage.ReadWithMedia(body, relationship, media,
+            new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length - 1)));
+
+        var image = Assert.IsType<InlineImage>(Assert.Single(Assert.Single(admitted.Document.Paragraphs).Runs).Style.Image);
+        Assert.Equal("image/png", image.ContentType);
+        Assert.Equal(png, image.Data.ToArray());
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "docx.image.limit.preview");
+        Assert.DoesNotContain(limited.Document.Paragraphs.SelectMany(paragraph => paragraph.Runs), run => run.Style.Image is not null);
     }
 
     [Fact]
@@ -632,6 +718,71 @@ public sealed class DocxImageTests
         Assert.Equal((byte)255, rgba[row + width / 4 * 4]);          // left half red
         Assert.Equal((byte)255, rgba[row + width * 3 / 4 * 4 + 2]);  // right half blue
         Assert.Equal((byte)0, rgba[row + width * 3 / 4 * 4]);
+    }
+
+    [Fact]
+    public void Svg_Group_And_Element_Opacity_Composite_As_Isolated_Layers_With_Bounded_Depth()
+    {
+        string overlappingGroupSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+              <g opacity="0.5">
+                <rect x="0" y="0" width="70" height="100" fill="#ff0000"/>
+                <rect x="30" y="0" width="70" height="100" fill="#ff0000"/>
+              </g>
+            </svg>
+            """;
+        byte[] groupPng = Assert.IsType<byte[]>(SvgRasterizer.RenderPng(System.Text.Encoding.UTF8.GetBytes(overlappingGroupSvg)));
+        (int gw, int gh, byte[] grgba) = DecodeRasterizedPng(groupPng);
+        int midY = gh / 2;
+        int nonOverlapIdx = (midY * gw + gw / 8) * 4;
+        int overlapIdx = (midY * gw + gw / 2) * 4;
+        Assert.Equal(grgba[nonOverlapIdx + 3], grgba[overlapIdx + 3]);
+        Assert.InRange(grgba[overlapIdx + 3], (byte)127, (byte)128);
+
+        string fillAndStrokeSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+              <rect x="20" y="20" width="60" height="60" fill="#ff0000" stroke="#0000ff" stroke-width="20" opacity="0.5"/>
+            </svg>
+            """;
+        byte[] fsPng = Assert.IsType<byte[]>(SvgRasterizer.RenderPng(System.Text.Encoding.UTF8.GetBytes(fillAndStrokeSvg)));
+        (int fw, int fh, byte[] frgba) = DecodeRasterizedPng(fsPng);
+        // Inner half of left stroke at x = 25%, y = 50%: opaque blue stroke covers red fill before 0.5 layer fade.
+        int innerStrokeIdx = ((fh / 2) * fw + fw / 4) * 4;
+        Assert.Equal((byte)0, frgba[innerStrokeIdx]);
+        Assert.Equal((byte)255, frgba[innerStrokeIdx + 2]);
+        Assert.InRange(frgba[innerStrokeIdx + 3], (byte)127, (byte)128);
+
+        // Exceeding MaxOpacityLayerDepth (8) declines preview cleanly rather than allocating unbounded bitmaps.
+        string deepSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">" +
+            string.Concat(Enumerable.Repeat("<g opacity=\"0.9\">", 9)) +
+            "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/><rect x=\"5\" y=\"0\" width=\"10\" height=\"10\" fill=\"#00ff00\"/>" +
+            string.Concat(Enumerable.Repeat("</g>", 9)) +
+            "</svg>";
+        Assert.Null(SvgRasterizer.RenderPng(System.Text.Encoding.UTF8.GetBytes(deepSvg)));
+    }
+
+    [Fact]
+    public void DocumentPackage_FindEntry_Resolves_Normalized_CaseInsensitive_FirstMatch_Entries()
+    {
+        using var ms = new MemoryStream();
+        using (var create = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var first = create.CreateEntry(@"word\media\Image1.PNG");
+            using (var s = first.Open())
+                s.Write([1, 2, 3]);
+            var duplicate = create.CreateEntry("word/media/image1.png");
+            using (var s = duplicate.Open())
+                s.Write([9, 9, 9]);
+        }
+
+        ms.Position = 0;
+        using var read = new ZipArchive(ms, ZipArchiveMode.Read);
+        ZipArchiveEntry? found = Broiler.Documents.Packaging.DocumentPackage.FindEntry(read, "word/charts/../media/./image1.png");
+        Assert.NotNull(found);
+        using var opened = found.Open();
+        var bytes = new byte[3];
+        Assert.Equal(3, opened.Read(bytes, 0, 3));
+        Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
     }
 
     /// <summary>Decodes the unfiltered RGBA PNG the EMF rasterizer writes.</summary>

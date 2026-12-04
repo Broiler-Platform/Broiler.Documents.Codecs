@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using Broiler.Documents.Model;
+using Broiler.Documents.Packaging;
+using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Html;
 
@@ -53,7 +55,7 @@ public sealed class HtmlDocumentCodec : DocumentCodec
         ArgumentNullException.ThrowIfNull(request);
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
-        int start = SkipBomAndWhitespace(span);
+        int start = TextPrefixScanner.SkipUtf8BomAndAsciiWhitespace(span);
         string prefix = DecodeAsciiPrefix(span[start..]);
 
         if (StartsWithAny(prefix, StrongMarkers))
@@ -76,7 +78,7 @@ public sealed class HtmlDocumentCodec : DocumentCodec
         }
 
         DocumentSourceHints hints = request.Hints;
-        if (Descriptor.MatchesExtension(GetExtension(hints.FileName)) ||
+        if (Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
             Descriptor.MatchesMimeType(hints.MimeType))
         {
             return DocumentProbeResult.Match(
@@ -93,59 +95,28 @@ public sealed class HtmlDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(source);
         DocumentReadOptions effective = options ?? DocumentReadOptions.Default;
-        HtmlReadInput input = ReadAllBytes(source, effective.Limits.MaxDocumentBytes);
+        if (!TryValidateOptions(effective, Name, out HtmlReadOptions? _, out DocumentReadResult? rejection))
+            return rejection!;
+
+        BoundedReadBuffer input = BoundedStreamReader.Read(source, effective.Limits.MaxDocumentBytes);
         return HtmlReader.Read(input.Bytes, effective, input.Truncated);
     }
 
     public override DocumentWriteResult Write(
         RichTextDocument document,
         Stream destination,
-        DocumentWriteOptions? options = null) =>
-        HtmlWriter.Write(document, destination, options);
+        DocumentWriteOptions? options = null)
+    {
+        DocumentWriteOptions effective = options ?? DocumentWriteOptions.Default;
+        if (effective.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), effective.GetType());
+
+        return HtmlWriter.Write(document, destination, effective);
+    }
 
     /// <summary>Serialize to a byte array (convenience over the stream overload).</summary>
     public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null) =>
         HtmlWriter.WriteToArray(document, options);
-
-    private static HtmlReadInput ReadAllBytes(Stream source, long maxBytes)
-    {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        long total = 0;
-
-        while (true)
-        {
-            int read = source.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                return new HtmlReadInput(buffer.ToArray(), Truncated: false);
-
-            if (total + read > maxBytes)
-            {
-                int allowed = (int)Math.Max(0, maxBytes - total);
-                if (allowed > 0)
-                    buffer.Write(chunk, 0, allowed);
-                return new HtmlReadInput(buffer.ToArray(), Truncated: true);
-            }
-
-            buffer.Write(chunk, 0, read);
-            total += read;
-        }
-    }
-
-    private static int SkipBomAndWhitespace(ReadOnlySpan<byte> span)
-    {
-        int i = 0;
-        if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
-            i = 3;
-
-        while (i < span.Length && IsWhitespace(span[i]))
-            i++;
-
-        return i;
-    }
-
-    private static bool IsWhitespace(byte b) =>
-        b == (byte)' ' || b == (byte)'\t' || b == (byte)'\r' || b == (byte)'\n';
 
     private static string DecodeAsciiPrefix(ReadOnlySpan<byte> bytes)
     {
@@ -170,9 +141,4 @@ public sealed class HtmlDocumentCodec : DocumentCodec
 
         return false;
     }
-
-    private static string? GetExtension(string? fileName) =>
-        string.IsNullOrEmpty(fileName) ? null : Path.GetExtension(fileName);
-
-    private readonly record struct HtmlReadInput(byte[] Bytes, bool Truncated);
 }

@@ -99,6 +99,29 @@ public sealed class SharedLayoutPdfPaginationPriority5Tests
         public IReadOnlyList<IPaginatedPageArtifact> Pages { get; } = pages;
     }
 
+    private sealed class CountOnlyPages : IReadOnlyList<IPaginatedPageArtifact>
+    {
+        public int Count => 2;
+        public IPaginatedPageArtifact this[int index] => throw new InvalidOperationException("Pages cannot be accessed.");
+        public IEnumerator<IPaginatedPageArtifact> GetEnumerator() => throw new InvalidOperationException("Pages cannot be enumerated.");
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public void Page_Count_Limit_Rejects_An_Artifact_Before_Reading_Its_Pages()
+    {
+        var options = new PdfWriteOptions(pdfLimits: new PdfLimits(maxPageCount: 1))
+            .WithPaginatedArtifact(new StubPaginatedDocument(new CountOnlyPages()));
+        using var output = new MemoryStream();
+        PdfWriteResult result = new PdfDocumentCodec().WritePdf(
+            RichTextDocument.Empty, output, options, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DocumentResultStatus.Rejected, result.Status);
+        Assert.Equal(DocumentDestinationState.NotStarted, result.DestinationState);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.Limit);
+        Assert.Equal(0, output.Length);
+    }
+
     [Theory]
     [InlineData(SectionBreakType.OddPage, 3)]
     [InlineData(SectionBreakType.EvenPage, 2)]

@@ -32,6 +32,35 @@ public sealed class DocxDocumentCodecProbeTests
     }
 
     [Fact]
+    public void Probe_Recognizes_A_Complete_Part_Name_Before_Its_Payload()
+    {
+        const int localHeaderSize = 30;
+        const string partName = "word/document.xml";
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (Stream leading = archive.CreateEntry("notes.txt", CompressionLevel.NoCompression).Open())
+                leading.Write("Notes"u8);
+
+            using Stream body = archive.CreateEntry(partName, CompressionLevel.NoCompression).Open();
+            body.Write("<document/>"u8);
+        }
+
+        byte[] zip = stream.ToArray();
+        byte[] name = Encoding.ASCII.GetBytes(partName);
+        int nameStart = zip.AsSpan().IndexOf(name);
+        Assert.True(nameStart >= localHeaderSize);
+        int nameEnd = nameStart + name.Length;
+
+        Assert.False(_codec.Probe(new DocumentProbeRequest(zip.AsMemory(0, nameStart - localHeaderSize))).IsMatch);
+        Assert.False(_codec.Probe(new DocumentProbeRequest(zip.AsMemory(0, nameEnd - 1))).IsMatch);
+        DocumentProbeResult result = _codec.Probe(new DocumentProbeRequest(zip.AsMemory(0, nameEnd)));
+
+        Assert.Equal(DocumentProbeConfidence.High, result.Confidence);
+        Assert.Equal((long)nameEnd, result.BytesConsumed);
+    }
+
+    [Fact]
     public void Probe_Does_Not_Claim_Unhinted_Generic_Zip()
     {
         byte[] zip = GenericZip();

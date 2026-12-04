@@ -108,6 +108,43 @@ public sealed class DocxOfficeIssue249TextTests
     }
 
     [Fact]
+    public void Bound_Controls_And_Document_Variables_Share_One_Expansion_Budget()
+    {
+        const int valueLength = 4096;
+        string company = new('c', valueLength);
+        string variable = new('v', valueLength);
+        var parts = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["docProps/app.xml"] =
+                "<Properties xmlns='http://schemas.openxmlformats.org/officeDocument/2006/extended-properties'>" +
+                "<Company>" + company + "</Company></Properties>",
+            ["word/_rels/document.xml.rels"] =
+                "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" +
+                "<Relationship Id='rIdS' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings' Target='settings.xml'/>" +
+                "</Relationships>",
+            ["word/settings.xml"] = "<w:settings " + DocxTestPackage.BodyNamespaceDeclarations + "><w:docVars>" +
+                "<w:docVar w:name='Local' w:val='" + variable + "'/></w:docVars></w:settings>",
+        };
+        string controls = BoundControl("{6668398D-A668-4E3E-A5EB-62B293D839F1}", "/ns0:Properties[1]/ns0:Company[1]",
+            "xmlns:ns0='http://schemas.openxmlformats.org/officeDocument/2006/extended-properties'");
+        string simple = "<w:p><w:fldSimple w:instr='DOCVARIABLE Local'><w:r><w:t>Simple cache</w:t></w:r></w:fldSimple></w:p>";
+        string complex = "<w:p><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText>DOCVARIABLE Local</w:instrText></w:r>" +
+            "<w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t>Complex cache</w:t></w:r>" +
+            "<w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>";
+        byte[] package = DocxTestPackage.FromBody(controls + simple + complex + complex, parts);
+        const int allowance = 2 * (valueLength * 2 + 128);
+        Assert.True(package.Length < allowance);
+        using var stream = new MemoryStream(package, writable: false);
+
+        var read = new DocxDocumentCodec().Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: allowance)));
+
+        Assert.Equal(DocumentResultStatus.Partial, read.Status);
+        Assert.Equal(["Placeholder -> " + company, variable, "Complex cache", "Complex cache"],
+            read.Document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.Single(read.Diagnostics, diagnostic => diagnostic.Code == "docx.limit.field-expansion");
+    }
+
+    [Fact]
     public void A_Drop_Down_Form_Fields_Entry_Is_A_Form_Control()
     {
         // tdf126114.docx: LibreOffice draws the shown entry "gehuwd" as its
@@ -219,6 +256,31 @@ public sealed class DocxOfficeIssue249TextTests
         RichTextDocument document = new DocxDocumentCodec().Read(stream).Document;
 
         Assert.Equal("Placeholder -> ABC", Assert.Single(document.Paragraphs).Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Compressed_Binding_Stores_Share_An_Expanded_Xml_Budget(bool exactLimit)
+    {
+        var stores = Stores();
+        stores.Remove("docProps/app.xml");
+        string extra = "<f:unused>" + new string('a', 5200) + "</f:unused></f:fields>";
+        stores["customXml/item1.xml"] = stores["customXml/item1.xml"].Replace("</f:fields>", extra, StringComparison.Ordinal);
+        stores["customXml/item2.xml"] = stores["customXml/item2.xml"].Replace("</f:fields>", extra, StringComparison.Ordinal);
+        long allowance = stores.Values.Sum(value => System.Text.Encoding.UTF8.GetByteCount(value)) - (exactLimit ? 0 : 1);
+        byte[] package = DocxTestPackage.FromBody(BoundControl(FirstStore, FieldPath) + BoundControl(SecondStore, FieldPath),
+            stores, compression: System.IO.Compression.CompressionLevel.Optimal);
+        Assert.True(package.Length < allowance);
+        using var stream = new MemoryStream(package, writable: false);
+
+        var read = new DocxDocumentCodec().Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: allowance)));
+
+        Assert.Equal("Placeholder -> ABC", read.Document.Paragraphs[0].Text);
+        Assert.Equal(exactLimit ? "Placeholder -> HERUNTERLADEN" : "Placeholder -> PLACEHOLDER IN DOC",
+            read.Document.Paragraphs[1].Text);
+        Assert.Equal(exactLimit ? DocumentResultStatus.Success : DocumentResultStatus.Partial, read.Status);
+        Assert.Equal(exactLimit ? 0 : 1, read.Diagnostics.Count(diagnostic => diagnostic.Code == "docx.limit.binding-stores"));
     }
 
     [Theory]

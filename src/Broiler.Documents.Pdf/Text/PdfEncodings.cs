@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Broiler.Documents.Model.Text;
+using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Pdf.Text;
 
@@ -212,42 +213,12 @@ internal static class PdfEncodings
 
     private static char[] BuildWinAnsi()
     {
-        char[] table = BuildAscii('\'', '`');
-
-        // 0x80–0x9F carry typographic characters rather than control codes. The
-        // gaps (0x81, 0x8D, 0x8F, 0x90 and 0x9D) are undefined and must stay
-        // unmapped, so the slots are assigned one by one rather than from a run.
-        table[0x80] = '€';
-        table[0x82] = '‚';
-        table[0x83] = 'ƒ';
-        table[0x84] = '„';
-        table[0x85] = '…';
-        table[0x86] = '†';
-        table[0x87] = '‡';
-        table[0x88] = 'ˆ';
-        table[0x89] = '‰';
-        table[0x8A] = 'Š';
-        table[0x8B] = '‹';
-        table[0x8C] = 'Œ';
-        table[0x8E] = 'Ž';
-        table[0x91] = '‘';
-        table[0x92] = '’';
-        table[0x93] = '“';
-        table[0x94] = '”';
-        table[0x95] = '•';
-        table[0x96] = '–';
-        table[0x97] = '—';
-        table[0x98] = '˜';
-        table[0x99] = '™';
-        table[0x9A] = 'š';
-        table[0x9B] = '›';
-        table[0x9C] = 'œ';
-        table[0x9E] = 'ž';
-        table[0x9F] = 'Ÿ';
-
-        // 0xA0–0xFF coincide with Latin-1.
-        for (int i = 0xA0; i <= 0xFF; i++)
-            table[i] = (char)i;
+        var table = new char[256];
+        for (int i = 0; i < table.Length; i++)
+        {
+            if (Windows1252.TryDecodeDefined((byte)i, out char ch))
+                table[i] = ch;
+        }
 
         return table;
     }

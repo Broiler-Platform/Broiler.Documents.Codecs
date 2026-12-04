@@ -1,8 +1,8 @@
 using System;
-using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using static Broiler.Documents.LegacyOffice.CompoundFile;
 
 namespace Broiler.Documents.LegacyOffice;
 
@@ -58,8 +58,9 @@ public static class LegacyOfficeClassifier
                     Math.Min(request.Limits.MaxProbeBytes, request.Limits.MaxDocumentBytes));
                 if (!HasInputSignature(input, prefixLength))
                     return null;
-                replay = DocumentInput.FromBytes(input.MaterializeAsync(request.Limits.MaxDocumentBytes,
-                    request.CancellationToken).GetAwaiter().GetResult());
+                Stream snapshot = CompoundFileSource.OpenSeekableStream(input, request.Limits.MaxDocumentBytes,
+                    request.CancellationToken, useAsync: true).GetAwaiter().GetResult();
+                replay = DocumentInput.FromStream(snapshot, leaveOpen: false);
                 input = replay;
             }
 
@@ -322,7 +323,4 @@ public static class LegacyOfficeClassifier
                 : LegacyOfficeStatus.UnsupportedVersion,
             LegacyOfficeFormat.Doc);
     }
-
-    private static int UInt16(ReadOnlySpan<byte> bytes, int offset) =>
-        BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]);
 }

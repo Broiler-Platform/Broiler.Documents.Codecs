@@ -12,6 +12,8 @@ namespace Broiler.Documents.Pdf.Images;
 /// </summary>
 public sealed class Jbig2StreamFilter : IPdfStreamFilter
 {
+    private static readonly Jbig2ImageCodec Inspector = new();
+
     public string Name => PdfFilterNames.Jbig2;
 
     public string? Abbreviation => null;
@@ -30,20 +32,38 @@ public sealed class Jbig2StreamFilter : IPdfStreamFilter
         if (parameters.GetBytes("JBIG2Globals") is ReadOnlyMemory<byte> globalBytes)
             globals = globalBytes.Span;
 
-        Jbig2Result result = Jbig2Decoder.Decode(
-            input,
-            globals,
-            context.MaxDecodedBytes,
-            context.CancellationToken);
+        long ceiling = context.CeilingFor(input.Length);
+        Jbig2Result result;
+        try
+        {
+            // Local page dimensions are a lower bound. Global or local regions
+            // may grow the page, so check the exact size again after decoding.
+            if (ceiling < context.MaxDecodedBytes && Inspector.TryInspect(input, out var info) &&
+                info is not null && PackedBytes(info.Width, info.Height) > ceiling)
+            {
+                return PdfFilterResult.LimitExceeded("A JBIG2 page would exceed this stage's decoded-byte ceiling.");
+            }
+
+            result = Jbig2Decoder.Decode(
+                input,
+                globals,
+                context.MaxDecodedBytes,
+                context.CancellationToken);
+
+            if (result.Outcome == Jbig2DecodeOutcome.Decoded)
+            {
+                if (PackedBytes(result.Width, result.Height) > ceiling)
+                    return PdfFilterResult.LimitExceeded("A JBIG2 page would exceed this stage's decoded-byte ceiling.");
+                return PdfFilterResult.Success(result.GetPackedBits(invert: true)!);
+            }
+        }
+        catch (Exception ex) when (PdfImageFilterGuard.IsCatchable(ex))
+        {
+            return PdfImageFilterGuard.Malformed("JBIG2Decode", ex);
+        }
 
         switch (result.Outcome)
         {
-            case Jbig2DecodeOutcome.Decoded:
-                byte[] packed = result.GetPackedBits(invert: true)!;
-                if (packed.Length > context.CeilingFor(input.Length))
-                    return PdfFilterResult.LimitExceeded("A JBIG2 page would exceed this stage's decoded-byte ceiling.");
-                return PdfFilterResult.Success(packed);
-
             case Jbig2DecodeOutcome.Unsupported:
                 return PdfFilterResult.Unsupported(PdfDiagnosticCodes.FilterJbig2Unsupported, result.Failure ?? "Unsupported JBIG2 stream.");
 
@@ -54,4 +74,6 @@ public sealed class Jbig2StreamFilter : IPdfStreamFilter
                 return PdfFilterResult.Malformed(result.Failure ?? "A JBIG2 stream could not be decoded.");
         }
     }
+
+    private static long PackedBytes(int width, int height) => ((width + 7L) / 8) * height;
 }

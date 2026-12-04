@@ -78,6 +78,26 @@ public sealed class RtfPageGeometryTests
         Assert.Contains(result.Diagnostics, d => d.Code == "rtf.page.geometry");
     }
 
+    [Theory]
+    [InlineData("", @"\margl1400\margr2000")]
+    [InlineData(@"\rtlgutter", @"\margl2000\margr1400")]
+    [InlineData(@"\gutterprl", @"\margt-1400\margb2000")]
+    public void A_Gutter_Must_Leave_Room_On_The_Page(string placement, string margins)
+    {
+        DocumentReadResult ReadPage(int gutter) => RtfReader.Read(Encoding.ASCII.GetBytes(
+            FormattableString.Invariant($@"{{\rtf1\paperw7200\paperh7200{margins}{placement}\gutter{gutter} body\par}}")));
+
+        DocumentReadResult accepted = ReadPage(3799);
+        PageGeometry page = Assert.IsType<PageGeometry>(accepted.Document.PageGeometry);
+        double remaining = placement == @"\gutterprl" ? page.ContentHeight : page.ContentWidth;
+        Assert.Equal(0.05, remaining, precision: 6);
+        Assert.DoesNotContain(accepted.Diagnostics, d => d.Code == "rtf.page.geometry");
+
+        DocumentReadResult refused = ReadPage(3800);
+        Assert.Null(refused.Document.PageGeometry);
+        Assert.Contains(refused.Diagnostics, d => d.Code == "rtf.page.geometry");
+    }
+
     [Fact]
     public void A_Section_States_Its_Own_Page_Over_The_Documents()
     {

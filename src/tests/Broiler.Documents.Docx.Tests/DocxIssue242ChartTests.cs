@@ -11,10 +11,10 @@ namespace Broiler.Documents.Docx.Tests;
 /// </summary>
 public sealed class DocxIssue242ChartTests
 {
-    private const string ChartRelationship =
+    internal const string ChartRelationship =
         "<Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart' Target='charts/chart1.xml'/>";
 
-    private const string ChartDrawing =
+    internal const string ChartDrawing =
         "<w:p><w:r><w:drawing>" +
         "<wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" " +
         "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
@@ -27,7 +27,7 @@ public sealed class DocxIssue242ChartTests
         "</wp:inline>" +
         "</w:drawing></w:r></w:p>";
 
-    private const string TwoSeries =
+    internal const string TwoSeries =
         """
         <c:ser><c:idx val="0"/><c:spPr><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></c:spPr>
           <c:val><c:numLit><c:pt idx="0"><c:v>4</c:v></c:pt></c:numLit></c:val></c:ser>

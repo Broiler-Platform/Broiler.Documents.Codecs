@@ -59,8 +59,9 @@ public sealed class PdfFontProgramMap
     }
 
     private static IReadOnlyDictionary<int, string> Freeze(IReadOnlyDictionary<int, string> source) =>
-        source as ReadOnlyDictionary<int, string> ??
-        new ReadOnlyDictionary<int, string>(new Dictionary<int, string>(source));
+        source.Count == 0
+            ? ReadOnlyDictionary<int, string>.Empty
+            : new ReadOnlyDictionary<int, string>(new Dictionary<int, string>(source));
 
     /// <summary>The program format the reader recognized, for the diagnostic.</summary>
     public string Format { get; }

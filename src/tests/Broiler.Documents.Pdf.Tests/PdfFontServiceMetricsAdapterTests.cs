@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Broiler.Documents.Model;
 using Broiler.Documents.Model.Fonts;
 using Broiler.Documents.Pdf.Text;
 using Xunit;
@@ -35,6 +36,28 @@ public sealed class PdfFontServiceMetricsAdapterTests
         Assert.Equal(600, adapter.GetAdvanceWidth(PdfStandardFont.Courier, 'M'));
         Assert.Equal(600, adapter.GetAdvanceWidth(PdfStandardFont.CourierBold, 'W'));
         Assert.Equal(600, adapter.GetAdvanceWidth(PdfStandardFont.CourierOblique, '.'));
+    }
+
+    [Fact]
+    public void The_Writer_Reports_Only_The_Fallback_Used_In_That_Write()
+    {
+        using var service = new DocumentFontService();
+        service.AddFontProgram("Courier New", CreateMinimalSfnt("Courier New", "Regular", 1000, 850, -150));
+        var codec = new PdfDocumentCodec(PdfCodecServices.Base.WithFontMetrics(new PdfFontServiceMetricsAdapter(service)));
+        var courier = RichTextParagraph.Create("Fixed width", new InlineStyle { FontFamily = "Courier New" });
+        var times = RichTextParagraph.Create("Fallback width", new InlineStyle { FontFamily = "Times New Roman" });
+
+        using var mixedOutput = new MemoryStream();
+        PdfWriteResult mixed = codec.WritePdf(RichTextDocument.FromParagraphs([courier, times]), mixedOutput,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(DocumentResultStatus.Success, mixed.Status);
+        Assert.Contains(mixed.Diagnostics, d => d.Code == PdfDiagnosticCodes.WriteMetricsApproximate);
+
+        using var exactOutput = new MemoryStream();
+        PdfWriteResult exact = codec.WritePdf(RichTextDocument.FromParagraphs([courier]), exactOutput,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(DocumentResultStatus.Success, exact.Status);
+        Assert.DoesNotContain(exact.Diagnostics, d => d.Code == PdfDiagnosticCodes.WriteMetricsApproximate);
     }
 
     [Fact]

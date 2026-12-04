@@ -16,7 +16,7 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
     private readonly List<Run> _characters = [];
     private readonly List<Run> _paragraphs = [];
     private readonly Dictionary<string, int> _fonts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _warnings = new(StringComparer.Ordinal);
+    private readonly LegacyWriteDiagnostics _warnings = new("doc.write.", diagnostics);
     private readonly List<(int Cp, byte Marker, byte Data)> _fields = [];
     private readonly Dictionary<ListDefinition, int> _lists = new(ReferenceEqualityComparer.Instance);
     private readonly List<ListLevel> _numbering = [];
@@ -286,17 +286,10 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
         }
     }
 
-    private void Warn(string code, string message)
-    {
-        if (_warnings.Add(code))
-            diagnostics.Add(DocumentDiagnostic.Warning("doc.write." + code, message));
-    }
+    private void Warn(string code, string message) => _warnings.Warn(code, message);
 
-    private static void Check(bool condition, string code, string message)
-    {
-        if (!condition)
-            throw new LegacyWriteException("doc.write." + code, message);
-    }
+    private static void Check(bool condition, string code, string message) =>
+        LegacyWriteDiagnostics.Check("doc.write.", condition, code, message);
 
     private static byte[] Bytes(Action<BinaryWriter> emit)
     {

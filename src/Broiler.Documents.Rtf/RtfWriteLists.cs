@@ -159,8 +159,8 @@ internal sealed class RtfWriteLists
         {
             ListNumberFormat.UpperRoman => 1,
             ListNumberFormat.LowerRoman => 2,
-            ListNumberFormat.UpperLetter => 3,
-            ListNumberFormat.LowerLetter => 4,
+            ListNumberFormat.UpperLetter or ListNumberFormat.UpperAlphabetic => 3,
+            ListNumberFormat.LowerLetter or ListNumberFormat.LowerAlphabetic => 4,
             ListNumberFormat.Bullet => 23,
             ListNumberFormat.None => 255,
             _ => 0,

@@ -36,7 +36,8 @@ public sealed class PdfPredictorTests
         byte[] predicted = TiffPredict(original, columns, rows, colors, bits);
 
         Assert.True(PdfPredictor.TryReverse(
-            predicted, PdfPredictor.Tiff, colors, bits, columns, out byte[] reversed, out string? error), error);
+            predicted, PdfPredictor.Tiff, colors, bits, columns,
+            out byte[] reversed, out string? error, TestContext.Current.CancellationToken), error);
 
         Assert.Equal(original, reversed);
     }
@@ -52,7 +53,7 @@ public sealed class PdfPredictorTests
 
         Assert.True(PdfPredictor.TryReverse(
             predicted, PdfPredictor.Tiff, colors: 1, bitsPerComponent: 4, columns: 16,
-            out byte[] reversed, out string? error), error);
+            out byte[] reversed, out string? error, TestContext.Current.CancellationToken), error);
 
         Assert.Equal(original, reversed);
     }
@@ -75,7 +76,8 @@ public sealed class PdfPredictorTests
         byte[] predicted = PngPredict(original, columns, rows, colors, row => tag);
 
         Assert.True(PdfPredictor.TryReverse(
-            predicted, 15, colors, 8, columns, out byte[] reversed, out string? error), error);
+            predicted, 15, colors, 8, columns,
+            out byte[] reversed, out string? error, TestContext.Current.CancellationToken), error);
 
         Assert.Equal(original, reversed);
     }
@@ -93,7 +95,8 @@ public sealed class PdfPredictorTests
         byte[] predicted = PngPredict(original, columns, rows, colors, row => row % 5);
 
         Assert.True(PdfPredictor.TryReverse(
-            predicted, 15, colors, 8, columns, out byte[] reversed, out string? error), error);
+            predicted, 15, colors, 8, columns,
+            out byte[] reversed, out string? error, TestContext.Current.CancellationToken), error);
 
         Assert.Equal(original, reversed);
     }
@@ -104,7 +107,8 @@ public sealed class PdfPredictorTests
         byte[] predicted = PngPredict(Image(4, 2, 1, 8), 4, 2, 1, row => 0);
         predicted[0] = 9;
 
-        Assert.False(PdfPredictor.TryReverse(predicted, 15, 1, 8, 4, out _, out string? error));
+        Assert.False(PdfPredictor.TryReverse(predicted, 15, 1, 8, 4,
+            out _, out string? error, TestContext.Current.CancellationToken));
         Assert.Contains("unknown filter tag", error!, StringComparison.Ordinal);
     }
 
@@ -118,7 +122,8 @@ public sealed class PdfPredictorTests
     public void Out_Of_Range_Parameters_Are_Refused(int colors, int bits, int columns)
     {
         Assert.False(PdfPredictor.TryReverse(
-            new byte[64], PdfPredictor.Tiff, colors, bits, columns, out _, out string? error));
+            new byte[64], PdfPredictor.Tiff, colors, bits, columns,
+            out _, out string? error, TestContext.Current.CancellationToken));
 
         Assert.NotNull(error);
     }
@@ -128,8 +133,43 @@ public sealed class PdfPredictorTests
     {
         byte[] data = Image(8, 2, 1, 8);
 
-        Assert.True(PdfPredictor.TryReverse(data, PdfPredictor.None, 1, 8, 8, out byte[] result, out _));
+        Assert.True(PdfPredictor.TryReverse(data, PdfPredictor.None, 1, 8, 8,
+            out byte[] result, out _, TestContext.Current.CancellationToken));
         Assert.Same(data, result);
+    }
+
+    [Fact]
+    public void Png_Predictor_Rounds_Packed_Bits_Per_Pixel_Up_To_Whole_Bytes()
+    {
+        // 3 components at 4 bits = 12 bits per pixel -> bytesPerPixel = 2 (ceil(12/8)),
+        // 4 columns -> 48 bits = 6 bytes per row.
+        byte[] rawRow = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC];
+        const int bpp = 2;
+        var subEncoded = new byte[1 + rawRow.Length];
+        subEncoded[0] = 1; // Sub
+        for (int i = 0; i < rawRow.Length; i++)
+            subEncoded[1 + i] = (byte)(rawRow[i] - (i >= bpp ? rawRow[i - bpp] : 0));
+
+        Assert.True(PdfPredictor.TryReverse(
+            subEncoded, 15, colors: 3, bitsPerComponent: 4, columns: 4,
+            out byte[] reversed, out string? error, TestContext.Current.CancellationToken), error);
+        Assert.Equal(rawRow, reversed);
+    }
+
+    [Fact]
+    public void Incomplete_Rows_And_Undefined_Predictor_Numbers_Are_Rejected()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // TIFF rowBytes = 4; 5 bytes has a 1-byte incomplete tail
+        Assert.False(PdfPredictor.TryReverse(new byte[5], PdfPredictor.Tiff, 1, 8, 4, out _, out _, ct));
+
+        // PNG stride = 5 (1 tag + 4 rowBytes); 6 bytes has an incomplete tail
+        Assert.False(PdfPredictor.TryReverse(new byte[6], 15, 1, 8, 4, out _, out _, ct));
+
+        // Undefined predictor numbers outside {1, 2, 10..15}
+        Assert.False(PdfPredictor.TryReverse(new byte[5], 9, 1, 8, 4, out _, out _, ct));
+        Assert.False(PdfPredictor.TryReverse(new byte[5], 16, 1, 8, 4, out _, out _, ct));
     }
 
     // ---- fixtures -------------------------------------------------------------

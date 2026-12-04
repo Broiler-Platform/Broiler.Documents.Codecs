@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Documents.SpreadsheetInterop;
 
 namespace Broiler.Documents.Xls;
 
@@ -261,7 +262,7 @@ internal sealed class XlsSheetReader(
         var properties = new RowInfo(Height(BiffBytes.U16(data, 6), offset), (flags & 0x20) != 0, flags & 7, (flags & 0x10) != 0);
         if (!_rows.TryAdd(row, properties) && _rows[row] != properties)
             throw new BiffFormatException(offset, "Conflicting BIFF8 row records share an address.");
-        if ((flags & 0x80) != 0 && (BiffBytes.U16(data, 14) & 0xFFF) is not (0 or 15))
+        if ((flags & 0x80) != 0 && !styles.IsDefaultXf(BiffBytes.U16(data, 14) & 0xFFF))
             styles.WarnStyle(offset);
         _height = Math.Max(_height, row + 1);
     }
@@ -275,7 +276,7 @@ internal sealed class XlsSheetReader(
             throw new BiffFormatException(offset, "A BIFF8 column range is invalid.");
         int flags = BiffBytes.U16(data, 8);
         double width = ColumnPoints(BiffBytes.U16(data, 4) / 256d);
-        if (BiffBytes.U16(data, 6) is not (0 or 15) || (flags & 8) != 0)
+        if (!styles.IsDefaultXf(BiffBytes.U16(data, 6)) || (flags & 8) != 0)
             styles.WarnStyle(offset);
 
         // Some exporters include a sentinel column after the BIFF8 grid.
@@ -344,17 +345,27 @@ internal sealed class XlsSheetReader(
                 {
                     if (!input.Value.IsEmpty || input.Formula is not null)
                         throw new BiffFormatException(input.Offset, "A BIFF8 merged range covers another populated cell.");
-                    if (input.Style is not (0 or 15))
+                    if (!styles.IsDefaultXf(input.Style))
                         styles.WarnStyle(input.Offset);
                     continue;
                 }
 
                 XlsStyles.Appearance style = styles.Resolve(input.Style, input.Offset);
                 var (value, text) = styles.Display(input.Value, style.NumberFormat, date1904, input.Offset);
+                string? formula = input.Formula;
+                if (date1904 && formula is not null && style.NumberFormat is not null &&
+                    SpreadsheetNumberFormats.AnalyzeFormat(style.NumberFormat).Calendar &&
+                    !IsEpochPreserving1904DateFormula(formula))
+                {
+                    formula = null;
+                    diagnostics.Omit("xls.formula.unsupported",
+                        "A 1904 calendar formula could not be translated to the 1900 date system without changing its recalculated result. Its normalized value was retained.",
+                        input.Offset);
+                }
                 budget.Cell(text);
                 hasParagraph = true;
                 var merge = _merges.GetValueOrDefault(key);
-                (cells ??= []).Add(new SpreadsheetCell(new CellAddress(row, key % Columns), value, input.Formula,
+                (cells ??= []).Add(new SpreadsheetCell(new CellAddress(row, key % Columns), value, formula,
                     style.NumberFormat, text, merge.Columns, merge.Rows, style.Shading)
                 {
                     Alignment = style.Alignment(value),
@@ -467,8 +478,101 @@ internal sealed class XlsSheetReader(
     }
 
     // Standard digit-width approximation in the absence of resolved fonts.
-    private static double ColumnPoints(double width) =>
-        Math.Truncate(Math.Clamp(width, 0, 255) * 7 + 18 * 7 / 256d) * 0.75;
+    private static double ColumnPoints(double width) => SpreadsheetColumnWidth.ToPoints(width);
+
+    private bool IsEpochPreserving1904DateFormula(string formula)
+    {
+        ReadOnlySpan<char> span = formula.AsSpan().Trim();
+        if (span.IsEmpty || span[0] != '=')
+            return false;
+        int pos = 1;
+        int dim = ParseDateDimExpr(span, ref pos);
+        return pos == span.Length && dim == 1;
+    }
+
+    private int ParseDateDimExpr(ReadOnlySpan<char> span, ref int pos)
+    {
+        if (pos >= span.Length)
+            return -1;
+
+        if (span[pos] == '(')
+        {
+            pos++;
+            if (pos < span.Length && span[pos] is '+' or '-')
+            {
+                char unary = span[pos++];
+                int inner = ParseDateDimExpr(span, ref pos);
+                if (pos >= span.Length || span[pos] != ')')
+                    return -1;
+                pos++;
+                if (inner == 0)
+                    return 0;
+                return unary == '+' && inner == 1 ? 1 : -1;
+            }
+
+            int left = ParseDateDimExpr(span, ref pos);
+            if (left < 0 || pos >= span.Length)
+                return -1;
+            if (span[pos] == ')')
+            {
+                pos++;
+                return left;
+            }
+            if (span[pos] == '%' && pos + 1 < span.Length && span[pos + 1] == ')')
+            {
+                pos += 2;
+                return left == 0 ? 0 : -1;
+            }
+
+            char op = span[pos++];
+            int right = ParseDateDimExpr(span, ref pos);
+            if (right < 0 || pos >= span.Length || span[pos] != ')')
+                return -1;
+            pos++;
+
+            return op switch
+            {
+                '+' => (left == 1 && right == 0) || (left == 0 && right == 1) ? 1 : (left == 0 && right == 0 ? 0 : -1),
+                '-' => left == 1 && right == 0 ? 1 : (left == right && (left is 0 or 1) ? 0 : -1),
+                '*' or '/' or '^' => left == 0 && right == 0 ? 0 : -1,
+                _ => -1,
+            };
+        }
+
+        int start = pos;
+        if (span[pos] == '$' || char.IsAsciiLetter(span[pos]))
+        {
+            while (pos < span.Length && (char.IsAsciiLetterOrDigit(span[pos]) || span[pos] == '$'))
+                pos++;
+            string token = span[start..pos].ToString();
+            if (token is "TRUE" or "FALSE")
+                return -1;
+            if (!CellAddress.TryParse(token, out CellAddress addr) || (uint)addr.Column >= Columns)
+                return -1;
+            if (!_cells.TryGetValue(Key(addr.Row, addr.Column), out InputCell refCell))
+                return -1;
+            string? refFmt = styles.Resolve(refCell.Style, refCell.Offset).NumberFormat;
+            bool isCal = refFmt is not null && SpreadsheetNumberFormats.AnalyzeFormat(refFmt).Calendar;
+            if (!isCal)
+                return -1;
+            if (refCell.Value.IsNumber && refCell.Value.Number + 1462 < 61)
+                return -1;
+            return 1;
+        }
+
+        if (char.IsAsciiDigit(span[pos]) || span[pos] == '.')
+        {
+            while (pos < span.Length && (char.IsAsciiDigit(span[pos]) || span[pos] is '.' or 'E' or 'e' or '+' or '-'))
+            {
+                if (span[pos] is '+' or '-' && span[pos - 1] is not ('E' or 'e'))
+                    break;
+                pos++;
+            }
+            return double.TryParse(span[start..pos], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _) ? 0 : -1;
+        }
+
+        return -1;
+    }
 
     private static int Key(int row, int col) => row * Columns + col;
     private readonly record struct InputCell(CellValue Value, string? Formula, int Style, long Offset);

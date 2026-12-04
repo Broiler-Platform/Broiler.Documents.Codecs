@@ -18,9 +18,15 @@
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Packaging\BoundedStreamReader.cs" Link="Packaging\BoundedStreamReader.cs" />
     <Compile Include="..\Shared\Packaging\DocumentPackage.cs" Link="Packaging\DocumentPackage.cs" />
+    <Compile Include="..\Shared\Packaging\OpcPackage.cs" Link="Packaging\OpcPackage.cs" />
+    <Compile Include="..\Shared\Packaging\ZipPrefixScanner.cs" Link="Packaging\ZipPrefixScanner.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetColumnWidth.cs" Link="Spreadsheets\SpreadsheetColumnWidth.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetHyperlinks.cs" Link="Spreadsheets\SpreadsheetHyperlinks.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetIndexedPalette.cs" Link="SpreadsheetIndexedPalette.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetNumberFormats.cs" Link="Spreadsheets\SpreadsheetNumberFormats.cs" />
   </ItemGroup>
 </Project>

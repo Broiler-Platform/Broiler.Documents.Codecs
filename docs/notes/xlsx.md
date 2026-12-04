@@ -90,9 +90,11 @@ The writer produces an OPC XLSX package:
 |---|---|
 | `xlsx.corrupt` | The ZIP archive or package structure is malformed. |
 | `xlsx.missing-workbook` | The package contains no workbook relationship or `xl/workbook.xml` part. |
+| `xlsx.missing-sheet` | A worksheet declared in `workbook.xml` had an unresolved relationship or missing package part and was skipped. |
 | `xlsx.xml` | The workbook XML part is invalid or empty. |
 | `xlsx.sst` | Shared strings XML table is invalid or empty. |
 | `xlsx.styles` | Styles XML part contains malformed XML. |
 | `xlsx.sheet` | A worksheet XML part is malformed or invalid. |
 | `xlsx.rels` | A relationships XML part is malformed or invalid. |
+| `xlsx.formula.shared` | A shared formula follower cell referenced a missing master definition; its cached value was retained. |
 | `xlsx.text.control` | A control character that XML cannot represent was dropped. |

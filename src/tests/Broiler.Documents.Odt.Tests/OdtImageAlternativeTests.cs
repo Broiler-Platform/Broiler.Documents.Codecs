@@ -60,4 +60,79 @@ public sealed class OdtImageAlternativeTests
 
     private static DocumentReadResult Read(string images, IReadOnlyDictionary<string, byte[]> pictures) =>
         OdtTestPackage.ReadWithPictures(Frame(images), pictures);
+
+    [Fact]
+    public void Base64_Binary_Data_At_Exact_MaxImageBytes_With_Padding_Is_Admitted()
+    {
+        string base64 = Convert.ToBase64String(OdtTestPackage.OnePixelPng);
+        Assert.EndsWith("==", base64, StringComparison.Ordinal);
+
+        byte[] flatBytes = System.Text.Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+            "<office:document " + OdtTestPackage.NamespaceDeclarations +
+            " office:mimetype=\"" + OdtTestPackage.TextMediaType + "\" office:version=\"1.3\">" +
+            "<office:body><office:text>" +
+            Frame("<draw:image><office:binary-data>" + base64 + "</office:binary-data></draw:image>") +
+            "</office:text></office:body></office:document>");
+
+        using var exactStream = new MemoryStream(flatBytes, writable: false);
+        DocumentReadResult admitted = new OdtDocumentCodec().Read(
+            exactStream,
+            new DocumentReadOptions(limits: new DocumentLimits(maxBinBytes: OdtTestPackage.OnePixelPng.Length)));
+
+        InlineImage image = Assert.IsType<InlineImage>(Assert.Single(admitted.Document.Paragraphs).StyleAt(0).Image);
+        Assert.Equal(OdtTestPackage.OnePixelPng, image.Data.ToArray());
+
+        using var underStream = new MemoryStream(flatBytes, writable: false);
+        DocumentReadResult refused = new OdtDocumentCodec().Read(
+            underStream,
+            new DocumentReadOptions(limits: new DocumentLimits(maxBinBytes: OdtTestPackage.OnePixelPng.Length - 1)));
+        Assert.Null(Assert.Single(refused.Document.Paragraphs).StyleAt(0).Image);
+        Assert.Contains(refused.Diagnostics, d => d.Code == "odt.image.limit");
+    }
+
+    [Fact]
+    public void Linked_Sibling_Image_Reports_Linked_Disposition_To_Resource_Policy()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "broiler-odt-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(tempDir, "linked.png"), OdtTestPackage.OnePixelPng);
+            string fodtPath = Path.Combine(tempDir, "doc.fodt");
+            File.WriteAllText(
+                fodtPath,
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<office:document " + OdtTestPackage.NamespaceDeclarations +
+                " office:mimetype=\"" + OdtTestPackage.TextMediaType + "\" office:version=\"1.3\">" +
+                "<office:body><office:text>" +
+                Frame("<draw:image xlink:href=\"linked.png\"/>") +
+                "</office:text></office:body></office:document>");
+
+            var policy = new RecordingPolicy();
+            using var stream = File.OpenRead(fodtPath);
+            DocumentReadResult result = new OdtDocumentCodec().Read(
+                stream,
+                new DocumentReadOptions(resourcePolicy: policy));
+
+            Assert.NotNull(result.Document.Paragraphs[0].StyleAt(0).Image);
+            Assert.Equal(Broiler.Documents.Resources.DocumentResourceDisposition.Linked, Assert.Single(policy.Dispositions));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class RecordingPolicy : DocumentResourcePolicy
+    {
+        public List<Broiler.Documents.Resources.DocumentResourceDisposition> Dispositions { get; } = [];
+
+        public override DocumentResourceDecision Decide(DocumentResourceRequest request)
+        {
+            Dispositions.Add(request.Disposition);
+            return DocumentResourcePolicy.Default.Decide(request);
+        }
+    }
 }

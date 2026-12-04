@@ -114,7 +114,7 @@ internal static class PdfModelProjector
         IReadOnlyList<PdfTextLine> lines,
         IReadOnlyList<PdfPlacedImage> images,
         bool insertPageBreak,
-        int maxParagraphs)
+        PdfParagraphBudget budget)
     {
         var paragraphs = new List<RichTextParagraph>();
         if (lines.Count == 0 && images.Count == 0)
@@ -224,14 +224,13 @@ internal static class PdfModelProjector
         {
             if (items[i].Image is { } image)
             {
-                // A picture past the allowance is left out rather than failing
-                // the read, which is what the allowance has always done to them.
-                if (paragraphs.Count < maxParagraphs)
+                // Pictures are optional when the paragraph allowance is exhausted.
+                if (budget.TryCharge())
                     paragraphs.Add(ImageParagraph(image));
                 continue;
             }
 
-            Emit(paragraphs, items[i].Lines!, lists[i], maxParagraphs);
+            Emit(paragraphs, items[i].Lines!, lists[i], budget);
         }
 
         if (insertPageBreak && paragraphs.Count > 0)
@@ -239,6 +238,7 @@ internal static class PdfModelProjector
             // A page boundary is represented as an empty paragraph, which is the
             // only page-break notion the shared model has today. It is opt-in
             // precisely because it is a weaker statement than a real page break.
+            budget.Charge();
             paragraphs.Add(RichTextParagraph.Empty);
         }
 
@@ -592,13 +592,12 @@ internal static class PdfModelProjector
         return kinds;
     }
 
-    private static void Emit(List<RichTextParagraph> paragraphs, List<PdfTextLine> lines, ListKind list, int maxParagraphs)
+    private static void Emit(List<RichTextParagraph> paragraphs, List<PdfTextLine> lines, ListKind list, PdfParagraphBudget budget)
     {
         if (lines.Count == 0)
             return;
 
-        if (paragraphs.Count >= maxParagraphs)
-            throw PdfWorkBudget.Exceeded(nameof(DocumentLimits.MaxParagraphCount), maxParagraphs);
+        budget.Charge();
 
         var spans = new List<PdfTextSpan>();
         bool isList = list != ListKind.None;
@@ -640,15 +639,22 @@ internal static class PdfModelProjector
         if (spans.Count == 0)
             return RichTextParagraph.Empty.WithParagraphStyle(style);
 
-        RichTextParagraph paragraph = RichTextParagraph.Create(spans[0].Text, spans[0].Style, style);
-        for (int i = 1; i < spans.Count; i++)
-        {
-            if (spans[i].Text.Length == 0)
-                continue;
-            paragraph = paragraph.InsertText(paragraph.Length, spans[i].Text, spans[i].Style);
-        }
+        if (spans.Count == 1)
+            return RichTextParagraph.Create(spans[0].Text, spans[0].Style, style);
 
-        return paragraph;
+        return BuildRange(spans, 0, spans.Count).WithParagraphStyle(style);
+    }
+
+    // Merge adjacent halves so each run is copied only once per level.
+    private static RichTextParagraph BuildRange(List<PdfTextSpan> spans, int start, int count)
+    {
+        if (count == 1)
+            return RichTextParagraph.Create(spans[start].Text, spans[start].Style);
+
+        int half = count / 2;
+        RichTextParagraph left = BuildRange(spans, start, half);
+        RichTextParagraph right = BuildRange(spans, start + half, count - half);
+        return left.Append(right);
     }
 
     private static List<PdfTextSpan> StripLeading(List<PdfTextSpan> spans, int count)

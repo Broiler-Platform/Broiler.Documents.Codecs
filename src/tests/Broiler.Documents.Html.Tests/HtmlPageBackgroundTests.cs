@@ -65,7 +65,8 @@ public sealed class HtmlPageBackgroundTests
         ];
         string uri = "data:image/png;base64," + Convert.ToBase64String(png);
 
-        RichTextDocument document = Read("<html>" + string.Format(body, uri) + "<p>text</p></body></html>");
+        string html = "<html>" + string.Format(body, uri) + "<p>text</p></body></html>";
+        RichTextDocument document = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length)));
 
         ImageFill picture = Assert.IsType<ImageFill>(document.PageBackground?.Image);
         Assert.Equal(ImageFillRepeat.Tile, picture.Repeat);
@@ -74,6 +75,9 @@ public sealed class HtmlPageBackgroundTests
         Assert.Equal(0, picture.AlignX);
         Assert.Equal(0, picture.AlignY);
         Assert.Equal(png, picture.Picture.Data.ToArray());
+
+        RichTextDocument below = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length - 1)));
+        Assert.Null(below.PageBackground?.Image);
     }
 
     [Fact]
@@ -115,10 +119,10 @@ public sealed class HtmlPageBackgroundTests
             Read(Encoding.UTF8.GetString(stream.ToArray())).PageBackground);
     }
 
-    private static RichTextDocument Read(string html)
+    private static RichTextDocument Read(string html, DocumentReadOptions? options = null)
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(html));
-        return new HtmlDocumentCodec().Read(stream).Document;
+        return new HtmlDocumentCodec().Read(stream, options).Document;
     }
 
     private static string Write(RichTextDocument document) =>

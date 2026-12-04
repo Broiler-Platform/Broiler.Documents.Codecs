@@ -37,6 +37,40 @@ public sealed class WmfRasterizerTests
     }
 
     [Fact]
+    public void A_PolyPolygon_Uses_Each_Contiguous_Point_Set()
+    {
+        var wmf = new WmfBuilder(left: 0, top: 0, right: 1000, bottom: 1000, inch: 1000);
+        wmf.Record(0x02FA, 5, 0, 0, 0, 0);
+        wmf.Record(0x012D, 0);
+        wmf.Brush(0x0000FF);
+        wmf.Record(0x012D, 1);
+        wmf.Record(0x0538, 2, 4, 4,
+            0, 0, 400, 0, 400, 1000, 0, 1000,
+            600, 0, 1000, 0, 1000, 1000, 600, 1000);
+
+        (int width, int height, byte[] rgba) = DecodePng(Assert.IsType<byte[]>(WmfRasterizer.RenderPng(wmf.ToArray())));
+        Assert.Equal((255, 0, 0, 255), Pixel(rgba, width, width / 4, height / 2));
+        Assert.Equal((255, 0, 0, 255), Pixel(rgba, width, width * 3 / 4, height / 2));
+        Assert.Equal(0, Pixel(rgba, width, width / 2, height / 2).A);
+    }
+
+    [Fact]
+    public void An_Incomplete_PolyPolygon_Keeps_The_Following_Record_Readable()
+    {
+        var wmf = new WmfBuilder(left: 0, top: 0, right: 1000, bottom: 1000, inch: 1000);
+        wmf.Record(0x02FA, 5, 0, 0, 0, 0);
+        wmf.Record(0x012D, 0);
+        wmf.Brush(0x0000FF);
+        wmf.Record(0x012D, 1);
+        wmf.Record(0x0538, 2, 4, 4, 0, 0, 1000, 0, 1000, 1000, 0, 1000);
+        wmf.Polygon((600, 0), (1000, 0), (1000, 1000), (600, 1000));
+
+        (int width, int height, byte[] rgba) = DecodePng(Assert.IsType<byte[]>(WmfRasterizer.RenderPng(wmf.ToArray())));
+        Assert.Equal(0, Pixel(rgba, width, width / 4, height / 2).A);
+        Assert.Equal((255, 0, 0, 255), Pixel(rgba, width, width * 3 / 4, height / 2));
+    }
+
+    [Fact]
     public void Data_That_Is_Not_A_Metafile_Is_Refused()
     {
         Assert.False(WmfRasterizer.IsWmf(new byte[64]));

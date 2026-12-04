@@ -19,7 +19,7 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
     private readonly Dictionary<string, int> _formats = new(StringComparer.Ordinal);
     private readonly Dictionary<InlineStyle, int> _fonts = new() { [default] = 0 };
     private readonly Dictionary<Appearance, int> _appearances = new() { [default] = 16 };
-    private readonly HashSet<string> _warnings = new(StringComparer.Ordinal);
+    private readonly LegacyWriteDiagnostics _warnings = new("xls.write.", diagnostics);
     private int _stringCount;
     private long _uniqueStringBytes;
 
@@ -31,8 +31,13 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
             "content", "The workbook export requires ordinary sheet content.");
         if (!document.RunningContent.IsEmpty || document.Sections.Any(section => section.RunningContent?.IsEmpty == false))
             Warn("print-layout", "Worksheet print headers and footers were omitted.");
-        if (document.Tables.Count > 0)
+        if (document.Tables.Count == 0)
         {
+            Check(document.ParagraphCount <= 65536, "grid", "A worksheet exceeds the BIFF8 grid.");
+        }
+        else
+        {
+            Check(document.Tables.Count <= 255, "limit", "The workbook exceeds the sheet count limit.");
             var covered = new bool[document.ParagraphCount];
             foreach (DocumentTable table in document.Tables)
             {
@@ -161,9 +166,7 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
             Check(column.ColumnIndex is >= 0 and < 256, "grid", "A column is outside the BIFF8 grid.");
             if (!column.Width.HasValue && !column.Hidden && column.OutlineLevel == 0 && !column.Collapsed)
                 continue;
-            double units = column.Width.HasValue ? Math.Round((column.Width.Value / 0.75 - 5) / 7 * 256) : 2158;
-            if (units < 0 && column.Width is >= 0 and < 3.75)
-                units = 0;
+            double units = column.Width.HasValue ? SpreadsheetColumnWidth.ToBiffUnits(column.Width.Value) : 2158;
             Check(double.IsFinite(units) && units is >= 0 and <= 65280, "dimension", "A column width is outside the BIFF8 range.");
             Record(writer, 0x007d, b =>
             {
@@ -504,15 +507,9 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
         Check(bytes.Length <= MaxRecord, "limit", "A BIFF8 record exceeds its byte limit.");
         writer.Write((ushort)type); writer.Write((ushort)bytes.Length); writer.Write(bytes);
     }
-    private void Warn(string code, string message)
-    {
-        if (_warnings.Add(code))
-            diagnostics.Add(DocumentDiagnostic.Warning("xls.write." + code, message));
-    }
-    private static void Check(bool condition, string code, string message)
-    {
-        if (!condition)
-            throw new LegacyWriteException("xls.write." + code, message);
-    }
+    private void Warn(string code, string message) => _warnings.Warn(code, message);
+
+    private static void Check(bool condition, string code, string message) =>
+        LegacyWriteDiagnostics.Check("xls.write.", condition, code, message);
     private readonly record struct Appearance(int Font, int Format, int Alignment, uint Borders, uint BorderColors, int Fill);
 }

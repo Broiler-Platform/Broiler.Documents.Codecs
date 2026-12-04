@@ -56,6 +56,16 @@ public sealed class XlsWriteTests
         Assert.Equal(longText, data["A1"]!.Value.Text);
         Assert.False(data.SummaryColumnsRight);
         Assert.False(data.SummaryRowsBelow);
+        Assert.DoesNotContain(read.Diagnostics, d => d.Code == "xls.style.omitted");
+        Assert.Equal(new double[] { 63, 72, 63, 96, 44.25, 44.25 }, sheet.ColumnWidths);
+
+        // Repeated saves keep explicit column widths stable without 5px shrinkage.
+        using var secondSave = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, codec.Write(read.Document, secondSave).Status);
+        secondSave.Position = 0;
+        var secondRead = codec.Read(secondSave);
+        Assert.Equal(sheet.ColumnWidths, secondRead.Workbook!["Numbers"]!.ColumnWidths);
+        Assert.DoesNotContain(secondRead.Diagnostics, d => d.Code == "xls.style.omitted");
 
         static SpreadsheetCell StyledCell() => new(new CellAddress(0, 0), CellValue.FromNumber(42),
             shading: new BColor(255, 255, 0)) { Font = new InlineStyle { Bold = true, FontSize = 14 }, WrapText = true };
@@ -84,6 +94,20 @@ public sealed class XlsWriteTests
         Check("xls.write.grid", new SpreadsheetWorksheet("TooWide",
             [new SpreadsheetRow(0, [Cell(0, 256, CellValue.FromNumber(1))])]));
         Check("xls.write.sheet-name", new SpreadsheetWorksheet("One", []), new SpreadsheetWorksheet("ONE", []));
+
+        // Plain paragraph count > 65536 and table count > 255 fail preflight before workbook projection.
+        RichTextDocument oversizedPlain = RichTextDocument.FromParagraphs(
+            Enumerable.Range(0, 65537).Select(_ => RichTextParagraph.Empty).ToArray());
+        using var plainTarget = new MemoryStream([42]);
+        DocumentWriteResult plainRejected = new XlsDocumentCodec().Write(oversizedPlain, plainTarget);
+        Assert.Equal(DocumentResultStatus.Rejected, plainRejected.Status);
+        Assert.Contains(plainRejected.Diagnostics, d => d.Code == "xls.write.grid");
+        Assert.Equal(new byte[] { 42 }, plainTarget.ToArray());
+
+        var manySheets = Enumerable.Range(1, 256)
+            .Select(i => new SpreadsheetWorksheet($"S{i}", [new SpreadsheetRow(0, [Cell(0, 0, CellValue.FromNumber(i))])]))
+            .ToArray();
+        Check("xls.write.limit", manySheets);
 
         static void Check(string code, params SpreadsheetWorksheet[] sheets)
         {

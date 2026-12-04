@@ -28,6 +28,31 @@ internal readonly struct PdfRectangle(double left, double bottom, double right, 
         double.IsFinite(Left) && double.IsFinite(Bottom) && double.IsFinite(Right) && double.IsFinite(Top) &&
         Width > 0 && Height > 0;
 
+    public static bool TryReadCoordinates(PdfObjectStore store, PdfObject? value, Span<double> coordinates, bool exactCount = false)
+    {
+        if (store.Resolve(value) is not PdfArray array || (exactCount ? array.Count != 4 : array.Count < 4))
+            return false;
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (store.Resolve(array[i]) is not PdfNumber number || !double.IsFinite(number.Value))
+                return false;
+            coordinates[i] = number.Value;
+        }
+
+        return true;
+    }
+
+    public static PdfRectangle? Read(PdfObjectStore store, PdfObject? value)
+    {
+        Span<double> coordinates = stackalloc double[4];
+        if (!TryReadCoordinates(store, value, coordinates))
+            return null;
+
+        var rectangle = new PdfRectangle(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
+        return rectangle.IsUsable ? rectangle : null;
+    }
+
     public override string ToString() =>
         string.Create(CultureInfo.InvariantCulture, $"[{Left} {Bottom} {Right} {Top}]");
 }
@@ -260,21 +285,7 @@ internal static class PdfPageTree
             return normalized % 90 == 0 ? normalized : 0;
         }
 
-        private static PdfRectangle? ReadRectangle(PdfObjectStore store, PdfObject? value)
-        {
-            if (store.Resolve(value) is not PdfArray array || array.Count < 4)
-                return null;
-
-            Span<double> coordinates = stackalloc double[4];
-            for (int i = 0; i < 4; i++)
-            {
-                if (store.Resolve(array[i]) is not PdfNumber number || !double.IsFinite(number.Value))
-                    return null;
-                coordinates[i] = number.Value;
-            }
-
-            var rectangle = new PdfRectangle(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
-            return rectangle.IsUsable ? rectangle : null;
-        }
+        private static PdfRectangle? ReadRectangle(PdfObjectStore store, PdfObject? value) =>
+            PdfRectangle.Read(store, value);
     }
 }

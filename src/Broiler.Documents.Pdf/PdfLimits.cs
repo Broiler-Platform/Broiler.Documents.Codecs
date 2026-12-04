@@ -72,6 +72,10 @@ public sealed class PdfLimits(
     public long MaxInputBytes { get; } = Positive(maxInputBytes, nameof(maxInputBytes));
 
     /// <summary>Maximum length of a single name, string, or numeric token.</summary>
+    /// <remarks>
+    /// Names and strings count decoded bytes. A string's source payload may use
+    /// up to four bytes per configured byte, allowing octal escapes at full length.
+    /// </remarks>
     public int MaxTokenLength { get; } = Positive(maxTokenLength, nameof(maxTokenLength));
 
     /// <summary>Maximum number of indirect objects the store will hold.</summary>
@@ -80,7 +84,7 @@ public sealed class PdfLimits(
     /// <summary>Maximum entries in a single array or dictionary.</summary>
     public int MaxContainerEntries { get; } = Positive(maxContainerEntries, nameof(maxContainerEntries));
 
-    /// <summary>Maximum nesting depth of arrays and dictionaries.</summary>
+    /// <summary>Maximum nesting depth of arrays, dictionaries and indirect object loads.</summary>
     public int MaxNestingDepth { get; } = Positive(maxNestingDepth, nameof(maxNestingDepth));
 
     /// <summary>Maximum cross-reference sections in a <c>/Prev</c> chain.</summary>

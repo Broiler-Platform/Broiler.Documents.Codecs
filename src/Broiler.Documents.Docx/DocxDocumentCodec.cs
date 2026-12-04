@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Broiler.Documents.Model;
+using Broiler.Documents.Packaging;
 
 namespace Broiler.Documents.Docx;
 
@@ -11,8 +12,6 @@ namespace Broiler.Documents.Docx;
 /// </summary>
 public sealed class DocxDocumentCodec : DocumentCodec
 {
-    private static readonly byte[] ZipLocalHeader = [0x50, 0x4B, 0x03, 0x04];
-
     public DocxDocumentCodec() : base(new DocumentFormatDescriptor("DOCX", [DocxNamespaces.PackageContentType], [".docx"])) { }
 
     public override bool CanRead => true;
@@ -25,12 +24,12 @@ public sealed class DocxDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        bool hasDocxHint = Descriptor.MatchesExtension(GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
+        bool hasDocxHint = Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
 
-        if (StartsWith(span, ZipLocalHeader))
+        if (ZipPrefixScanner.HasLocalHeader(span))
         {
-            ZipPrefixInfo info = InspectZipPrefix(span);
-            if (info.HasWordDocument)
+            ZipPartPrefixInfo info = ZipPrefixScanner.InspectForPart(span, "word/document.xml");
+            if (info.HasTargetPart)
             {
                 return DocumentProbeResult.Match(
                     DocumentProbeConfidence.High,
@@ -69,7 +68,10 @@ public sealed class DocxDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(source);
         DocumentReadOptions effective = options ?? DocumentReadOptions.Default;
-        DocxReadInput input = ReadAllBytes(source, effective.Limits.MaxDocumentBytes);
+        if (effective.GetType() != typeof(DocumentReadOptions))
+            return DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), effective.GetType());
+
+        BoundedReadBuffer input = BoundedStreamReader.Read(source, effective.Limits.MaxDocumentBytes);
         if (input.Truncated)
         {
             return new DocumentReadResult(RichTextDocument.Empty,
@@ -79,99 +81,15 @@ public sealed class DocxDocumentCodec : DocumentCodec
         return DocxReader.Read(input.Bytes, effective);
     }
 
-    public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null) =>
-        DocxWriter.Write(document, destination, options);
+    public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null)
+    {
+        DocumentWriteOptions effective = options ?? DocumentWriteOptions.Default;
+        if (effective.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), effective.GetType());
+
+        return DocxWriter.Write(document, destination, effective);
+    }
 
     public static byte[] WriteToArray(RichTextDocument document, DocumentWriteOptions? options = null) =>
         DocxWriter.WriteToArray(document, options);
-
-    private static DocxReadInput ReadAllBytes(Stream source, long maxBytes)
-    {
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[8192];
-        long total = 0;
-
-        while (true)
-        {
-            int read = source.Read(chunk, 0, chunk.Length);
-            if (read == 0)
-                return new DocxReadInput(buffer.ToArray(), Truncated: false);
-
-            if (total + read > maxBytes)
-            {
-                int allowed = (int)Math.Max(0, maxBytes - total);
-                if (allowed > 0)
-                    buffer.Write(chunk, 0, allowed);
-                return new DocxReadInput(buffer.ToArray(), Truncated: true);
-            }
-
-            buffer.Write(chunk, 0, read);
-            total += read;
-        }
-    }
-
-    private static ZipPrefixInfo InspectZipPrefix(ReadOnlySpan<byte> span)
-    {
-        bool hasWordDocument = false;
-        int offset = 0;
-        int consumed = 0;
-
-        while (offset + 30 <= span.Length && StartsWith(span[offset..], ZipLocalHeader))
-        {
-            ushort fileNameLength = ReadUInt16(span, offset + 26);
-            ushort extraLength = ReadUInt16(span, offset + 28);
-            int nameOffset = offset + 30;
-            int nameEnd = nameOffset + fileNameLength;
-            if (nameEnd > span.Length)
-                break;
-
-            string name = DecodeAsciiName(span[nameOffset..nameEnd]);
-            if (name.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase))
-                hasWordDocument = true;
-
-            consumed = nameEnd;
-            uint compressedSize = ReadUInt32(span, offset + 18);
-            if ((ReadUInt16(span, offset + 6) & 0x0008) != 0)
-                break;
-
-            long next = (long)nameOffset + fileNameLength + extraLength + compressedSize;
-            if (next <= offset || next > int.MaxValue)
-                break;
-            offset = (int)next;
-        }
-
-        return new ZipPrefixInfo(hasWordDocument, consumed);
-    }
-
-    private static bool StartsWith(ReadOnlySpan<byte> span, ReadOnlySpan<byte> pattern) =>
-        span.Length >= pattern.Length && span[..pattern.Length].SequenceEqual(pattern);
-
-    private static ushort ReadUInt16(ReadOnlySpan<byte> span, int offset) =>
-        offset + 2 <= span.Length
-            ? (ushort)(span[offset] | (span[offset + 1] << 8))
-            : (ushort)0;
-
-    private static uint ReadUInt32(ReadOnlySpan<byte> span, int offset) =>
-        offset + 4 <= span.Length
-            ? (uint)(span[offset] | (span[offset + 1] << 8) | (span[offset + 2] << 16) | (span[offset + 3] << 24))
-            : 0;
-
-    private static string DecodeAsciiName(ReadOnlySpan<byte> bytes)
-    {
-        char[] chars = new char[bytes.Length];
-        for (int i = 0; i < bytes.Length; i++)
-        {
-            byte value = bytes[i];
-            chars[i] = value <= 0x7F ? (char)value : '?';
-        }
-
-        return new string(chars).Replace('\\', '/');
-    }
-
-    private static string? GetExtension(string? fileName) =>
-        string.IsNullOrEmpty(fileName) ? null : Path.GetExtension(fileName);
-
-    private readonly record struct DocxReadInput(byte[] Bytes, bool Truncated);
-
-    private readonly record struct ZipPrefixInfo(bool HasWordDocument, int BytesConsumed);
 }

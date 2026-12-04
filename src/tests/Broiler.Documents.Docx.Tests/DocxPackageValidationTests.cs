@@ -1,7 +1,25 @@
+using System.Xml.Linq;
+
 namespace Broiler.Documents.Docx.Tests;
 
 public sealed class DocxPackageValidationTests
 {
+    [Fact]
+    public void The_Iterative_Xml_Copy_Preserves_Namespaces_And_Node_Kinds()
+    {
+        XElement wrapper = XElement.Parse(
+            "<outer xmlns='urn:outer' xmlns:o='urn:objects'>" +
+            "<o:style o:kind='run'><property> <![CDATA[data]]><!--extra--><?setting value?></property><empty/></o:style>" +
+            "</outer>", LoadOptions.PreserveWhitespace);
+        XElement source = Assert.Single(wrapper.Elements());
+        XElement copy = DocxPackage.CopyElement(source);
+
+        Assert.True(XNode.DeepEquals(source, copy));
+        Assert.Null(copy.Parent);
+        Assert.Same(wrapper, source.Parent);
+        Assert.NotSame(source.FirstNode, copy.FirstNode);
+    }
+
     [Theory]
     [InlineData("<!DOCTYPE root [<!ENTITY text 'expanded'>]><root>&text;</root>")]
     [InlineData("<root>")]

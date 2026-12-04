@@ -202,22 +202,10 @@ internal sealed class RtfStyleSheet
             ResolveResources(style, fonts, colors);
         }
 
-        // 2. Resolve inheritance chains for paragraph styles
-        var visited = new HashSet<int>();
-        foreach (RtfStyle style in _paragraphStyles.Values)
-        {
-            visited.Clear();
-            ResolveParagraphStyleInheritance(style, visited);
-        }
+        ResolveChains(_paragraphStyles, paragraph: true);
+        ResolveChains(_characterStyles, paragraph: false);
 
-        // 3. Resolve inheritance chains for character styles
-        foreach (RtfStyle style in _characterStyles.Values)
-        {
-            visited.Clear();
-            ResolveCharacterStyleInheritance(style, visited);
-        }
-
-        // 4. Precompute ParagraphStyle and InlineStyle instances
+        // Precompute ParagraphStyle and InlineStyle instances
         foreach (RtfStyle style in _paragraphStyles.Values)
             ComputeParagraphStyle(style);
         foreach (RtfStyle style in _characterStyles.Values)
@@ -276,76 +264,86 @@ internal sealed class RtfStyleSheet
 
     private string? _defaultFontFamily;
 
-    private void ResolveParagraphStyleInheritance(RtfStyle style, HashSet<int> visited)
+    private void ResolveChains(Dictionary<int, RtfStyle> styles, bool paragraph)
     {
-        if (!visited.Add(style.Id))
-            return; // Cycle protection
-
-        if (style.BasedOn is null && IsBasedOnWriterHeading(style.FullName))
+        var visited = new HashSet<int>();
+        var chain = new List<RtfStyle>();
+        foreach (RtfStyle start in styles.Values)
         {
-            style.FontFamily ??= _defaultFontFamily ?? WriterHeading.FontFamily;
-            style.FontSize ??= WriterHeading.FontSize;
-            style.SpacingBefore ??= WriterHeading.SpacingBefore;
-            style.SpacingAfter ??= WriterHeading.SpacingAfter;
-            style.KeepWithNext ??= WriterHeading.KeepWithNext;
+            RtfStyle? current = start;
+            while (current is not null && visited.Add(current.Id))
+            {
+                chain.Add(current);
+                current = Parent(current);
+            }
+
+            // A cycle needs another pass for properties that wrap around the
+            // starting style. Each style keeps its own values and fills gaps
+            // from the closest ancestor that supplies them.
+            int cycleStart = current is null ? -1 : chain.IndexOf(current);
+            if (cycleStart >= 0)
+            {
+                for (int i = chain.Count - 1; i >= cycleStart; i--)
+                    ApplyInheritance(chain[i], Parent(chain[i]), paragraph);
+            }
+
+            for (int i = chain.Count - 1; i >= 0; i--)
+                ApplyInheritance(chain[i], Parent(chain[i]), paragraph);
+            chain.Clear();
+        }
+
+        RtfStyle? Parent(RtfStyle style) =>
+            style.BasedOn is int id && id != style.Id && styles.TryGetValue(id, out RtfStyle? parent)
+                ? parent
+                : null;
+    }
+
+    private void ApplyInheritance(RtfStyle style, RtfStyle? parent, bool paragraph)
+    {
+        if (parent is null)
+        {
+            if (paragraph && style.BasedOn is null && IsBasedOnWriterHeading(style.FullName))
+            {
+                style.FontFamily ??= _defaultFontFamily ?? WriterHeading.FontFamily;
+                style.FontSize ??= WriterHeading.FontSize;
+                style.SpacingBefore ??= WriterHeading.SpacingBefore;
+                style.SpacingAfter ??= WriterHeading.SpacingAfter;
+                style.KeepWithNext ??= WriterHeading.KeepWithNext;
+            }
             return;
         }
 
-        if (style.BasedOn is int baseId && baseId != style.Id && _paragraphStyles.TryGetValue(baseId, out RtfStyle? baseStyle))
+        if (paragraph)
         {
-            ResolveParagraphStyleInheritance(baseStyle, visited);
-
             // Inherit unset paragraph properties
-            style.Alignment ??= baseStyle.Alignment;
-            style.IndentLevel ??= baseStyle.IndentLevel;
-            style.LeftIndent ??= baseStyle.LeftIndent;
-            style.FirstLineIndent ??= baseStyle.FirstLineIndent;
-            style.RightIndent ??= baseStyle.RightIndent;
-            style.SpacingBefore ??= baseStyle.SpacingBefore;
-            style.SpacingAfter ??= baseStyle.SpacingAfter;
-            style.LineSpacing ??= baseStyle.LineSpacing;
-            style.MultipleLineSpacing ??= baseStyle.MultipleLineSpacing;
-            style.ParagraphBackground ??= baseStyle.ParagraphBackground;
-            style.PageBreakBefore ??= baseStyle.PageBreakBefore;
-            style.KeepWithNext ??= baseStyle.KeepWithNext;
-            style.AutoSpaceBefore ??= baseStyle.AutoSpaceBefore;
-            style.AutoSpaceAfter ??= baseStyle.AutoSpaceAfter;
-            style.TabStops ??= baseStyle.TabStops;
-
-            // Inherit unset character formatting
-            style.FontFamily ??= baseStyle.FontFamily;
-            style.FontSize ??= baseStyle.FontSize;
-            style.Bold ??= baseStyle.Bold;
-            style.Italic ??= baseStyle.Italic;
-            style.Underline ??= baseStyle.Underline;
-            style.Strikethrough ??= baseStyle.Strikethrough;
-            style.Foreground ??= baseStyle.Foreground;
-            style.Background ??= baseStyle.Background;
-            style.Capitalization ??= baseStyle.Capitalization;
-            style.Hidden ??= baseStyle.Hidden;
+            style.Alignment ??= parent.Alignment;
+            style.IndentLevel ??= parent.IndentLevel;
+            style.LeftIndent ??= parent.LeftIndent;
+            style.FirstLineIndent ??= parent.FirstLineIndent;
+            style.RightIndent ??= parent.RightIndent;
+            style.SpacingBefore ??= parent.SpacingBefore;
+            style.SpacingAfter ??= parent.SpacingAfter;
+            style.LineSpacing ??= parent.LineSpacing;
+            style.MultipleLineSpacing ??= parent.MultipleLineSpacing;
+            style.ParagraphBackground ??= parent.ParagraphBackground;
+            style.PageBreakBefore ??= parent.PageBreakBefore;
+            style.KeepWithNext ??= parent.KeepWithNext;
+            style.AutoSpaceBefore ??= parent.AutoSpaceBefore;
+            style.AutoSpaceAfter ??= parent.AutoSpaceAfter;
+            style.TabStops ??= parent.TabStops;
         }
-    }
 
-    private void ResolveCharacterStyleInheritance(RtfStyle style, HashSet<int> visited)
-    {
-        if (!visited.Add(style.Id))
-            return; // Cycle protection
-
-        if (style.BasedOn is int baseId && baseId != style.Id && _characterStyles.TryGetValue(baseId, out RtfStyle? baseStyle))
-        {
-            ResolveCharacterStyleInheritance(baseStyle, visited);
-
-            style.FontFamily ??= baseStyle.FontFamily;
-            style.FontSize ??= baseStyle.FontSize;
-            style.Bold ??= baseStyle.Bold;
-            style.Italic ??= baseStyle.Italic;
-            style.Underline ??= baseStyle.Underline;
-            style.Strikethrough ??= baseStyle.Strikethrough;
-            style.Foreground ??= baseStyle.Foreground;
-            style.Background ??= baseStyle.Background;
-            style.Capitalization ??= baseStyle.Capitalization;
-            style.Hidden ??= baseStyle.Hidden;
-        }
+        // Inherit unset character formatting
+        style.FontFamily ??= parent.FontFamily;
+        style.FontSize ??= parent.FontSize;
+        style.Bold ??= parent.Bold;
+        style.Italic ??= parent.Italic;
+        style.Underline ??= parent.Underline;
+        style.Strikethrough ??= parent.Strikethrough;
+        style.Foreground ??= parent.Foreground;
+        style.Background ??= parent.Background;
+        style.Capitalization ??= parent.Capitalization;
+        style.Hidden ??= parent.Hidden;
     }
 
     private static void ComputeParagraphStyle(RtfStyle style)
@@ -359,19 +357,7 @@ internal sealed class RtfStyleSheet
         if (style.SpacingBefore.HasValue) para = para with { SpacingBefore = style.SpacingBefore.Value };
         if (style.SpacingAfter.HasValue) para = para with { SpacingAfter = style.SpacingAfter.Value };
         if (style.LineSpacing.HasValue)
-        {
-            long amount = style.LineSpacing.Value;
-            para = amount == 0
-                ? para with { LineSpacing = 1f, LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f }
-                : (style.MultipleLineSpacing == true)
-                    ? para with { LineSpacing = (float)Math.Min(Math.Abs(amount) / 240d, 100d), LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f }
-                    : para with
-                    {
-                        LineSpacing = 1f,
-                        LineHeightRule = amount < 0 ? LineHeightRule.Exact : LineHeightRule.AtLeast,
-                        LineHeight = Math.Min(ParagraphStyle.MaxLineHeight, Math.Abs(amount) / 20f),
-                    };
-        }
+            para = ApplyLineSpacing(para, style.LineSpacing.Value, style.MultipleLineSpacing == true);
         if (style.ParagraphBackground.HasValue && !style.ParagraphBackground.Value.IsEmpty)
             para = para with { Background = style.ParagraphBackground.Value };
         if (style.PageBreakBefore.HasValue)
@@ -382,38 +368,40 @@ internal sealed class RtfStyleSheet
             para = para with { TabStops = new ParagraphTabStops(style.TabStops) };
 
         style.ResolvedParagraph = style.Own.Reset(para);
-
-        InlineStyle inline = InlineStyle.Default;
-        if (style.FontFamily is not null) inline = inline with { FontFamily = style.FontFamily };
-        if (style.FontSize.HasValue) inline = inline with { FontSize = style.FontSize.Value };
-        if (style.Bold == true) inline = inline with { Bold = true };
-        if (style.Italic == true) inline = inline with { Italic = true };
-        if (style.Underline == true) inline = inline with { Underline = true };
-        if (style.Strikethrough == true) inline = inline with { Strikethrough = true };
-        if (style.Foreground.HasValue && !style.Foreground.Value.IsEmpty) inline = inline with { Foreground = style.Foreground.Value };
-        if (style.Background.HasValue && !style.Background.Value.IsEmpty) inline = inline with { Background = style.Background.Value };
-        if (style.Capitalization.HasValue && style.Capitalization.Value != TextCapitalization.None)
-            inline = inline with { Capitalization = style.Capitalization.Value };
-        if (style.Hidden == true) inline = inline with { Hidden = true };
-
-        style.ResolvedInline = style.Own.Reset(inline);
+        style.ResolvedInline = style.Own.Reset(ApplyInlineFormatting(InlineStyle.Default, style));
     }
 
     private static void ComputeCharacterStyle(RtfStyle style)
     {
-        InlineStyle inline = InlineStyle.Default;
-        if (style.FontFamily is not null) inline = inline with { FontFamily = style.FontFamily };
-        if (style.FontSize.HasValue) inline = inline with { FontSize = style.FontSize.Value };
-        if (style.Bold == true) inline = inline with { Bold = true };
-        if (style.Italic == true) inline = inline with { Italic = true };
-        if (style.Underline == true) inline = inline with { Underline = true };
-        if (style.Strikethrough == true) inline = inline with { Strikethrough = true };
-        if (style.Foreground.HasValue && !style.Foreground.Value.IsEmpty) inline = inline with { Foreground = style.Foreground.Value };
-        if (style.Background.HasValue && !style.Background.Value.IsEmpty) inline = inline with { Background = style.Background.Value };
-        if (style.Capitalization.HasValue && style.Capitalization.Value != TextCapitalization.None)
-            inline = inline with { Capitalization = style.Capitalization.Value };
-        if (style.Hidden == true) inline = inline with { Hidden = true };
+        style.ResolvedInline = ApplyInlineFormatting(InlineStyle.Default, style);
+    }
 
-        style.ResolvedInline = inline;
+    internal static ParagraphStyle ApplyLineSpacing(ParagraphStyle para, long amount, bool multiple) =>
+        amount == 0
+            ? para with { LineSpacing = 1f, LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f }
+            : multiple
+                ? para with { LineSpacing = (float)Math.Min(Math.Abs(amount) / 240d, 100d), LineHeightRule = LineHeightRule.Proportional, LineHeight = 0f }
+                : para with
+                {
+                    LineSpacing = 1f,
+                    LineHeightRule = amount < 0 ? LineHeightRule.Exact : LineHeightRule.AtLeast,
+                    LineHeight = Math.Min(ParagraphStyle.MaxLineHeight, Math.Abs(amount) / 20f),
+                };
+
+    internal static InlineStyle ApplyInlineFormatting(InlineStyle current, RtfStyle style)
+    {
+        InlineStyle result = current;
+        if (style.FontFamily is not null) result = result with { FontFamily = style.FontFamily };
+        if (style.FontSize.HasValue) result = result with { FontSize = style.FontSize.Value };
+        if (style.Bold.HasValue) result = result with { Bold = style.Bold.Value };
+        if (style.Italic.HasValue) result = result with { Italic = style.Italic.Value };
+        if (style.Underline.HasValue) result = result with { Underline = style.Underline.Value };
+        if (style.Strikethrough.HasValue) result = result with { Strikethrough = style.Strikethrough.Value };
+        if (style.Foreground.HasValue && !style.Foreground.Value.IsEmpty) result = result with { Foreground = style.Foreground.Value };
+        if (style.Background.HasValue && !style.Background.Value.IsEmpty) result = result with { Background = style.Background.Value };
+        if (style.Capitalization.HasValue && style.Capitalization.Value != TextCapitalization.None)
+            result = result with { Capitalization = style.Capitalization.Value };
+        if (style.Hidden.HasValue) result = result with { Hidden = style.Hidden.Value };
+        return result;
     }
 }

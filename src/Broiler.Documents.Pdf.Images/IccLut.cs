@@ -103,10 +103,16 @@ internal sealed class IccLut
     /// than four inputs, anything but three outputs, a grid past the tag's
     /// bytes, or an element of a type it does not know.
     /// </summary>
-    public static bool TryRead(ReadOnlySpan<byte> tag, bool lab, out IccLut? lut, out string? declined)
+    public static bool TryRead(
+        ReadOnlySpan<byte> tag,
+        bool lab,
+        out IccLut? lut,
+        out string? declined,
+        System.Threading.CancellationToken cancellation = default)
     {
         lut = null;
         declined = null;
+        cancellation.ThrowIfCancellationRequested();
 
         if (tag.Length < 32)
         {
@@ -132,14 +138,20 @@ internal sealed class IccLut
 
         return type switch
         {
-            "mft1" => TryReadLut8(tag, inputs, lab, out lut, out declined),
-            "mft2" => TryReadLut16(tag, inputs, lab, out lut, out declined),
-            "mAB " => TryReadAtoB(tag, inputs, lab, out lut, out declined),
+            "mft1" => TryReadLut8(tag, inputs, lab, cancellation, out lut, out declined),
+            "mft2" => TryReadLut16(tag, inputs, lab, cancellation, out lut, out declined),
+            "mAB " => TryReadAtoB(tag, inputs, lab, cancellation, out lut, out declined),
             _ => Decline("a lookup table of a type this reader does not convert", out lut, out declined),
         };
     }
 
-    private static bool TryReadLut8(ReadOnlySpan<byte> tag, int inputs, bool lab, out IccLut? lut, out string? declined)
+    private static bool TryReadLut8(
+        ReadOnlySpan<byte> tag,
+        int inputs,
+        bool lab,
+        System.Threading.CancellationToken cancellation,
+        out IccLut? lut,
+        out string? declined)
     {
         lut = null;
         declined = null;
@@ -153,15 +165,21 @@ internal sealed class IccLut
             return Decline("a lookup table larger than its tag", out lut, out declined);
 
         int at = 48;
-        IccCurve[] a = ReadTables(tag, ref at, inputs, 256, wide: false);
-        float[] table = ReadGrid(tag, ref at, gridSamples * 3, wide: false);
-        IccCurve[] b = ReadTables(tag, ref at, 3, 256, wide: false);
+        IccCurve[] a = ReadTables(tag, ref at, inputs, 256, wide: false, cancellation);
+        float[] table = ReadGrid(tag, ref at, gridSamples * 3, wide: false, cancellation);
+        IccCurve[] b = ReadTables(tag, ref at, 3, 256, wide: false, cancellation);
 
         lut = new IccLut(inputs, a, Uniform(points, inputs), table, null, null, b, lab ? IccPcsEncoding.Lab : IccPcsEncoding.Xyz);
         return true;
     }
 
-    private static bool TryReadLut16(ReadOnlySpan<byte> tag, int inputs, bool lab, out IccLut? lut, out string? declined)
+    private static bool TryReadLut16(
+        ReadOnlySpan<byte> tag,
+        int inputs,
+        bool lab,
+        System.Threading.CancellationToken cancellation,
+        out IccLut? lut,
+        out string? declined)
     {
         lut = null;
         declined = null;
@@ -180,15 +198,21 @@ internal sealed class IccLut
             return Decline("a lookup table larger than its tag", out lut, out declined);
 
         int at = 52;
-        IccCurve[] a = ReadTables(tag, ref at, inputs, inEntries, wide: true);
-        float[] table = ReadGrid(tag, ref at, gridSamples * 3, wide: true);
-        IccCurve[] b = ReadTables(tag, ref at, 3, outEntries, wide: true);
+        IccCurve[] a = ReadTables(tag, ref at, inputs, inEntries, wide: true, cancellation);
+        float[] table = ReadGrid(tag, ref at, gridSamples * 3, wide: true, cancellation);
+        IccCurve[] b = ReadTables(tag, ref at, 3, outEntries, wide: true, cancellation);
 
         lut = new IccLut(inputs, a, Uniform(points, inputs), table, null, null, b, lab ? IccPcsEncoding.LabLegacy : IccPcsEncoding.Xyz);
         return true;
     }
 
-    private static bool TryReadAtoB(ReadOnlySpan<byte> tag, int inputs, bool lab, out IccLut? lut, out string? declined)
+    private static bool TryReadAtoB(
+        ReadOnlySpan<byte> tag,
+        int inputs,
+        bool lab,
+        System.Threading.CancellationToken cancellation,
+        out IccLut? lut,
+        out string? declined)
     {
         lut = null;
         declined = null;
@@ -207,15 +231,15 @@ internal sealed class IccLut
             return Decline("a lookup table missing an element its others need", out lut, out declined);
         }
 
-        if (!TryCurves(tag, bOffset, 3, out IccCurve[]? b, out declined))
+        if (!TryCurves(tag, bOffset, 3, cancellation, out IccCurve[]? b, out declined))
             return false;
 
         IccCurve[]? a = null;
-        if (aOffset != 0 && !TryCurves(tag, aOffset, inputs, out a, out declined))
+        if (aOffset != 0 && !TryCurves(tag, aOffset, inputs, cancellation, out a, out declined))
             return false;
 
         IccCurve[]? m = null;
-        if (mOffset != 0 && !TryCurves(tag, mOffset, 3, out m, out declined))
+        if (mOffset != 0 && !TryCurves(tag, mOffset, 3, cancellation, out m, out declined))
             return false;
 
         double[]? matrix = null;
@@ -256,7 +280,7 @@ internal sealed class IccLut
             if (gridSamples > MaxGridSamples || at + (gridSamples * 3 * precision) > tag.Length)
                 return Decline("a lookup table larger than its tag", out lut, out declined);
 
-            table = ReadGrid(tag, ref at, gridSamples * 3, wide: precision == 2);
+            table = ReadGrid(tag, ref at, gridSamples * 3, wide: precision == 2, cancellation);
         }
 
         lut = new IccLut(inputs, a, grid, table, m, matrix, b!, lab ? IccPcsEncoding.Lab : IccPcsEncoding.Xyz);
@@ -312,7 +336,13 @@ internal sealed class IccLut
     }
 
     /// <summary>Reads a sequence of curves at an offset, each starting on a four-byte boundary.</summary>
-    private static bool TryCurves(ReadOnlySpan<byte> tag, uint offset, int count, out IccCurve[]? curves, out string? declined)
+    private static bool TryCurves(
+        ReadOnlySpan<byte> tag,
+        uint offset,
+        int count,
+        System.Threading.CancellationToken cancellation,
+        out IccCurve[]? curves,
+        out string? declined)
     {
         curves = null;
         declined = null;
@@ -326,6 +356,7 @@ internal sealed class IccLut
         int at = (int)offset;
         for (int i = 0; i < count; i++)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (at >= tag.Length || !IccCurve.TryRead(tag[at..], out IccCurve? curve, out int length, out declined))
             {
                 declined ??= "a lookup table whose curves run past its tag";
@@ -340,33 +371,42 @@ internal sealed class IccLut
         return true;
     }
 
-    /// <summary>Reads per-channel sampled curves, as the older table types store them.</summary>
-    private static IccCurve[] ReadTables(ReadOnlySpan<byte> tag, ref int at, int channels, int entries, bool wide)
+    /// <summary>Reads per-channel sampled curves directly into lookup tables without intermediate double arrays.</summary>
+    private static IccCurve[] ReadTables(
+        ReadOnlySpan<byte> tag,
+        ref int at,
+        int channels,
+        int entries,
+        bool wide,
+        System.Threading.CancellationToken cancellation)
     {
         var curves = new IccCurve[channels];
         int size = wide ? 2 : 1;
         for (int c = 0; c < channels; c++)
         {
-            var samples = new double[entries];
-            for (int i = 0; i < entries; i++)
-            {
-                int position = at + (i * size);
-                samples[i] = wide ? BinaryPrimitives.ReadUInt16BigEndian(tag[position..]) / 65535.0 : tag[position] / 255.0;
-            }
-
-            curves[c] = IccCurve.FromSamples(samples);
-            at += entries * size;
+            cancellation.ThrowIfCancellationRequested();
+            int spanLength = entries * size;
+            curves[c] = IccCurve.FromSampledBytes(tag.Slice(at, spanLength), entries, wide);
+            at += spanLength;
         }
 
         return curves;
     }
 
     /// <summary>Reads a grid's samples, normalized to [0, 1].</summary>
-    private static float[] ReadGrid(ReadOnlySpan<byte> tag, ref int at, long count, bool wide)
+    private static float[] ReadGrid(
+        ReadOnlySpan<byte> tag,
+        ref int at,
+        long count,
+        bool wide,
+        System.Threading.CancellationToken cancellation)
     {
         var table = new float[count];
         for (long i = 0; i < count; i++)
         {
+            if ((i & 0x3FFF) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
             table[i] = wide
                 ? BinaryPrimitives.ReadUInt16BigEndian(tag[(int)(at + (i * 2))..]) / 65535f
                 : tag[(int)(at + i)] / 255f;

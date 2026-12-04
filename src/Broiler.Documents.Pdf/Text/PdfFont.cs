@@ -31,13 +31,12 @@ internal readonly struct PdfGlyph(uint code, string text, double width, bool map
 /// <remarks>
 /// <para>
 /// The mapping is chosen in confidence order — <c>ToUnicode</c> first, then the
-/// embedded program's own character map where a reader is composed and the code
-/// is a glyph index, then the declared simple encoding with its
+/// embedded program's own character map where a reader is composed and a glyph
+/// index can be resolved, then the declared simple encoding with its
 /// <c>/Differences</c>, then nothing. No step guesses: an unmapped code yields
 /// <see cref="PdfDiagnosticCodes.TextMappingMissing"/> rather than a plausible
-/// wrong character, and the program map is used only for the composite encodings
-/// where a code <em>is</em> a glyph index by definition rather than by
-/// supposition.
+/// wrong character. Composite fonts resolve the CID before looking up widths
+/// or passing through the descendant's CID-to-GID map.
 /// </para>
 /// <para>
 /// An embedded font program is read only through a composed
@@ -54,6 +53,7 @@ internal sealed class PdfFont
     private readonly PdfCMap? _toUnicode;
     private readonly PdfCMap? _codeMap;
     private readonly IReadOnlyDictionary<int, string>? _glyphText;
+    private readonly byte[]? _cidToGid;
 
     private PdfFont(
         string baseFont,
@@ -69,7 +69,8 @@ internal sealed class PdfFont
         double defaultWidth,
         PdfCMap? toUnicode,
         PdfCMap? codeMap,
-        IReadOnlyDictionary<int, string>? glyphText = null)
+        IReadOnlyDictionary<int, string>? glyphText = null,
+        byte[]? cidToGid = null)
     {
         BaseFont = baseFont;
         Family = family;
@@ -85,6 +86,7 @@ internal sealed class PdfFont
         _toUnicode = toUnicode;
         _codeMap = codeMap;
         _glyphText = glyphText;
+        _cidToGid = cidToGid;
     }
 
     /// <summary>The raw <c>/BaseFont</c> value, subset prefix included.</summary>
@@ -122,40 +124,44 @@ internal sealed class PdfFont
         null);
 
     /// <summary>Splits a byte string into glyphs, honouring the font's code width.</summary>
-    public IEnumerable<PdfGlyph> Decode(byte[] bytes)
+    public IEnumerable<PdfGlyph> Decode(byte[] bytes, PdfWorkBudget budget)
     {
         int offset = 0;
         while (offset < bytes.Length)
         {
-            int length = CodeLength(bytes, offset);
+            budget.ThrowIfCancelled();
+            int length = CodeLength(bytes, offset, budget);
             uint code = 0;
             for (int i = 0; i < length && offset + i < bytes.Length; i++)
                 code = (code << 8) | bytes[offset + i];
             offset += length;
 
-            bool mapped = TryMapText(code, out string text);
-            yield return new PdfGlyph(code, text, WidthOf(code), mapped);
+            uint? cid = IsType0 ? _codeMap?.MapCid(code, length, budget) : code;
+            bool mapped = TryMapText(code, length, cid, budget, out string text);
+            double width = cid is uint widthKey && _widths.TryGetValue(widthKey, out double exactWidth)
+                ? exactWidth : _defaultWidth;
+            yield return new PdfGlyph(code, text, width, mapped);
         }
     }
 
-    private int CodeLength(byte[] bytes, int offset)
+    private int CodeLength(byte[] bytes, int offset, PdfWorkBudget budget)
     {
-        if (_codeMap is not null)
-            return Math.Max(1, Math.Min(_codeMap.CodeLengthAt(bytes, offset), bytes.Length - offset));
-        return 1;
+        if (!IsType0)
+            return 1;
+        PdfCMap map = _codeMap ?? _toUnicode ?? PdfCMap.IdentityTwoByte;
+        return Math.Max(1, Math.Min(map.CodeLengthAt(bytes, offset, budget), bytes.Length - offset));
     }
 
-    private bool TryMapText(uint code, out string text)
+    private bool TryMapText(uint code, int byteLength, uint? cid, PdfWorkBudget budget, out string text)
     {
         // 1. ToUnicode is the font's own statement of what its codes mean.
-        if (_toUnicode is not null && _toUnicode.TryMap(code, out text) && text.Length > 0)
+        if (_toUnicode is not null && _toUnicode.TryMap(code, byteLength, budget, out text) && text.Length > 0)
             return true;
 
-        // 2. The embedded program's own character map. Only ever populated for a
-        //    composite font on an identity encoding, where the code is the glyph
-        //    index by definition — this is a lookup, not an inference.
-        if (_glyphText is not null && code <= int.MaxValue &&
-            _glyphText.TryGetValue((int)code, out string? fromProgram) && fromProgram.Length > 0)
+        // 2. The embedded program's own character map, indexed by glyph ID.
+        if (_glyphText is not null && cid is uint knownCid &&
+            GlyphIndex(knownCid) is int glyphIndex &&
+            _glyphText.TryGetValue(glyphIndex, out string? fromProgram) && fromProgram.Length > 0)
         {
             text = fromProgram;
             return true;
@@ -184,8 +190,15 @@ internal sealed class PdfFont
         return false;
     }
 
-    private double WidthOf(uint code) =>
-        _widths.TryGetValue(code, out double width) ? width : _defaultWidth;
+    private int? GlyphIndex(uint cid)
+    {
+        if (_cidToGid is null)
+            return (int)cid;
+        int offset = (int)cid * 2;
+        return offset + 1 < _cidToGid.Length
+            ? (_cidToGid[offset] << 8) | _cidToGid[offset + 1]
+            : null;
+    }
 
     // ---- construction ---------------------------------------------------------
 
@@ -302,7 +315,11 @@ internal sealed class PdfFont
         // Worth the work only where the document has not already said what its
         // codes mean. ToUnicode is the producer's own statement and outranks
         // anything recovered from the program.
-        PdfFontProgramMap? inspected = program is not null && toUnicode is null
+        byte[]? cidToGid = null;
+        bool canResolveGlyph = program is not null && toUnicode is null &&
+            codeMap is { HasCidMappings: true } && descendant is not null &&
+            ReadCidToGidMap(store, descendant, out cidToGid);
+        PdfFontProgramMap? inspected = canResolveGlyph
             ? InspectProgram(store, descriptor)
             : null;
 
@@ -322,7 +339,7 @@ internal sealed class PdfFont
             // reader asked that recovered nothing, and a reader that read it.
             PdfFontProgramInspection inspection =
                 store.FontProgramReader is null ? PdfFontProgramInspection.NotComposed
-                : toUnicode is not null ? PdfFontProgramInspection.NotOffered
+                : toUnicode is not null || !canResolveGlyph ? PdfFontProgramInspection.NotOffered
                 : recovered ? PdfFontProgramInspection.Read
                 : PdfFontProgramInspection.Unread;
 
@@ -354,8 +371,23 @@ internal sealed class PdfFont
             widths,
             defaultWidth,
             toUnicode,
-            codeMap ?? PdfCMap.IdentityTwoByte,
-            recovered ? glyphText : null);
+            codeMap,
+            recovered ? glyphText : null,
+            cidToGid);
+    }
+
+    private static bool ReadCidToGidMap(PdfObjectStore store, PdfDictionary descendant, out byte[]? data)
+    {
+        data = null;
+        if (store.Resolve(descendant["Subtype"]) is not PdfName { Value: "CIDFontType2" })
+            return false;
+
+        return store.Resolve(descendant["CIDToGIDMap"]) switch
+        {
+            null or PdfNull or PdfName { Value: "Identity" } => true,
+            PdfStream stream => TryDecode(store, stream, out data) && data!.Length % 2 == 0,
+            _ => false,
+        };
     }
 
     private static PdfCMap? ReadType0Encoding(PdfObjectStore store, PdfDictionary dictionary)
@@ -367,20 +399,27 @@ internal sealed class PdfFont
             // Identity-H and Identity-V are two-byte identity maps. Every other
             // predefined CMap names a character collection this build does not
             // carry, so its codes fall back to two-byte reads and ToUnicode.
-            if (name.Value is "Identity-H" or "Identity-V")
-                return PdfCMap.IdentityTwoByte;
+            if (IdentityCMap(name.Value) is { } identity)
+                return identity;
 
             store.Diagnostics.Skipped(
                 PdfDiagnosticCodes.TextMappingMissing,
                 $"A composite font names the predefined CMap {name.Value}, which this build does not carry.");
-            return PdfCMap.IdentityTwoByte;
+            return null;
         }
 
         if (encoding is PdfStream stream && TryDecode(store, stream, out byte[]? data))
-            return PdfCMap.Parse(data!, store.Budget);
+        {
+            PdfCMap? inherited = store.Resolve(stream.Dictionary["UseCMap"]) is PdfName parent
+                ? IdentityCMap(parent.Value) : null;
+            return PdfCMap.Parse(data!, store.Budget, IdentityCMap, inherited);
+        }
 
         return null;
     }
+
+    private static PdfCMap? IdentityCMap(string name) =>
+        name is "Identity-H" or "Identity-V" ? PdfCMap.IdentityTwoByte : null;
 
     private static PdfCMap? ReadToUnicode(PdfObjectStore store, PdfDictionary dictionary)
     {

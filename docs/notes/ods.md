@@ -1,8 +1,9 @@
 # ODS Conformance
 
-`Broiler.Documents.Ods` reads and writes OASIS OpenDocument Spreadsheet documents
-(`.ods`, `.ots`) through the `DocumentCodec` contract, with no DOM, UI, OS, or
-third-party dependencies. Spreadsheets project through the rich-text model's
+`Broiler.Documents.Ods` reads OASIS OpenDocument Spreadsheet packages (`.ods`,
+`.ots`) and flat single-file XML spreadsheets (`.fods` under `<office:document>`),
+and writes `.ods` packages through the `DocumentCodec` contract, with no DOM, UI,
+OS, or third-party dependencies. Spreadsheets project through the rich-text model's
 tables ([ADR 0016](../adr/0016-spreadsheet-formats-through-the-rich-text-model.md));
 `Broiler.Documents.Model.Spreadsheets` adds a typed `SpreadsheetWorkbook`
 projected both ways to and from `RichTextDocument`. Rights are in the
@@ -32,10 +33,12 @@ Repeated rows and columns are expanded within bounds, since packages often
 state e.g. `table:number-rows-repeated="1048500"` on empty trailing rows and
 unbounded expansion would be an out-of-memory denial of service:
 
-- Trailing rows with only empty cells are capped to one row.
-- Non-empty repeated rows are bounded by `DocumentLimits.MaxTableRows`.
-- Repeated columns (`table:number-columns-repeated`) are bounded by
-  `DocumentLimits.MaxTableColumns`.
+- Empty repeats longer than ten rows retain at most one row before trimming
+  trailing padding. Other row repeats expand to at most 256 rows per run.
+- Cell repeats expand to at most 1,024 cells per run.
+- Across the workbook, row and cell expansion each use
+  `DocumentLimits.MaxParagraphCount` as a ceiling. Exceeding either produces a
+  partial read with `ods.limit.grid-expansion`.
 
 | ODS | Model |
 |---|---|
@@ -93,3 +96,5 @@ The codec projects a single font per cell through the shared table model.
 | `ods.styles` | The optional styles XML could not be read. |
 | `ods.number-format` | A cell number format was omitted because it could not be translated. |
 | `ods.text.control` | A control character that XML cannot represent was dropped. |
+| `ods.limit.grid-expansion` | Workbook row or cell expansion reached `DocumentLimits.MaxParagraphCount`; remaining rows or cells were omitted. |
+| `ods.limit.group-depth` | Nested row/column groups or header/footer inline elements exceeded `DocumentLimits.MaxGroupDepth`; deeper elements were omitted. |

@@ -83,10 +83,26 @@ public sealed class EmfRasterizerIssue249OdtImagesTests
     }
 
     [Fact]
+    public void The_Mask_And_Picture_Share_The_Metafile_Bitmap_Budget()
+    {
+        byte[] mask = Dib(bitCount: 1, palette: [0, 0, 0, 0, 255, 255, 255, 0], bits: [0x40, 0, 0, 0]);
+        byte[] red = Dib(bitCount: 24, palette: [], bits: [0, 0, 255, 0, 0, 255, 0, 0]);
+        byte[] emf = Emf(StretchDiBits(mask, 0x008800C6), StretchDiBits(red, 0x00660046));
+
+        byte[] png = Assert.IsType<byte[]>(EmfRasterizer.RenderPng(emf));
+        Assert.Equal(png, EmfRasterizer.RenderPng(emf, maxDecodedBitmapBytes: 16));
+        Assert.Null(EmfRasterizer.RenderPng(emf, maxDecodedBitmapBytes: 15));
+    }
+
+    [Fact]
     public void An_Xor_Alone_Is_Not_Drawn()
     {
         byte[] red = Dib(bitCount: 24, palette: [], bits: [0, 0, 255, 0, 0, 255, 0, 0]);
         Assert.Null(EmfRasterizer.RenderPng(Emf(StretchDiBits(red, 0x00660046))));
+
+        byte[] pie = Record(Pie, 0, 0, 400, 400, 400, 200, 200, 0);
+        byte[] expected = Assert.IsType<byte[]>(EmfRasterizer.RenderPng(Emf(pie)));
+        Assert.Equal(expected, EmfRasterizer.RenderPng(Emf(pie, StretchDiBits(red, 0x00660046)), maxDecodedBitmapBytes: 0));
     }
 
     /// <summary>A 2 x 1 BITMAPINFOHEADER, palette and bits.</summary>

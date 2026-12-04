@@ -454,23 +454,55 @@ internal sealed class DocxSections
     }
 
     /// <summary>
-    /// True when a section's page is the document's, or states none: the same
-    /// paper and margins, whatever the columns and the header and footer
-    /// distances.
+    /// True when a section's page is the document's, or states none: paper, margins,
+    /// header/footer distances, borders, line numbering and text grid all agree.
     /// </summary>
     private static bool SamePage(PageGeometry? section, PageGeometry? page) =>
         section is null || page is null ||
         (Near(section.Width, page.Width) && Near(section.Height, page.Height) &&
          Near(section.MarginLeft, page.MarginLeft) && Near(section.MarginRight, page.MarginRight) &&
          Near(section.MarginTop, page.MarginTop) && Near(section.MarginBottom, page.MarginBottom) &&
-         section.VerticalWriting == page.VerticalWriting);
+         Near(section.HeaderDistance, page.HeaderDistance) && Near(section.FooterDistance, page.FooterDistance) &&
+         section.FixedHeaderHeight == page.FixedHeaderHeight && section.FixedFooterHeight == page.FixedFooterHeight &&
+         Near(section.HeaderSpacing, page.HeaderSpacing) &&
+         section.VerticalWriting == page.VerticalWriting &&
+         section.Borders == page.Borders &&
+         section.BorderInsets == page.BorderInsets &&
+         section.BorderPadding == page.BorderPadding &&
+         SameLineNumbering(section.LineNumbering, page.LineNumbering) &&
+         SameTextGrid(section.TextGrid, page.TextGrid) &&
+         Equals(section.LineRegister, page.LineRegister));
+
+    private static bool SameLineNumbering(LineNumbering? a, LineNumbering? b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a is null || b is null)
+            return false;
+        return a.CountBy == b.CountBy &&
+               a.Start == b.Start &&
+               a.Restart == b.Restart &&
+               Near(a.Distance, b.Distance);
+    }
+
+    private static bool SameTextGrid(TextGrid? a, TextGrid? b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a is null || b is null)
+            return false;
+        return Near(a.BaseHeight, b.BaseHeight) &&
+               Near(a.RubyHeight, b.RubyHeight) &&
+               a.Lines == b.Lines &&
+               a.SnapsParagraphsToRows == b.SnapsParagraphsToRows;
+    }
 
     private static bool Near(double a, double b) => Math.Abs(a - b) < 0.01;
 
     /// <summary>
     /// True when two sections' headers and footers are the same parts under the
     /// same first-page switch. A part several sections name is read once, so the
-    /// same part is the same paragraphs and shapes.
+    /// same part is the same paragraphs, shapes and tables.
     /// </summary>
     private static bool SameRunning(RunningContent a, RunningContent b)
     {
@@ -485,7 +517,9 @@ internal sealed class DocxSections
             if (!a.Header(selection).SequenceEqual(b.Header(selection), ReferenceEqualityComparer.Instance) ||
                 !a.Footer(selection).SequenceEqual(b.Footer(selection), ReferenceEqualityComparer.Instance) ||
                 !a.HeaderShapes(selection).SequenceEqual(b.HeaderShapes(selection), ReferenceEqualityComparer.Instance) ||
-                !a.FooterShapes(selection).SequenceEqual(b.FooterShapes(selection), ReferenceEqualityComparer.Instance))
+                !a.FooterShapes(selection).SequenceEqual(b.FooterShapes(selection), ReferenceEqualityComparer.Instance) ||
+                !a.HeaderTables(selection).SequenceEqual(b.HeaderTables(selection), ReferenceEqualityComparer.Instance) ||
+                !a.FooterTables(selection).SequenceEqual(b.FooterTables(selection), ReferenceEqualityComparer.Instance))
             {
                 return false;
             }
@@ -544,23 +578,36 @@ internal sealed class DocxSections
     /// </summary>
     private static IEnumerable<XElement> BodyParagraphs(XElement container)
     {
-        foreach (XElement child in container.Elements())
+        var pending = new Stack<IEnumerator<XElement>>();
+        pending.Push(container.Elements().GetEnumerator());
+        try
         {
-            if (child.Name == DocxNamespaces.Wordprocessing + "p")
+            while (pending.TryPeek(out var children))
             {
-                yield return child;
-                continue;
+                if (!children.MoveNext())
+                {
+                    pending.Pop().Dispose();
+                    continue;
+                }
+
+                XElement child = children.Current;
+                if (child.Name == DocxNamespaces.Wordprocessing + "p")
+                {
+                    yield return child;
+                    continue;
+                }
+
+                XElement? branch = child.Name == DocxNamespaces.MarkupCompatibility + "AlternateContent"
+                    ? DocxAlternateContent.Branch(child)
+                    : child;
+                if (branch is { HasElements: true })
+                    pending.Push(branch.Elements().GetEnumerator());
             }
-
-            XElement? branch = child.Name == DocxNamespaces.MarkupCompatibility + "AlternateContent"
-                ? child.Element(DocxNamespaces.MarkupCompatibility + "Choice") ??
-                  child.Element(DocxNamespaces.MarkupCompatibility + "Fallback")
-                : child;
-            if (branch is null)
-                continue;
-
-            foreach (XElement paragraph in BodyParagraphs(branch))
-                yield return paragraph;
+        }
+        finally
+        {
+            while (pending.TryPop(out var children))
+                children.Dispose();
         }
     }
 

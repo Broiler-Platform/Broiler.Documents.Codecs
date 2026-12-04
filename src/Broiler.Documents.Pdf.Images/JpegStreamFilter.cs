@@ -97,8 +97,6 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
     /// </summary>
     private const int UnreadableTransform = -1;
 
-    private readonly JpegImageCodec _codec = new();
-
     public string Name => PdfFilterNames.Dct;
 
     public string? Abbreviation => "DCT";
@@ -131,22 +129,19 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
                 $"Decoding the {frame.Width}x{frame.Height} JPEG would produce {required} bytes, past this stage's ceiling of {ceiling}."));
         }
 
+        context.CancellationToken.ThrowIfCancellationRequested();
+
         ImageBuffer buffer;
         try
         {
             buffer = JpegImageCodec.Decode(input, ColorTransformOf(frame, parameters));
         }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or OperationCanceledException))
+        catch (Exception ex) when (PdfImageFilterGuard.IsCatchable(ex))
         {
-            // Deliberately broad. This is the boundary between an untrusted
-            // document and a codec whose own review calls it security-sensitive:
-            // a fault while decoding one image must cost that image, not the
-            // document, and must never surface as an unhandled exception to a
-            // caller who only asked to read some text. The exception type is
-            // reported; its message is not, because a decoder message can quote
-            // the data it choked on.
-            return PdfFilterResult.Malformed($"The JPEG data could not be decoded ({ex.GetType().Name}).");
+            return PdfImageFilterGuard.Malformed("JPEG", ex);
         }
+
+        context.CancellationToken.ThrowIfCancellationRequested();
 
         if (buffer.Width != frame.Width || buffer.Height != frame.Height)
         {
@@ -154,7 +149,7 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
                 "The decoded JPEG does not match the frame header it declared, so the budget it was measured against did not describe it.");
         }
 
-        return PdfFilterResult.Success(ExactSamples(buffer));
+        return PdfFilterResult.Success(ExactSamples(buffer, context.CancellationToken));
     }
 
     /// <summary>
@@ -200,11 +195,12 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
     /// <para>
     /// Two places can state the transform: the Adobe <c>APP14</c> marker inside
     /// the JPEG, and the <c>/ColorTransform</c> entry in the stream's
-    /// <c>DecodeParms</c>. Implementations differ on which wins when both are
-    /// present, and the difference is visible as wrong colour rather than as an
-    /// error, so a disagreement is reported instead of resolved. A file that
-    /// contradicts itself about how to read its own samples is telling a reader
-    /// something worth passing on.
+    /// <c>DecodeParms</c>. Although ISO 32000-1 Table 13 gives precedence to the
+    /// <c>APP14</c> marker, real-world producers and viewers disagree when both
+    /// are present, and the difference is visible as wrong colour rather than as
+    /// an error, so IP-006 retains conservative refusal
+    /// (<see cref="PdfDiagnosticCodes.FilterDctColorTransformUncertain"/>) when a
+    /// document contradicts itself about how to read its own samples.
     /// </para>
     /// <para>
     /// With neither present the default is the format's own: three components are
@@ -295,7 +291,7 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
     /// today; repacking rather than asserting keeps this correct if it ever
     /// produces a padded one.
     /// </summary>
-    private static byte[] ExactSamples(ImageBuffer buffer)
+    private static byte[] ExactSamples(ImageBuffer buffer, System.Threading.CancellationToken cancellation)
     {
         int rowBytes = buffer.Width * BytesPerPixel;
         if (buffer.Stride == rowBytes && buffer.Rgba.Length == rowBytes * buffer.Height)
@@ -306,7 +302,11 @@ public sealed class JpegStreamFilter : IPdfStreamFilter
             : throw new InvalidOperationException("The decoded image is larger than one array can hold.")];
 
         for (int row = 0; row < buffer.Height; row++)
+        {
+            if ((row & 0x3F) == 0)
+                cancellation.ThrowIfCancellationRequested();
             Array.Copy(buffer.Rgba, row * buffer.Stride, packed, row * rowBytes, rowBytes);
+        }
 
         return packed;
     }

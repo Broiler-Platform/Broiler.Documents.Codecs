@@ -218,26 +218,9 @@ internal static class PdfAnnotationReader
 
         // A URI action's value is a byte string in a PDF text encoding, not a
         // Unicode string; it is decoded here and never fetched.
-        var builder = new System.Text.StringBuilder(uri.Bytes.Length);
-        foreach (byte b in uri.Bytes)
-            builder.Append(PdfDocEncoding.ToChar(b));
-        return builder.ToString();
+        return PdfTextString.DecodePdfDoc(uri.Bytes);
     }
 
-    private static PdfRectangle? ReadRectangle(PdfObjectStore store, PdfObject? value)
-    {
-        if (store.Resolve(value) is not PdfArray array || array.Count < 4)
-            return null;
-
-        Span<double> coordinates = stackalloc double[4];
-        for (int i = 0; i < 4; i++)
-        {
-            if (store.Resolve(array[i]) is not PdfNumber number || !double.IsFinite(number.Value))
-                return null;
-            coordinates[i] = number.Value;
-        }
-
-        var rectangle = new PdfRectangle(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
-        return rectangle.IsUsable ? rectangle : null;
-    }
+    private static PdfRectangle? ReadRectangle(PdfObjectStore store, PdfObject? value) =>
+        PdfRectangle.Read(store, value);
 }

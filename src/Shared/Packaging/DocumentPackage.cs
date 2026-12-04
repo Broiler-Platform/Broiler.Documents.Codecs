@@ -2,14 +2,192 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
 namespace Broiler.Documents.Packaging;
 
-/// <summary>Bounded ZIP entry and XML loading shared by packaged document codecs.</summary>
+/// <summary>Bounded ZIP entry and XML loading/writing shared by packaged document codecs.</summary>
 internal static class DocumentPackage
 {
+    public static readonly DateTimeOffset ZipTimestamp = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static readonly ConditionalWeakTable<ZipArchive, Dictionary<string, ZipArchiveEntry>> ReadEntryIndexes = new();
+
+    public static ZipArchiveEntry? FindEntry(ZipArchive archive, string path)
+    {
+        string normalized = NormalizePath(path);
+        if (normalized.Length == 0)
+            return null;
+
+        if (archive.Mode == ZipArchiveMode.Read)
+        {
+            Dictionary<string, ZipArchiveEntry> index = ReadEntryIndexes.GetValue(archive, static a => BuildEntryIndex(a));
+            return index.GetValueOrDefault(normalized);
+        }
+
+        return archive.Entries.FirstOrDefault(entry =>
+            NormalizePath(entry.FullName).Equals(normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static Dictionary<string, ZipArchiveEntry> BuildEntryIndex(ZipArchive archive)
+    {
+        var entries = archive.Entries;
+        var map = new Dictionary<string, ZipArchiveEntry>(entries.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (ZipArchiveEntry entry in entries)
+        {
+            string normalized = NormalizePath(entry.FullName);
+            if (normalized.Length > 0)
+                map.TryAdd(normalized, entry);
+        }
+
+        return map;
+    }
+
+    public static string NormalizePath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return string.Empty;
+
+        if (IsAlreadyNormalized(path))
+            return path;
+
+        string value = path.Replace('\\', '/');
+        var parts = new List<string>();
+        foreach (string part in value.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".")
+                continue;
+            if (part == "..")
+            {
+                if (parts.Count > 0)
+                    parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+
+            parts.Add(part);
+        }
+
+        return string.Join("/", parts);
+    }
+
+    private static bool IsAlreadyNormalized(string path)
+    {
+        if (path[0] == '/' || path[^1] == '/')
+            return false;
+
+        int segmentStart = 0;
+        for (int i = 0; i <= path.Length; i++)
+        {
+            if (i < path.Length)
+            {
+                char c = path[i];
+                if (c == '\\')
+                    return false;
+                if (c != '/')
+                    continue;
+            }
+
+            int segLen = i - segmentStart;
+            if (segLen == 0)
+                return false;
+            if (segLen == 1 && path[segmentStart] == '.')
+                return false;
+            if (segLen == 2 && path[segmentStart] == '.' && path[segmentStart + 1] == '.')
+                return false;
+
+            segmentStart = i + 1;
+        }
+
+        return true;
+    }
+
+    public static void WriteXmlEntry(
+        ZipArchive archive,
+        string entryName,
+        XDocument document,
+        CompressionLevel compressionLevel = CompressionLevel.Fastest)
+    {
+        ZipArchiveEntry entry = archive.CreateEntry(entryName, compressionLevel);
+        entry.LastWriteTime = ZipTimestamp;
+        using Stream stream = entry.Open();
+        using var writer = XmlWriter.Create(stream, new XmlWriterSettings
+        {
+            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            OmitXmlDeclaration = false,
+            Indent = false,
+            NewLineHandling = NewLineHandling.None,
+        });
+        document.Save(writer);
+    }
+
+    public static void WriteBinaryEntry(
+        ZipArchive archive,
+        string entryName,
+        ReadOnlySpan<byte> data,
+        CompressionLevel compressionLevel = CompressionLevel.Fastest)
+    {
+        ZipArchiveEntry entry = archive.CreateEntry(entryName, compressionLevel);
+        entry.LastWriteTime = ZipTimestamp;
+        using Stream stream = entry.Open();
+        stream.Write(data);
+    }
+
+    public static void WriteStoredEntry(ZipArchive archive, string entryName, ReadOnlySpan<byte> data) =>
+        WriteBinaryEntry(archive, entryName, data, CompressionLevel.NoCompression);
+
+    /// <summary>
+    /// Strips control characters and unpaired surrogates that XML 1.0 cannot represent,
+    /// returning <paramref name="value"/> without allocating when every character is valid.
+    /// </summary>
+    public static string SanitizeXmlText(string value, out bool droppedControlChars)
+    {
+        droppedControlChars = false;
+        int first = -1;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (!XmlConvert.IsXmlChar(value[i]))
+            {
+                first = i;
+                break;
+            }
+        }
+
+        if (first < 0)
+            return value;
+
+        var clean = new StringBuilder(value.Length);
+        clean.Append(value, 0, first);
+
+        for (int i = first; i < value.Length; i++)
+        {
+            char character = value[i];
+
+            if (char.IsHighSurrogate(character) &&
+                i + 1 < value.Length &&
+                char.IsLowSurrogate(value[i + 1]))
+            {
+                clean.Append(character).Append(value[i + 1]);
+                i++;
+                continue;
+            }
+
+            if (XmlConvert.IsXmlChar(character))
+            {
+                clean.Append(character);
+            }
+            else
+            {
+                droppedControlChars = true;
+            }
+        }
+
+        return clean.ToString();
+    }
+
     public static byte[]? ReadEntryBytes(ZipArchiveEntry entry, long maxBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);

@@ -38,7 +38,8 @@ internal static class GeneratedCff
     /// True to add a ROS entry, which makes the font CID-keyed and its charset a
     /// list of character identifiers rather than of names.
     /// </param>
-    internal static byte[] WithNames(string[] names, bool rangeCharset = false, bool cidKeyed = false)
+    internal static byte[] WithNames(
+        string[] names, bool rangeCharset = false, bool cidKeyed = false, int nameOffsetSize = 2)
     {
         var customStrings = new List<byte[]>();
         var sids = new List<int>(names.Length);
@@ -56,7 +57,7 @@ internal static class GeneratedCff
             customStrings.Add(Encoding.ASCII.GetBytes(name));
         }
 
-        byte[] nameIndex = Index([Encoding.ASCII.GetBytes("Generated")]);
+        byte[] nameIndex = Index([Encoding.ASCII.GetBytes("Generated")], nameOffsetSize);
         byte[] stringIndex = Index([.. customStrings]);
         byte[] globalSubrs = Index([]);
         byte[] charset = rangeCharset ? RangeCharset(sids) : FlatCharset(sids);
@@ -161,7 +162,7 @@ internal static class GeneratedCff
     private static byte[] IndexHeader(int dataLength) =>
         [0, 1, 2, 0, 1, (byte)((dataLength + 1) >> 8), (byte)((dataLength + 1) & 0xFF)];
 
-    private static byte[] Index(byte[][] entries)
+    private static byte[] Index(byte[][] entries, int offsetSize = 2)
     {
         if (entries.Length == 0)
             return [0, 0];
@@ -178,13 +179,13 @@ internal static class GeneratedCff
         {
             (byte)(entries.Length >> 8),
             (byte)(entries.Length & 0xFF),
-            2,
+            (byte)offsetSize,
         };
 
         foreach (int offset in offsets)
         {
-            index.Add((byte)(offset >> 8));
-            index.Add((byte)(offset & 0xFF));
+            for (int i = offsetSize - 1; i >= 0; i--)
+                index.Add((byte)(offset >> (8 * i)));
         }
 
         index.AddRange(data);

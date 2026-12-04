@@ -5,9 +5,11 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
-using System.Xml;
+using System.Threading;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
+using Broiler.Documents.Packaging;
+using Broiler.Documents.SpreadsheetInterop;
 using Broiler.Graphics.Color;
 using Broiler.Documents.Model.Spreadsheets;
 
@@ -15,16 +17,21 @@ namespace Broiler.Documents.Xlsx;
 
 internal static class XlsxWriter
 {
-    private static readonly DateTimeOffset ZipTimestamp = new(new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-
     public static DocumentWriteResult Write(DocumentWriteRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CancellationToken cancellationToken = request.CancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
 
-        long startPos = request.Destination.CanSeek ? request.Destination.Position : 0;
         SpreadsheetWorkbook workbook = SpreadsheetWorkbook.FromRichTextDocument(request.Document);
+        cancellationToken.ThrowIfCancellationRequested();
+
         var diagnostics = new List<DocumentDiagnostic>();
         var diagnosticOnce = new HashSet<string>(StringComparer.Ordinal);
+        DocumentMetadataReport.Describe(
+            request.Options.Metadata,
+            DocumentMetadataReport.StatedFields(request.Options.Metadata),
+            diagnostics);
 
         // Collect unique shared strings
         var styles = new Dictionary<CellStyle, int> { [default] = 0 };
@@ -34,6 +41,7 @@ internal static class XlsxWriter
 
         foreach (SpreadsheetWorksheet sheet in workbook.Sheets)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (sheet.ConditionalFormats is not null)
             {
                 foreach (ConditionalFormat cf in sheet.ConditionalFormats)
@@ -48,6 +56,7 @@ internal static class XlsxWriter
 
             foreach (SpreadsheetRow row in sheet.Rows)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (SpreadsheetCell cell in row.Cells)
                 {
                     styles.TryAdd(GetStyle(cell, diagnostics, diagnosticOnce), styles.Count);
@@ -65,7 +74,8 @@ internal static class XlsxWriter
             }
         }
 
-        using (var archive = new ZipArchive(request.Destination, ZipArchiveMode.Create, leaveOpen: true))
+        using var staged = new MemoryStream();
+        using (var archive = new ZipArchive(staged, ZipArchiveMode.Create, leaveOpen: true))
         {
             // 1. [Content_Types].xml
             WriteContentTypes(archive, workbook);
@@ -88,12 +98,16 @@ internal static class XlsxWriter
             // 7. xl/worksheets/sheet{i}.xml
             for (int i = 0; i < workbook.Sheets.Count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 WriteWorksheetXml(archive, workbook.Sheets[i], i + 1, stringMap, styles, dxfStyles, diagnostics, diagnosticOnce);
             }
         }
 
-        long bytesWritten = request.Destination.CanSeek ? Math.Max(0, request.Destination.Position - startPos) : 0;
-        return new DocumentWriteResult(bytesWritten, diagnostics, DocumentWriteResult.StatusFrom(diagnostics));
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] packageBytes = staged.GetBuffer();
+        int packageLength = checked((int)staged.Length);
+        request.Destination.Write(packageBytes, 0, packageLength);
+        return new DocumentWriteResult(packageLength, diagnostics, DocumentWriteResult.StatusFrom(diagnostics));
     }
 
     private static void WriteContentTypes(ZipArchive archive, SpreadsheetWorkbook workbook)
@@ -130,36 +144,7 @@ internal static class XlsxWriter
             }
         }
 
-        WriteXmlEntry(archive, "[Content_Types].xml", new XDocument(root));
-    }
-
-    private static void WriteContentTypesOld(ZipArchive archive, int sheetCount)
-    {
-        var root = new XElement(XlsxNamespaces.ContentTypes + "Types",
-            new XElement(XlsxNamespaces.ContentTypes + "Default",
-                new XAttribute("Extension", "rels"),
-                new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
-            new XElement(XlsxNamespaces.ContentTypes + "Default",
-                new XAttribute("Extension", "xml"),
-                new XAttribute("ContentType", "application/xml")),
-            new XElement(XlsxNamespaces.ContentTypes + "Override",
-                new XAttribute("PartName", "/xl/workbook.xml"),
-                new XAttribute("ContentType", XlsxNamespaces.ContentTypeWorkbook)),
-            new XElement(XlsxNamespaces.ContentTypes + "Override",
-                new XAttribute("PartName", "/xl/styles.xml"),
-                new XAttribute("ContentType", XlsxNamespaces.ContentTypeStyles)),
-            new XElement(XlsxNamespaces.ContentTypes + "Override",
-                new XAttribute("PartName", "/xl/sharedStrings.xml"),
-                new XAttribute("ContentType", XlsxNamespaces.ContentTypeSharedStrings)));
-
-        for (int i = 1; i <= sheetCount; i++)
-        {
-            root.Add(new XElement(XlsxNamespaces.ContentTypes + "Override",
-                new XAttribute("PartName", $"/xl/worksheets/sheet{i}.xml"),
-                new XAttribute("ContentType", XlsxNamespaces.ContentTypeWorksheet)));
-        }
-
-        WriteXmlEntry(archive, "[Content_Types].xml", new XDocument(root));
+        DocumentPackage.WriteXmlEntry(archive, "[Content_Types].xml", new XDocument(root), CompressionLevel.Optimal);
     }
 
     private static void WriteRootRelationships(ZipArchive archive)
@@ -882,7 +867,7 @@ internal static class XlsxWriter
             {
                 if (cell.Note is not null)
                     notes.Add((cell.Address, cell.Note));
-                if (cell.Hyperlink is not null)
+                if (cell.Hyperlink is not null && SpreadsheetHyperlinks.IsAllowedTarget(cell.Hyperlink.Target))
                 {
                     if (cell.Hyperlink.IsInternal)
                     {
@@ -1000,19 +985,8 @@ internal static class XlsxWriter
         WriteXmlEntry(archive, $"xl/comments{sheetNumber}.xml", new XDocument(root));
     }
 
-    private static void WriteXmlEntry(ZipArchive archive, string entryName, XDocument document)
-    {
-        ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-        entry.LastWriteTime = ZipTimestamp;
-        using Stream stream = entry.Open();
-        using var writer = XmlWriter.Create(stream, new XmlWriterSettings
-        {
-            Encoding = new UTF8Encoding(false),
-            OmitXmlDeclaration = false,
-            Indent = false
-        });
-        document.WriteTo(writer);
-    }
+    private static void WriteXmlEntry(ZipArchive archive, string entryName, XDocument document) =>
+        Broiler.Documents.Packaging.DocumentPackage.WriteXmlEntry(archive, entryName, document, CompressionLevel.Optimal);
 
     private static void AddDiagnosticOnce(List<DocumentDiagnostic> diagnostics, HashSet<string> seen, string code, string message)
     {
@@ -1022,46 +996,10 @@ internal static class XlsxWriter
 
     private static string XmlText(string value, List<DocumentDiagnostic> diagnostics, HashSet<string> seen)
     {
-        int first = -1;
-        for (int i = 0; i < value.Length; i++)
-        {
-            if (!XmlConvert.IsXmlChar(value[i]))
-            {
-                first = i;
-                break;
-            }
-        }
-
-        if (first < 0)
-            return value;
-
-        var clean = new StringBuilder(value.Length);
-        clean.Append(value, 0, first);
-
-        for (int i = first; i < value.Length; i++)
-        {
-            char character = value[i];
-
-            if (char.IsHighSurrogate(character) &&
-                i + 1 < value.Length &&
-                char.IsLowSurrogate(value[i + 1]))
-            {
-                clean.Append(character).Append(value[i + 1]);
-                i++;
-                continue;
-            }
-
-            if (XmlConvert.IsXmlChar(character))
-            {
-                clean.Append(character);
-            }
-            else
-            {
-                AddDiagnosticOnce(diagnostics, seen, XlsxDiagnosticCodes.ControlCharacterDropped, "A control character that XML cannot represent was dropped.");
-            }
-        }
-
-        return clean.ToString();
+        string clean = Broiler.Documents.Packaging.DocumentPackage.SanitizeXmlText(value, out bool dropped);
+        if (dropped)
+            AddDiagnosticOnce(diagnostics, seen, XlsxDiagnosticCodes.ControlCharacterDropped, "A control character that XML cannot represent was dropped.");
+        return clean;
     }
 
     private static string FormatColor(BColor color) =>

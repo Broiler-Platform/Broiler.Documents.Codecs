@@ -15,7 +15,10 @@ internal static class DocxShapeStyle
     public static XElement Resolve(XElement shape, DocxTheme theme)
     {
         XNamespace a = DocxNamespaces.Drawing;
-        XElement result = new(shape.Element(DocxNamespaces.WordShape + "spPr") ?? new XElement(DocxNamespaces.WordShape + "spPr"));
+        XName propertiesName = DocxNamespaces.WordShape + "spPr";
+        XElement result = shape.Element(propertiesName) is XElement properties
+            ? DocxPackage.CopyElement(properties)
+            : new XElement(propertiesName);
         XElement? style = shape.Element(DocxNamespaces.WordShape + "style");
         XElement? fill = Entry(style?.Element(a + "fillRef"), false);
         if (!result.Elements().Any(IsFill) && fill is not null) result.Add(fill);
@@ -30,7 +33,7 @@ internal static class DocxShapeStyle
                 foreach (XElement property in direct.Elements())
                 {
                     line.Elements(property.Name).Remove();
-                    line.Add(new XElement(property));
+                    line.Add(DocxPackage.CopyElement(property));
                 }
                 direct.ReplaceWith(line);
             }
@@ -42,7 +45,7 @@ internal static class DocxShapeStyle
         {
             if (!int.TryParse((string?)reference?.Attribute("idx"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index) ||
                 theme.FormatStyle(isLine, index) is not XElement template) return null;
-            var resolved = new XElement(template);
+            XElement resolved = DocxPackage.CopyElement(template);
             bool hasColor = DocxDrawingColor.TryRead(reference, theme, out BColor color);
             foreach (XElement placeholder in resolved.Descendants(a + "schemeClr").Where(e => (string?)e.Attribute("val") == "phClr").ToArray())
             {

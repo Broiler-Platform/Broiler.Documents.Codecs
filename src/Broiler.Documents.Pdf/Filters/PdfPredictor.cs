@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace Broiler.Documents.Pdf.Filters;
 
@@ -37,7 +38,8 @@ internal static class PdfPredictor
         int bitsPerComponent,
         int columns,
         out byte[] result,
-        out string? error)
+        out string? error,
+        CancellationToken cancellationToken)
     {
         result = data;
         error = null;
@@ -45,6 +47,36 @@ internal static class PdfPredictor
         if (predictor <= None)
             return true;
 
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!TryGetRowBytes(colors, bitsPerComponent, columns, out int rowBytes, out error))
+            return false;
+
+        if (predictor == Tiff)
+            return TryReverseTiff(data, colors, bitsPerComponent, columns, rowBytes, cancellationToken, out result, out error);
+
+        if (predictor is < PngNone or > 15)
+        {
+            error = "A stream declared an unknown predictor.";
+            return false;
+        }
+
+        int bytesPerPixel = ((colors * bitsPerComponent) + 7) / 8;
+        return TryReversePng(data, rowBytes, bytesPerPixel, cancellationToken, out result, out error);
+    }
+
+    /// <summary>Includes the one-byte PNG tag on each whole row that can fit the final output cap.</summary>
+    public static long PngInputByteLimit(long outputLimit, int colors, int bitsPerComponent, int columns)
+    {
+        if (!TryGetRowBytes(colors, bitsPerComponent, columns, out int rowBytes, out _))
+            return outputLimit;
+
+        return outputLimit + Math.Min(outputLimit / rowBytes, long.MaxValue - outputLimit);
+    }
+
+    private static bool TryGetRowBytes(int colors, int bitsPerComponent, int columns, out int rowBytes, out string? error)
+    {
+        rowBytes = 0;
         if (colors is < 1 or > 32)
         {
             error = "A stream predictor declared an out-of-range /Colors value.";
@@ -63,25 +95,17 @@ internal static class PdfPredictor
             return false;
         }
 
-        long bitsPerPixel = (long)colors * bitsPerComponent;
-        long rowBits = bitsPerPixel * columns;
-        long rowBytes = (rowBits + 7) / 8;
-        if (rowBytes is <= 0 or > int.MaxValue)
+        long rowBits = (long)colors * bitsPerComponent * columns;
+        long byteCount = (rowBits + 7) / 8;
+        if (byteCount is <= 0 or > int.MaxValue)
         {
             error = "A stream predictor described a row larger than the addressable limit.";
             return false;
         }
 
-        if (predictor == Tiff)
-            return TryReverseTiff(data, colors, bitsPerComponent, columns, (int)rowBytes, out result, out error);
-
-        if (predictor < PngNone)
-        {
-            error = "A stream declared an unknown predictor.";
-            return false;
-        }
-
-        return TryReversePng(data, (int)rowBytes, Math.Max(1, (int)(bitsPerPixel / 8)), out result, out error);
+        rowBytes = (int)byteCount;
+        error = null;
+        return true;
     }
 
     /// <summary>
@@ -102,11 +126,24 @@ internal static class PdfPredictor
         int bitsPerComponent,
         int columns,
         int rowBytes,
+        CancellationToken cancellationToken,
         out byte[] result,
         out string? error)
     {
         result = data;
         error = null;
+
+        if (data.Length == 0)
+        {
+            result = [];
+            return true;
+        }
+
+        if (data.Length % rowBytes != 0)
+        {
+            error = "A TIFF-predicted stream ended with an incomplete row.";
+            return false;
+        }
 
         int rows = data.Length / rowBytes;
         var output = (byte[])data.Clone();
@@ -114,6 +151,7 @@ internal static class PdfPredictor
 
         for (int row = 0; row < rows; row++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int rowStart = row * rowBytes;
 
             if (bitsPerComponent == 16)
@@ -121,6 +159,7 @@ internal static class PdfPredictor
                 int step = colors * 2;
                 for (int i = step; i + 1 < rowBytes; i += 2)
                 {
+                    CheckCancellationAt(cancellationToken, i);
                     int previous = (output[rowStart + i - step] << 8) | output[rowStart + i - step + 1];
                     int current = (output[rowStart + i] << 8) | output[rowStart + i + 1];
                     int sum = (current + previous) & 0xFFFF;
@@ -134,6 +173,7 @@ internal static class PdfPredictor
             int mask = (1 << bitsPerComponent) - 1;
             for (int component = colors; component < componentsPerRow; component++)
             {
+                CheckCancellationAt(cancellationToken, component);
                 int previous = ReadComponent(output, rowStart, component - colors, bitsPerComponent, rowBytes);
                 int current = ReadComponent(output, rowStart, component, bitsPerComponent, rowBytes);
                 WriteComponent(output, rowStart, component, bitsPerComponent, (current + previous) & mask, rowBytes);
@@ -150,13 +190,11 @@ internal static class PdfPredictor
     /// </summary>
     private static int ReadComponent(byte[] data, int rowStart, int component, int bits, int rowBytes)
     {
-        int bitOffset = component * bits;
-        int index = rowStart + (bitOffset >> 3);
-        if (index >= data.Length || (bitOffset >> 3) >= rowBytes)
+        int byteIndex = (component * bits) >> 3;
+        if (byteIndex >= rowBytes || rowStart + byteIndex >= data.Length)
             return 0;
 
-        int shift = 8 - bits - (bitOffset & 7);
-        return (data[index] >> shift) & ((1 << bits) - 1);
+        return Text.PdfImageSamples.ReadPackedSample(data.AsSpan(rowStart), component, bits);
     }
 
     private static void WriteComponent(byte[] data, int rowStart, int component, int bits, int value, int rowBytes)
@@ -175,6 +213,7 @@ internal static class PdfPredictor
         byte[] data,
         int rowBytes,
         int bytesPerPixel,
+        CancellationToken cancellationToken,
         out byte[] result,
         out string? error)
     {
@@ -183,13 +222,20 @@ internal static class PdfPredictor
 
         // PNG prediction prefixes every row with a one-byte filter tag.
         int stride = rowBytes + 1;
-        int rows = data.Length / stride;
-        if (rows == 0)
+        if (data.Length == 0)
         {
             // Nothing decodable; an empty result is correct and keeps callers simple.
             result = [];
             return true;
         }
+
+        if (data.Length % stride != 0)
+        {
+            error = "A PNG-predicted stream ended with an incomplete row.";
+            return false;
+        }
+
+        int rows = data.Length / stride;
 
         var output = new byte[(long)rows * rowBytes <= int.MaxValue ? rows * rowBytes : 0];
         if (output.Length == 0 && rows > 0)
@@ -202,6 +248,7 @@ internal static class PdfPredictor
 
         for (int row = 0; row < rows; row++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int inputStart = row * stride;
             byte tag = data[inputStart];
             int outputStart = row * rowBytes;
@@ -214,15 +261,22 @@ internal static class PdfPredictor
                     break;
                 case 1: // Sub
                     for (int i = bytesPerPixel; i < rowBytes; i++)
+                    {
+                        CheckCancellationAt(cancellationToken, i);
                         current[i] += current[i - bytesPerPixel];
+                    }
                     break;
                 case 2: // Up
                     for (int i = 0; i < rowBytes; i++)
+                    {
+                        CheckCancellationAt(cancellationToken, i);
                         current[i] += previous[i];
+                    }
                     break;
                 case 3: // Average
                     for (int i = 0; i < rowBytes; i++)
                     {
+                        CheckCancellationAt(cancellationToken, i);
                         int left = i >= bytesPerPixel ? current[i - bytesPerPixel] : 0;
                         current[i] += (byte)((left + previous[i]) / 2);
                     }
@@ -231,6 +285,7 @@ internal static class PdfPredictor
                 case 4: // Paeth
                     for (int i = 0; i < rowBytes; i++)
                     {
+                        CheckCancellationAt(cancellationToken, i);
                         int left = i >= bytesPerPixel ? current[i - bytesPerPixel] : 0;
                         int up = previous[i];
                         int upperLeft = i >= bytesPerPixel ? previous[i - bytesPerPixel] : 0;
@@ -248,6 +303,12 @@ internal static class PdfPredictor
 
         result = output;
         return true;
+    }
+
+    private static void CheckCancellationAt(CancellationToken cancellationToken, int offset)
+    {
+        if ((offset & 0xFFF) == 0)
+            cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static int Paeth(int left, int up, int upperLeft)

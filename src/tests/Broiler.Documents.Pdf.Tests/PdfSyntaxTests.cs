@@ -86,6 +86,67 @@ public sealed class PdfLexerTests
         Assert.Throws<PdfLimitExceededException>(() => lexer.ReadToken());
     }
 
+    [Theory]
+    [InlineData(@"(\101\102)", "AB")]
+    [InlineData("<4 1 4 2 >", "AB")]
+    [InlineData("<41 4>", "A@")]
+    [InlineData("(ab", "ab")]
+    public void A_String_Allows_Exact_Encoded_And_Decoded_Boundaries(string source, string expected)
+    {
+        PdfToken token = Lex(source, new PdfLimits(maxTokenLength: 2)).ReadToken();
+
+        Assert.Equal(expected, Latin1(token.Bytes!));
+        Assert.Equal(0, token.Start);
+        Assert.Equal(source.Length, token.Length);
+    }
+
+    [Theory]
+    [InlineData("(abc")]
+    [InlineData("<41424>")]
+    [InlineData("<4 1 4 2  >")]
+    [InlineData("(a\\\r\n\\\r\n\\\r\nb)")]
+    public void A_String_Checks_Its_Boundaries_After_The_Last_Payload_Byte(string source)
+    {
+        PdfLexer lexer = Lex(source, new PdfLimits(maxTokenLength: 2));
+
+        var exception = Assert.Throws<PdfLimitExceededException>(() => lexer.ReadToken());
+
+        Assert.Equal(nameof(PdfLimits.MaxTokenLength), exception.LimitName);
+    }
+
+    [Fact]
+    public void Actual_Whitespace_And_Lookahead_Consumption_Is_Charged_Without_Moving_A_Peek()
+    {
+        byte[] source = "% hi\n7"u8.ToArray();
+        var lexer = new PdfLexer(source, new PdfWorkBudget(new PdfLimits(maxWorkUnits: 2 * source.Length)));
+
+        PdfToken peeked = lexer.PeekToken();
+        Assert.Equal(0, lexer.Position);
+        PdfToken consumed = lexer.ReadToken();
+        Assert.Equal(peeked.Start, consumed.Start);
+        Assert.Equal(peeked.Length, consumed.Length);
+        Assert.Equal(7, consumed.Number);
+        Assert.Equal(source.Length, lexer.Position);
+
+        lexer.Position = 0;
+        var exception = Assert.Throws<PdfLimitExceededException>(() => lexer.PeekToken());
+
+        Assert.Equal(nameof(PdfLimits.MaxWorkUnits), exception.LimitName);
+        Assert.Equal(0, lexer.Position);
+    }
+
+    [Fact]
+    public void Work_Is_Charged_Before_Skipping_All_Of_A_Long_Comment()
+    {
+        byte[] source = PdfFileBuilder.Latin1("% " + new string('a', 5000) + "\n1");
+        var lexer = new PdfLexer(source, new PdfWorkBudget(new PdfLimits(maxWorkUnits: 10)));
+
+        var exception = Assert.Throws<PdfLimitExceededException>(() => lexer.ReadToken());
+
+        Assert.Equal(nameof(PdfLimits.MaxWorkUnits), exception.LimitName);
+        Assert.InRange(lexer.Position, 1, source.Length - 1);
+    }
+
     private static string Latin1(byte[] bytes)
     {
         var builder = new System.Text.StringBuilder(bytes.Length);
@@ -101,7 +162,7 @@ public sealed class PdfObjectParserTests
     {
         PdfLimits effective = limits ?? PdfLimits.Default;
         var budget = new PdfWorkBudget(effective);
-        var lexer = new PdfLexer(PdfFileBuilder.Latin1(source), effective);
+        var lexer = new PdfLexer(PdfFileBuilder.Latin1(source), budget);
         return new PdfObjectParser(lexer, budget).ParseObject();
     }
 

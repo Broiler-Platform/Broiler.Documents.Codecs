@@ -1,8 +1,8 @@
 using System;
 using System.IO;
-using System.IO.Compression;
-using System.Text;
 using Broiler.Documents.Model;
+using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Documents.Packaging;
 
 namespace Broiler.Documents.Ods;
 
@@ -11,7 +11,7 @@ namespace Broiler.Documents.Ods;
 /// </summary>
 public sealed class OdsDocumentCodec : DocumentCodec
 {
-    private static readonly byte[] ZipLocalHeader = [0x50, 0x4B, 0x03, 0x04];
+    private const string FlatExtension = ".fods";
 
     /// <summary>The canonical OpenDocument Spreadsheet MIME type.</summary>
     public const string PackageMediaType = "application/vnd.oasis.opendocument.spreadsheet";
@@ -34,11 +34,17 @@ public sealed class OdsDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        string? extension = GetExtension(hints.FileName);
-        bool hasOdsHint = Descriptor.MatchesExtension(extension) || Descriptor.MatchesMimeType(hints.MimeType);
+        string? extension = BoundedStreamReader.GetExtension(hints.FileName);
+        bool hasOdsHint = Descriptor.MatchesExtension(extension) ||
+            FlatExtension.Equals(extension, StringComparison.OrdinalIgnoreCase) ||
+            Descriptor.MatchesMimeType(hints.MimeType);
 
-        if (!StartsWith(span, ZipLocalHeader))
+        if (!ZipPrefixScanner.HasLocalHeader(span))
         {
+            DocumentProbeResult? flat = ProbeFlat(span, hasOdsHint);
+            if (flat is not null)
+                return flat;
+
             if (hasOdsHint)
             {
                 return DocumentProbeResult.Match(
@@ -51,8 +57,7 @@ public sealed class OdsDocumentCodec : DocumentCodec
             return DocumentProbeResult.NoMatch();
         }
 
-        // Check if mimetype entry is first entry in ZIP prefix
-        ZipPrefixInfo info = InspectZipPrefix(span);
+        OdfZipPrefixInfo info = ZipPrefixScanner.InspectOdf(span);
         if (info.MediaType is not null)
         {
             if (info.MediaType.Equals(PackageMediaType, StringComparison.Ordinal))
@@ -65,7 +70,27 @@ public sealed class OdsDocumentCodec : DocumentCodec
                     "Matched the standard uncompressed ODF mimetype entry.");
             }
 
+            if (info.MediaType.Equals(OdsNamespaces.TemplateMediaType, StringComparison.Ordinal))
+            {
+                return DocumentProbeResult.Match(
+                    DocumentProbeConfidence.High,
+                    Descriptor.Name,
+                    OdsNamespaces.TemplateMediaType,
+                    info.BytesConsumed,
+                    "Matched an OpenDocument spreadsheet template mimetype entry.");
+            }
+
             return DocumentProbeResult.NoMatch($"ZIP package mimetype was '{info.MediaType}', not ODS.");
+        }
+
+        if (info.HasContentPart && info.HasManifest)
+        {
+            return DocumentProbeResult.Match(
+                DocumentProbeConfidence.High,
+                Descriptor.Name,
+                PackageMediaType,
+                info.BytesConsumed,
+                "Matched an OpenDocument package layout with no mimetype entry.");
         }
 
         if (hasOdsHint)
@@ -81,12 +106,103 @@ public sealed class OdsDocumentCodec : DocumentCodec
         return DocumentProbeResult.NoMatch("ZIP signature was present, but no ODS hint or mimetype entry was found.");
     }
 
+    private DocumentProbeResult? ProbeFlat(ReadOnlySpan<byte> span, bool hasOdsHint)
+    {
+        OdfFlatPrefixInfo info = OdfFlatDocument.InspectPrefix(span);
+        if (!info.IsDocumentRoot)
+            return null;
+
+        if (info.MediaType is null)
+        {
+            if (!hasOdsHint)
+                return null;
+
+            return DocumentProbeResult.Match(
+                DocumentProbeConfidence.High,
+                Descriptor.Name,
+                PackageMediaType,
+                info.BytesConsumed,
+                "Matched a flat OpenDocument root with ODS hint.");
+        }
+
+        if (info.MediaType.Equals(PackageMediaType, StringComparison.Ordinal))
+        {
+            return DocumentProbeResult.Match(
+                DocumentProbeConfidence.Certain,
+                Descriptor.Name,
+                PackageMediaType,
+                info.BytesConsumed,
+                "Matched a flat OpenDocument spreadsheet document.");
+        }
+
+        if (info.MediaType.Equals(OdsNamespaces.TemplateMediaType, StringComparison.Ordinal))
+        {
+            return DocumentProbeResult.Match(
+                DocumentProbeConfidence.High,
+                Descriptor.Name,
+                OdsNamespaces.TemplateMediaType,
+                info.BytesConsumed,
+                "Matched a flat OpenDocument spreadsheet template.");
+        }
+
+        return DocumentProbeResult.NoMatch($"Flat OpenDocument media type was '{info.MediaType}', not ODS.");
+    }
+
     /// <inheritdoc/>
     public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         DocumentReadOptions effective = options ?? DocumentReadOptions.Default;
+        if (effective.GetType() != typeof(DocumentReadOptions))
+        {
+            DocumentReadResult invalid = DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), effective.GetType());
+            return new OdsReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), invalid.Diagnostics, DocumentResultStatus.Rejected);
+        }
+
         return OdsReader.Read(source, effective);
+    }
+
+    /// <inheritdoc/>
+    public override DocumentReadResult Read(DocumentReadRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.CancellationToken.IsCancellationRequested)
+        {
+            return new OdsReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.Cancelled, "The read was cancelled before it began.")],
+                DocumentResultStatus.Rejected);
+        }
+
+        if (request.Options.GetType() != typeof(DocumentReadOptions))
+        {
+            DocumentReadResult invalid = DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), request.Options.GetType());
+            return new OdsReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), invalid.Diagnostics, DocumentResultStatus.Rejected);
+        }
+
+        try
+        {
+            using Stream source = request.Input.OpenStream();
+            return OdsReader.Read(source, request.Options, request.CancellationToken);
+        }
+        catch (DocumentException e)
+        {
+            return new OdsReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.InputTooLarge, e.Message)],
+                DocumentResultStatus.Rejected);
+        }
+        catch (OperationCanceledException)
+        {
+            return new OdsReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.Cancelled, "The read was cancelled before it produced a usable document.")],
+                DocumentResultStatus.Rejected);
+        }
     }
 
     /// <inheritdoc/>
@@ -94,87 +210,45 @@ public sealed class OdsDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(destination);
-        var request = new DocumentWriteRequest(document, destination, options ?? DocumentWriteOptions.Default);
+        DocumentWriteOptions effective = options ?? DocumentWriteOptions.Default;
+        if (effective.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), effective.GetType());
+
+        var request = new DocumentWriteRequest(document, destination, effective);
         return OdsWriter.Write(request);
     }
 
-    private static ZipPrefixInfo InspectZipPrefix(ReadOnlySpan<byte> span)
+    /// <inheritdoc/>
+    public override DocumentWriteResult Write(DocumentWriteRequest request)
     {
-        int offset = 0;
-        string? mediaType = null;
-        int consumed = 0;
+        ArgumentNullException.ThrowIfNull(request);
 
-        while (offset + 30 <= span.Length && StartsWith(span[offset..], ZipLocalHeader))
+        if (request.CancellationToken.IsCancellationRequested)
         {
-            ushort method = ReadUInt16(span, offset + 8);
-            uint uncompressedSize = ReadUInt32(span, offset + 22);
-            ushort fileNameLength = ReadUInt16(span, offset + 26);
-            ushort extraLength = ReadUInt16(span, offset + 28);
-            int nameOffset = offset + 30;
-            int nameEnd = nameOffset + fileNameLength;
-            if (nameEnd > span.Length)
-                break;
-
-            string name = DecodeAsciiName(span[nameOffset..nameEnd]);
-            if (name.Equals("mimetype", StringComparison.OrdinalIgnoreCase))
-            {
-                int dataOffset = nameEnd + extraLength;
-                int dataEnd = dataOffset + (int)uncompressedSize;
-                if (method == 0 && dataEnd <= span.Length)
-                {
-                    mediaType = Encoding.ASCII.GetString(span[dataOffset..dataEnd]).Trim();
-                    consumed = dataEnd;
-                }
-                break;
-            }
-
-            consumed = nameEnd;
-            uint compressedSize = ReadUInt32(span, offset + 18);
-            if ((ReadUInt16(span, offset + 6) & 0x0008) != 0)
-                break;
-
-            long next = (long)nameOffset + fileNameLength + extraLength + compressedSize;
-            if (next <= offset || next > int.MaxValue)
-                break;
-            offset = (int)next;
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.Cancelled,
+                "The write was cancelled before any byte reached the destination.");
         }
 
-        return new ZipPrefixInfo(mediaType, consumed);
-    }
-
-    private static bool StartsWith(ReadOnlySpan<byte> span, ReadOnlySpan<byte> pattern) =>
-        span.Length >= pattern.Length && span[..pattern.Length].SequenceEqual(pattern);
-
-    private static ushort ReadUInt16(ReadOnlySpan<byte> span, int offset) =>
-        offset + 2 <= span.Length
-            ? (ushort)(span[offset] | (span[offset + 1] << 8))
-            : (ushort)0;
-
-    private static uint ReadUInt32(ReadOnlySpan<byte> span, int offset) =>
-        offset + 4 <= span.Length
-            ? (uint)(span[offset] | (span[offset + 1] << 8) | (span[offset + 2] << 16) | (span[offset + 3] << 24))
-            : 0;
-
-    private static string DecodeAsciiName(ReadOnlySpan<byte> bytes)
-    {
-        char[] chars = new char[bytes.Length];
-        for (int i = 0; i < bytes.Length; i++)
+        if (request.RequireAtomic && !request.IsStaged)
         {
-            byte value = bytes[i];
-            chars[i] = value <= 0x7F ? (char)value : '?';
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.CommitAtomicRequired,
+                "The write request requires atomic commit, but the destination has no staging capability.");
         }
 
-        return new string(chars).Replace('\\', '/');
+        if (request.Options.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), request.Options.GetType());
+
+        try
+        {
+            return OdsWriter.Write(request);
+        }
+        catch (OperationCanceledException)
+        {
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.Cancelled,
+                "The write was cancelled before any byte reached the destination.");
+        }
     }
-
-    private static string? GetExtension(string? fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-            return null;
-
-        int dot = fileName.LastIndexOf('.');
-        return dot >= 0 ? fileName[dot..] : null;
-    }
-
-    private readonly record struct ZipPrefixInfo(string? MediaType, int BytesConsumed);
 }

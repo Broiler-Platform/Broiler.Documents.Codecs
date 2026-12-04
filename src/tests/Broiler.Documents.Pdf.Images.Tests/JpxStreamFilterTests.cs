@@ -74,6 +74,43 @@ public sealed class JpxStreamFilterTests
         Assert.Contains("100x200", result.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Jp2_Box_Length_Forms_Identify_The_Same_Codestream(int lengthForm)
+    {
+        byte[] codestream = Codestream(width: 16, height: 16, components: 1, bitDepth: 8);
+        var boxes = new List<byte>();
+        AddBox(boxes, "free", [.. "padding"u8]);
+        AddUInt32(boxes, lengthForm == 2 ? codestream.Length + 8 : lengthForm);
+        boxes.AddRange("jp2c"u8.ToArray());
+        if (lengthForm == 1)
+        {
+            AddUInt32(boxes, 0);
+            AddUInt32(boxes, codestream.Length + 16);
+        }
+        boxes.AddRange(codestream);
+        if (lengthForm != 0)
+            AddBox(boxes, "free", [.. "more padding"u8]);
+
+        Assert.True(JpxStreamFilter.TryReadCodestreamBox(boxes.ToArray(), out ReadOnlySpan<byte> selected));
+        Assert.Equal(codestream, selected.ToArray());
+    }
+
+    [Fact]
+    public void Jpx_Output_Admission_Uses_The_Effective_Stage_Ceiling()
+    {
+        byte[] input = Codestream(width: 16, height: 16, components: 1, bitDepth: 8);
+        Assert.True(input.Length < 1024);
+        var filter = new JpxStreamFilter();
+        var tooSmall = new PdfFilterContext(4096, maxExpansionRatio: 1, declaredOutputBytes: 1023);
+        var exact = new PdfFilterContext(4096, maxExpansionRatio: 1, declaredOutputBytes: 1024);
+
+        Assert.Equal(PdfDiagnosticCodes.FilterLimit, filter.Decode(input, PdfFilterParameters.Empty, tooSmall).DiagnosticCode);
+        Assert.Equal(PdfDiagnosticCodes.FilterJpxUnsupported, filter.Decode(input, PdfFilterParameters.Empty, exact).DiagnosticCode);
+    }
+
     // ---- the edge of the row --------------------------------------------------
 
     [Fact]
@@ -138,6 +175,17 @@ public sealed class JpxStreamFilterTests
         Assert.Equal("JPXDecode", filter.Name);
         Assert.Null(filter.Abbreviation);
         Assert.False(filter.ProducesByteStream);
+    }
+
+    [Fact]
+    public void Truncated_Trailing_Marker_Reports_Malformed_Rather_Than_Unsupported()
+    {
+        byte[] validHeaders = Codestream(width: 16, height: 16, components: 1, bitDepth: 8, levels: 1);
+        // Replace EOC (FF D9) with a QCC/COM-like marker claiming a 100-byte segment past EOF
+        var truncatedSegment = new List<byte>(validHeaders[..^2]) { 0xFF, 0x64, 0x00, 0x64, 0x00 };
+
+        PdfFilterResult result = Decode([.. truncatedSegment]);
+        Assert.Equal(PdfDiagnosticCodes.FilterMalformed, result.DiagnosticCode);
     }
 
     // ---- fixtures -------------------------------------------------------------
@@ -209,6 +257,16 @@ public sealed class JpxStreamFilterTests
 
         AddBox(bytes, "jp2c", [.. codestream]);
         return [.. bytes];
+    }
+
+    [Fact]
+    public void Truncated_Codestream_Data_Returns_Malformed_Without_Throwing()
+    {
+        byte[] valid = Codestream(width: 16, height: 16, components: 1, bitDepth: 8);
+        PdfFilterResult result = Decode(valid[..10]);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(PdfDiagnosticCodes.FilterMalformed, result.DiagnosticCode);
     }
 
     private static void AddBox(List<byte> target, string type, List<byte> body)

@@ -84,7 +84,7 @@ internal static class PdfTableProjector
         IReadOnlyList<PdfLinkRegion> links,
         IReadOnlyList<PdfPlacedImage> images,
         IReadOnlyList<PdfTableGrid> grids,
-        int maxParagraphs,
+        PdfParagraphBudget budget,
         int paragraphBase,
         List<DocumentTable> tables,
         Func<PdfTextFragment, int>? order = null,
@@ -129,7 +129,7 @@ internal static class PdfTableProjector
         if (order is not null)
         {
             ProjectInDeclaredOrder(
-                outside, links, pendingImages, grids, buckets, order, block, maxParagraphs, paragraphBase, tables, paragraphs);
+                outside, links, pendingImages, grids, buckets, order, block, budget, paragraphBase, tables, paragraphs);
             return paragraphs;
         }
 
@@ -163,9 +163,9 @@ internal static class PdfTableProjector
                 PdfReadingOrder.BuildLines(before, links),
                 imagesBefore,
                 false,
-                Remaining(maxParagraphs, paragraphs.Count)));
+                budget));
 
-            tables.Add(AddTable(grid, buckets, links, paragraphs, maxParagraphs, paragraphBase, null, null));
+            tables.Add(AddTable(grid, buckets, links, paragraphs, budget, paragraphBase, null, null));
         }
 
         var after = new List<PdfTextFragment>();
@@ -179,7 +179,7 @@ internal static class PdfTableProjector
             PdfReadingOrder.BuildLines(after, links),
             pendingImages,
             false,
-            Remaining(maxParagraphs, paragraphs.Count)));
+            budget));
 
         return paragraphs;
     }
@@ -196,7 +196,7 @@ internal static class PdfTableProjector
         Dictionary<PdfTableGrid, List<PdfTextFragment>?[]> buckets,
         Func<PdfTextFragment, int> order,
         Func<PdfTextFragment, int>? block,
-        int maxParagraphs,
+        PdfParagraphBudget budget,
         int paragraphBase,
         List<DocumentTable> tables,
         List<RichTextParagraph> paragraphs)
@@ -231,9 +231,9 @@ internal static class PdfTableProjector
                 before,
                 imagesBefore,
                 false,
-                Remaining(maxParagraphs, paragraphs.Count)));
+                budget));
 
-            tables.Add(AddTable(grid, buckets, links, paragraphs, maxParagraphs, paragraphBase, order, block));
+            tables.Add(AddTable(grid, buckets, links, paragraphs, budget, paragraphBase, order, block));
         }
 
         var after = new List<PdfTextLine>(keyed.Count - next);
@@ -244,7 +244,7 @@ internal static class PdfTableProjector
             after,
             pendingImages,
             false,
-            Remaining(maxParagraphs, paragraphs.Count)));
+            budget));
     }
 
     /// <summary>
@@ -337,7 +337,7 @@ internal static class PdfTableProjector
         Dictionary<PdfTableGrid, List<PdfTextFragment>?[]> buckets,
         IReadOnlyList<PdfLinkRegion> links,
         List<RichTextParagraph> paragraphs,
-        int maxParagraphs,
+        PdfParagraphBudget budget,
         int paragraphBase,
         Func<PdfTextFragment, int>? order,
         Func<PdfTextFragment, int>? block)
@@ -383,7 +383,7 @@ internal static class PdfTableProjector
                             : PdfReadingOrder.BuildLines(cellFragments, links),
                         [],
                         false,
-                        Remaining(maxParagraphs, paragraphs.Count)));
+                        budget));
                 }
 
                 // A table drawn in this cell belongs to it, and its paragraphs
@@ -396,12 +396,15 @@ internal static class PdfTableProjector
                         continue;
 
                     (nested ??= []).Add(
-                        AddTable(child, buckets, links, paragraphs, maxParagraphs, paragraphBase, order, block));
+                        AddTable(child, buckets, links, paragraphs, budget, paragraphBase, order, block));
                 }
 
                 // Empty is a cell the page drew and left blank, which is content.
                 if (paragraphBase + paragraphs.Count == start)
+                {
+                    budget.Charge();
                     paragraphs.Add(RichTextParagraph.Empty);
+                }
 
                 rowCells.Add(new TableCell(
                     start,
@@ -438,11 +441,4 @@ internal static class PdfTableProjector
         (int Row, int Column) = grid.AnchorAt(square.Row, square.Column);
         return Row == row && Column == column;
     }
-
-    /// <summary>
-    /// What is left of the page's paragraph allowance. A cell never gets a
-    /// negative budget, and a document that runs out stops gaining paragraphs
-    /// rather than failing: the limit is a ceiling, not an error.
-    /// </summary>
-    private static int Remaining(int maxParagraphs, int used) => Math.Max(0, maxParagraphs - used);
 }

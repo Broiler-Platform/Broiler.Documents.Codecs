@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using Broiler.Documents.Model;
+using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Documents.Packaging;
 
 namespace Broiler.Documents.Xlsx;
 
@@ -9,8 +11,6 @@ namespace Broiler.Documents.Xlsx;
 /// </summary>
 public sealed class XlsxDocumentCodec : DocumentCodec
 {
-    private static readonly byte[] ZipLocalHeader = [0x50, 0x4B, 0x03, 0x04];
-
     /// <summary>The canonical Open XML SpreadsheetML package MIME type.</summary>
     public const string PackageContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -32,12 +32,12 @@ public sealed class XlsxDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        bool hasXlsxHint = Descriptor.MatchesExtension(GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
+        bool hasXlsxHint = Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
 
-        if (StartsWith(span, ZipLocalHeader))
+        if (ZipPrefixScanner.HasLocalHeader(span))
         {
-            ZipPrefixInfo info = InspectZipPrefix(span);
-            if (info.HasWorkbook)
+            ZipPartPrefixInfo info = ZipPrefixScanner.InspectForPart(span, "xl/workbook.xml");
+            if (info.HasTargetPart)
             {
                 return DocumentProbeResult.Match(
                     DocumentProbeConfidence.High,
@@ -77,7 +77,56 @@ public sealed class XlsxDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(source);
         DocumentReadOptions effective = options ?? DocumentReadOptions.Default;
+        if (effective.GetType() != typeof(DocumentReadOptions))
+        {
+            DocumentReadResult invalid = DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), effective.GetType());
+            return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), invalid.Diagnostics, DocumentResultStatus.Rejected);
+        }
+
         return XlsxReader.Read(source, effective);
+    }
+
+    /// <inheritdoc/>
+    public override DocumentReadResult Read(DocumentReadRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.CancellationToken.IsCancellationRequested)
+        {
+            return new XlsxReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.Cancelled, "The read was cancelled before it began.")],
+                DocumentResultStatus.Rejected);
+        }
+
+        if (request.Options.GetType() != typeof(DocumentReadOptions))
+        {
+            DocumentReadResult invalid = DocumentReadResult.InvalidOptions(Name, typeof(DocumentReadOptions), request.Options.GetType());
+            return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), invalid.Diagnostics, DocumentResultStatus.Rejected);
+        }
+
+        try
+        {
+            using Stream source = request.Input.OpenStream();
+            return XlsxReader.Read(source, request.Options, request.CancellationToken);
+        }
+        catch (DocumentException e)
+        {
+            return new XlsxReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.InputTooLarge, e.Message)],
+                DocumentResultStatus.Rejected);
+        }
+        catch (OperationCanceledException)
+        {
+            return new XlsxReadResult(
+                RichTextDocument.Empty,
+                new SpreadsheetWorkbook([]),
+                [DocumentDiagnostic.Error(DocumentDiagnosticCodes.Cancelled, "The read was cancelled before it produced a usable document.")],
+                DocumentResultStatus.Rejected);
+        }
     }
 
     /// <inheritdoc/>
@@ -85,76 +134,45 @@ public sealed class XlsxDocumentCodec : DocumentCodec
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(destination);
-        var request = new DocumentWriteRequest(document, destination, options ?? DocumentWriteOptions.Default);
+        DocumentWriteOptions effective = options ?? DocumentWriteOptions.Default;
+        if (effective.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), effective.GetType());
+
+        var request = new DocumentWriteRequest(document, destination, effective);
         return XlsxWriter.Write(request);
     }
 
-    private static ZipPrefixInfo InspectZipPrefix(ReadOnlySpan<byte> span)
+    /// <inheritdoc/>
+    public override DocumentWriteResult Write(DocumentWriteRequest request)
     {
-        bool hasWorkbook = false;
-        int offset = 0;
-        int consumed = 0;
+        ArgumentNullException.ThrowIfNull(request);
 
-        while (offset + 30 <= span.Length && StartsWith(span[offset..], ZipLocalHeader))
+        if (request.CancellationToken.IsCancellationRequested)
         {
-            ushort fileNameLength = ReadUInt16(span, offset + 26);
-            ushort extraLength = ReadUInt16(span, offset + 28);
-            int nameOffset = offset + 30;
-            int nameEnd = nameOffset + fileNameLength;
-            if (nameEnd > span.Length)
-                break;
-
-            string name = DecodeAsciiName(span[nameOffset..nameEnd]);
-            if (name.Equals("xl/workbook.xml", StringComparison.OrdinalIgnoreCase))
-                hasWorkbook = true;
-
-            consumed = nameEnd;
-            uint compressedSize = ReadUInt32(span, offset + 18);
-            if ((ReadUInt16(span, offset + 6) & 0x0008) != 0)
-                break;
-
-            long next = (long)nameOffset + fileNameLength + extraLength + compressedSize;
-            if (next <= offset || next > int.MaxValue)
-                break;
-            offset = (int)next;
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.Cancelled,
+                "The write was cancelled before any byte reached the destination.");
         }
 
-        return new ZipPrefixInfo(hasWorkbook, consumed);
-    }
-
-    private static bool StartsWith(ReadOnlySpan<byte> span, ReadOnlySpan<byte> pattern) =>
-        span.Length >= pattern.Length && span[..pattern.Length].SequenceEqual(pattern);
-
-    private static ushort ReadUInt16(ReadOnlySpan<byte> span, int offset) =>
-        offset + 2 <= span.Length
-            ? (ushort)(span[offset] | (span[offset + 1] << 8))
-            : (ushort)0;
-
-    private static uint ReadUInt32(ReadOnlySpan<byte> span, int offset) =>
-        offset + 4 <= span.Length
-            ? (uint)(span[offset] | (span[offset + 1] << 8) | (span[offset + 2] << 16) | (span[offset + 3] << 24))
-            : 0;
-
-    private static string DecodeAsciiName(ReadOnlySpan<byte> bytes)
-    {
-        char[] chars = new char[bytes.Length];
-        for (int i = 0; i < bytes.Length; i++)
+        if (request.RequireAtomic && !request.IsStaged)
         {
-            byte value = bytes[i];
-            chars[i] = value <= 0x7F ? (char)value : '?';
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.CommitAtomicRequired,
+                "The write request requires atomic commit, but the destination has no staging capability.");
         }
 
-        return new string(chars).Replace('\\', '/');
+        if (request.Options.GetType() != typeof(DocumentWriteOptions))
+            return DocumentWriteResult.InvalidOptions(Name, typeof(DocumentWriteOptions), request.Options.GetType());
+
+        try
+        {
+            return XlsxWriter.Write(request);
+        }
+        catch (OperationCanceledException)
+        {
+            return DocumentWriteResult.Rejected(
+                DocumentDiagnosticCodes.Cancelled,
+                "The write was cancelled before any byte reached the destination.");
+        }
     }
-
-    private static string? GetExtension(string? fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-            return null;
-
-        int dot = fileName.LastIndexOf('.');
-        return dot >= 0 ? fileName[dot..] : null;
-    }
-
-    private readonly record struct ZipPrefixInfo(bool HasWorkbook, int BytesConsumed);
 }

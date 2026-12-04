@@ -11,6 +11,9 @@ public static class XlsxDiagnosticCodes
     /// <summary>The package contains no workbook part.</summary>
     public const string MissingWorkbook = "xlsx.missing-workbook";
 
+    /// <summary>A declared worksheet relationship or part could not be resolved.</summary>
+    public const string MissingWorksheet = "xlsx.missing-sheet";
+
     /// <summary>The workbook XML part is invalid or empty.</summary>
     public const string WorkbookXmlInvalid = "xlsx.xml";
 
@@ -25,6 +28,9 @@ public static class XlsxDiagnosticCodes
 
     /// <summary>A package relationships part is invalid or empty.</summary>
     public const string RelationshipsInvalid = "xlsx.rels";
+
+    /// <summary>A shared formula follower could not resolve its master formula.</summary>
+    public const string SharedFormulaInvalid = "xlsx.formula.shared";
 
     /// <summary>A control character that XML cannot represent was dropped.</summary>
     public const string ControlCharacterDropped = "xlsx.text.control";

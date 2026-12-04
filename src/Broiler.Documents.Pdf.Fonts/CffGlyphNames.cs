@@ -57,11 +57,13 @@ internal static class CffGlyphNames
         if (position < 4 || position >= program.Length)
             return null;
 
+        cancellation.ThrowIfCancellationRequested();
+
         // Name INDEX, then Top DICT INDEX, then String INDEX. They are positional:
         // each has to be stepped over to reach the next.
-        if (!SkipIndex(program, ref position) ||
-            !ReadIndex(program, ref position, out List<Range> topDicts) ||
-            !ReadIndex(program, ref position, out List<Range> strings))
+        if (!SkipIndex(program, ref position, cancellation) ||
+            !ReadIndex(program, ref position, out List<Range> topDicts, cancellation) ||
+            !ReadIndex(program, ref position, out List<Range> strings, cancellation))
         {
             return null;
         }
@@ -69,7 +71,7 @@ internal static class CffGlyphNames
         if (topDicts.Count == 0)
             return null;
 
-        Dictionary<int, List<double>> top = ReadDict(program, topDicts[0]);
+        Dictionary<int, List<double>> top = ReadDict(program, topDicts[0], cancellation);
 
         // ROS (12 30) is what makes a font CID-keyed, and a CID-keyed charset
         // holds identifiers from a character collection rather than names.
@@ -80,7 +82,7 @@ internal static class CffGlyphNames
             return null;
 
         int at = charStringsAt;
-        if (!ReadIndexCount(program, ref at, out int glyphs) || glyphs is <= 0 or > MaxGlyphs)
+        if (!ReadIndexCount(program, ref at, out int glyphs, cancellation) || glyphs is <= 0 or > MaxGlyphs)
             return null;
 
         // A font that states no charset uses the ISOAdobe ordering, where a glyph
@@ -220,13 +222,13 @@ internal static class CffGlyphNames
 
     private readonly record struct Range(int Start, int Length);
 
-    private static bool SkipIndex(ReadOnlySpan<byte> program, ref int position) =>
-        ReadIndex(program, ref position, out _);
+    private static bool SkipIndex(ReadOnlySpan<byte> program, ref int position, CancellationToken cancellation) =>
+        ReadIndex(program, ref position, out _, cancellation);
 
     /// <summary>Reads an INDEX's count and leaves the position at its end.</summary>
-    private static bool ReadIndexCount(ReadOnlySpan<byte> program, ref int position, out int count)
+    private static bool ReadIndexCount(ReadOnlySpan<byte> program, ref int position, out int count, CancellationToken cancellation)
     {
-        bool ok = ReadIndex(program, ref position, out List<Range> entries);
+        bool ok = ReadIndex(program, ref position, out List<Range> entries, cancellation);
         count = entries.Count;
         return ok;
     }
@@ -236,11 +238,12 @@ internal static class CffGlyphNames
     /// offsets carve up. Every offset is checked against the data actually
     /// present rather than trusted.
     /// </summary>
-    private static bool ReadIndex(ReadOnlySpan<byte> program, ref int position, out List<Range> entries)
+    private static bool ReadIndex(ReadOnlySpan<byte> program, ref int position, out List<Range> entries, CancellationToken cancellation)
     {
         entries = [];
+        cancellation.ThrowIfCancellationRequested();
 
-        if (position + 1 >= program.Length)
+        if (program.Length - position < 2)
             return false;
 
         int count = (program[position] << 8) | program[position + 1];
@@ -266,27 +269,31 @@ internal static class CffGlyphNames
 
         // Offsets are one-based from the byte before the data.
         int dataAt = position - 1;
-        int previous = Offset(program, offsetsAt, offsetSize, 0);
-        if (previous < 1)
+        uint available = (uint)(program.Length - dataAt);
+        uint previous = Offset(program, offsetsAt, offsetSize, 0);
+        if (previous == 0 || previous > available)
             return false;
 
         for (int i = 1; i <= count; i++)
         {
-            int next = Offset(program, offsetsAt, offsetSize, i);
-            if (next < previous || dataAt + next > program.Length)
+            if ((i & CancellationCheckMask) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
+            uint next = Offset(program, offsetsAt, offsetSize, i);
+            if (next < previous || next > available)
                 return false;
 
-            entries.Add(new Range(dataAt + previous, next - previous));
+            entries.Add(new Range(dataAt + (int)previous, (int)(next - previous)));
             previous = next;
         }
 
-        position = dataAt + previous;
-        return position <= program.Length;
+        position = dataAt + (int)previous;
+        return true;
     }
 
-    private static int Offset(ReadOnlySpan<byte> program, int at, int size, int index)
+    private static uint Offset(ReadOnlySpan<byte> program, int at, int size, int index)
     {
-        int value = 0;
+        uint value = 0;
         int start = at + (index * size);
         for (int i = 0; i < size; i++)
             value = (value << 8) | program[start + i];
@@ -297,15 +304,19 @@ internal static class CffGlyphNames
     /// A DICT: operands accumulate until an operator consumes them. Only integer
     /// operands are kept, because every entry this reads is an offset.
     /// </summary>
-    private static Dictionary<int, List<double>> ReadDict(ReadOnlySpan<byte> program, Range range)
+    private static Dictionary<int, List<double>> ReadDict(ReadOnlySpan<byte> program, Range range, CancellationToken cancellation)
     {
         var entries = new Dictionary<int, List<double>>();
         var operands = new List<double>();
         int position = range.Start;
         int end = range.Start + range.Length;
+        int steps = 0;
 
         while (position < end)
         {
+            if ((++steps & CancellationCheckMask) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
             int b0 = program[position];
 
             if (b0 <= 21)

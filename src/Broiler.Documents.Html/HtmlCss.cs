@@ -68,11 +68,34 @@ internal static class HtmlCss
             return body;
 
         var kept = new StringBuilder(body.Length);
+        char quote = '\0';
         for (int index = 0; index < body.Length; index++)
         {
-            if (body[index] != '{')
+            char ch = body[index];
+            if (ch == '\\' && index + 1 < body.Length)
             {
-                kept.Append(body[index]);
+                kept.Append(ch).Append(body[++index]);
+                continue;
+            }
+
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                    quote = '\0';
+                kept.Append(ch);
+                continue;
+            }
+
+            if (ch is '\'' or '"')
+            {
+                quote = ch;
+                kept.Append(ch);
+                continue;
+            }
+
+            if (ch != '{')
+            {
+                kept.Append(ch);
                 continue;
             }
 
@@ -82,14 +105,7 @@ internal static class HtmlCss
 
             kept.Length = selector;
 
-            int depth = 0;
-            for (; index < body.Length; index++)
-            {
-                if (body[index] == '{')
-                    depth++;
-                else if (body[index] == '}' && --depth == 0)
-                    break;
-            }
+            index = EndOfBlock(body, index);
         }
 
         return kept.ToString();
@@ -155,7 +171,7 @@ internal static class HtmlCss
         return first.Length == 0 ? null : first;
     }
 
-    private static int FindUnquotedDelimiter(string text, char delimiter, int start)
+    internal static int FindUnquotedDelimiter(string text, char delimiter, int start)
     {
         char quote = '\0';
         for (int i = start; i < text.Length; i++)
@@ -322,6 +338,48 @@ internal static class HtmlCss
 
     public static string FormatPoints(float points) =>
         points.ToString("0.###", CultureInfo.InvariantCulture) + "pt";
+
+    public static string FormatPoints(double points) =>
+        points.ToString("0.###", CultureInfo.InvariantCulture) + "pt";
+
+    /// <summary>
+    /// Returns the index of the <c>}</c> matching the <c>{</c> at <paramref name="open"/>,
+    /// or <c>css.Length</c> when unclosed.
+    /// </summary>
+    public static int EndOfBlock(string css, int open)
+    {
+        int depth = 0;
+        char quote = '\0';
+        for (int index = open; index < css.Length; index++)
+        {
+            char ch = css[index];
+            if (ch == '\\')
+            {
+                index++;
+                continue;
+            }
+
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                    quote = '\0';
+                continue;
+            }
+
+            if (ch is '\'' or '"')
+            {
+                quote = ch;
+                continue;
+            }
+
+            if (ch == '{')
+                depth++;
+            else if (ch == '}' && --depth == 0)
+                return index;
+        }
+
+        return css.Length;
+    }
 
     private static bool HasLengthUnit(string value) =>
         value.EndsWith("px", StringComparison.Ordinal) ||

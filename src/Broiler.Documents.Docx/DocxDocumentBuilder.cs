@@ -15,7 +15,8 @@ namespace Broiler.Documents.Docx;
 internal sealed class DocxDocumentBuilder(
     DocumentLimits limits,
     List<DocumentDiagnostic> diagnostics,
-    HashSet<string>? reported = null) : IDocxImageDiagnostics
+    HashSet<string>? reported = null,
+    DocxParagraphBudget? paragraphBudget = null) : IDocxImageDiagnostics
 {
     private readonly List<RichTextParagraph> _paragraphs = [];
     private readonly List<Segment> _segments = [];
@@ -23,6 +24,7 @@ internal sealed class DocxDocumentBuilder(
     private readonly List<DocumentShape> _shapes = [];
     private readonly List<DocumentTable> _tables = [];
     private readonly Stack<List<DocumentTable>> _tableSinks = new();
+    private bool _hasParagraphSlot;
     private ParagraphStyle _paragraphStyle = ParagraphStyle.Default;
     private InlineStyle _markStyle = InlineStyle.Default;
     private bool _pageBreakSeen;
@@ -54,6 +56,7 @@ internal sealed class DocxDocumentBuilder(
     private const int MaxJoinedParagraphs = 64;
 
     public DocumentLimits Limits => limits;
+    public DocxParagraphBudget ParagraphBudget { get; } = paragraphBudget ?? new DocxParagraphBudget(limits.MaxParagraphCount);
 
     /// <summary>The complex fields open in the flow this builds.</summary>
     public DocxFields Fields { get; } = new();
@@ -345,6 +348,10 @@ internal sealed class DocxDocumentBuilder(
 
     public void StartParagraph(ParagraphStyle style, InlineStyle markStyle = default)
     {
+        // The current paragraph keeps its slot while its nested stories are read.
+        if (!_hasParagraphSlot)
+            _hasParagraphSlot = ParagraphBudget.TryReserve();
+
         // A paragraph that continues one whose mark was field code keeps its text
         // and the objects anchored to it; its own properties are the ones the
         // joined paragraph shows.
@@ -461,7 +468,7 @@ internal sealed class DocxDocumentBuilder(
         {
             int length = 0;
             foreach (Segment segment in _segments)
-                length += segment.Text.Length;
+                length += segment.Length;
             return length;
         }
     }
@@ -500,14 +507,18 @@ internal sealed class DocxDocumentBuilder(
 
         if (text.Length > limits.MaxRunLength)
         {
-            text = text[..limits.MaxRunLength];
+            int cut = limits.MaxRunLength;
+            if (cut > 0 && cut < text.Length && char.IsHighSurrogate(text[cut - 1]) && char.IsLowSurrogate(text[cut]))
+                cut--;
+            text = text[..cut];
             AddDiagnosticOnce("docx.limit.run", "A DOCX text run exceeded MaxRunLength and was truncated.");
+            if (text.Length == 0)
+                return;
         }
 
         if (_segments.Count > 0 && _segments[^1].Style.Equals(style))
         {
-            Segment previous = _segments[^1];
-            _segments[^1] = new Segment(previous.Text + text, style);
+            _segments[^1].Append(text);
             return;
         }
 
@@ -754,7 +765,7 @@ internal sealed class DocxDocumentBuilder(
             _heldBreakKeepsSpaceAbove = false;
         }
 
-        if (_paragraphs.Count >= limits.MaxParagraphCount)
+        if (!_hasParagraphSlot && !ParagraphBudget.TryReserve())
         {
             AddDiagnosticOnce("docx.limit.paragraphs", "DOCX input exceeded MaxParagraphCount; remaining paragraphs were dropped.");
             _segments.Clear();
@@ -764,20 +775,36 @@ internal sealed class DocxDocumentBuilder(
         if (TrimsCellParagraphEnds && InTableCell)
             TrimCellParagraphEnd();
 
-        RichTextParagraph paragraph = RichTextParagraph.Empty
-            .WithParagraphStyle(_paragraphStyle)
-            .WithMarkStyle(_markStyle);
-        int offset = 0;
-        foreach (Segment segment in _segments)
-        {
-            paragraph = paragraph.InsertText(offset, segment.Text, segment.Style);
-            offset += segment.Text.Length;
-        }
+        RichTextParagraph paragraph = BuildParagraphModel(_segments, _paragraphStyle, _markStyle);
 
         _paragraphs.Add(paragraph);
+        _hasParagraphSlot = false;
         _segments.Clear();
         _paragraphStyle = ParagraphStyle.Default;
         _markStyle = InlineStyle.Default;
+    }
+
+    private static RichTextParagraph BuildParagraphModel(List<Segment> segments, ParagraphStyle paragraphStyle, InlineStyle markStyle)
+    {
+        if (segments.Count == 0)
+            return RichTextParagraph.Empty.WithParagraphStyle(paragraphStyle).WithMarkStyle(markStyle);
+        if (segments.Count == 1)
+            return RichTextParagraph.Create(segments[0].GetText(), segments[0].Style, paragraphStyle).WithMarkStyle(markStyle);
+
+        return MergeSegments(segments, 0, segments.Count)
+            .WithParagraphStyle(paragraphStyle)
+            .WithMarkStyle(markStyle);
+    }
+
+    private static RichTextParagraph MergeSegments(List<Segment> segments, int start, int count)
+    {
+        if (count == 1)
+            return RichTextParagraph.Create(segments[start].GetText(), segments[start].Style);
+
+        int half = count / 2;
+        RichTextParagraph left = MergeSegments(segments, start, half);
+        RichTextParagraph right = MergeSegments(segments, start + half, count - half);
+        return left.Append(right);
     }
 
     /// <summary>
@@ -789,13 +816,14 @@ internal sealed class DocxDocumentBuilder(
         while (_segments.Count > 0)
         {
             Segment last = _segments[^1];
-            string kept = last.Text.TrimEnd('\u2028');
-            if (kept.Length == last.Text.Length)
+            string text = last.GetText();
+            string kept = text.TrimEnd('\u2028');
+            if (kept.Length == text.Length)
                 break;
 
             if (kept.Length > 0)
             {
-                _segments[^1] = last with { Text = kept };
+                _segments[^1] = new Segment(kept, last.Style);
                 break;
             }
 
@@ -821,14 +849,15 @@ internal sealed class DocxDocumentBuilder(
         while (_segments.Count > 0)
         {
             Segment last = _segments[^1];
-            string kept = last.Text.TrimEnd(CellEndWhiteSpace);
-            if (kept.Length == last.Text.Length)
+            string text = last.GetText();
+            string kept = text.TrimEnd(CellEndWhiteSpace);
+            if (kept.Length == text.Length)
                 break;
 
             trimmed = true;
             if (kept.Length > 0)
             {
-                _segments[^1] = last with { Text = kept };
+                _segments[^1] = new Segment(kept, last.Style);
                 break;
             }
 
@@ -858,7 +887,7 @@ internal sealed class DocxDocumentBuilder(
     public bool HasPendingPageBreak => _pageBreakStartsNextParagraph;
 
     /// <summary>Whether the paragraph being built holds any text yet.</summary>
-    public bool HasTextInParagraph => _segments.Exists(segment => segment.Text.Length > 0);
+    public bool HasTextInParagraph => _segments.Exists(segment => segment.Length > 0);
 
     /// <summary>Whether any shape is anchored at the given paragraph index.</summary>
     public bool HasShapeAnchoredAt(int index) => _shapes.Exists(s => s.ParagraphIndex == index);
@@ -901,7 +930,8 @@ internal sealed class DocxDocumentBuilder(
         var kept = new List<Segment>();
         foreach (Segment segment in _segments)
         {
-            int end = offset + segment.Text.Length;
+            string text = segment.GetText();
+            int end = offset + text.Length;
             if (end <= _referenceResultStart)
                 kept.Add(segment);
             else if (offset >= _referenceResultStart)
@@ -909,8 +939,8 @@ internal sealed class DocxDocumentBuilder(
             else
             {
                 int split = _referenceResultStart - offset;
-                kept.Add(segment with { Text = segment.Text[..split] });
-                carried.Add(segment with { Text = segment.Text[split..] });
+                kept.Add(new Segment(text[..split], segment.Style));
+                carried.Add(new Segment(text[split..], segment.Style));
             }
             offset = end;
         }
@@ -930,6 +960,12 @@ internal sealed class DocxDocumentBuilder(
         // A part that ends inside a field's instruction still ends its paragraph.
         if (_joinsNextParagraph)
             FinishParagraph();
+
+        if (_hasParagraphSlot)
+        {
+            ParagraphBudget.Release();
+            _hasParagraphSlot = false;
+        }
 
         // A break stated in the last paragraph of a part has no paragraph
         // to start. Word ends such a document on a blank page, and nothing
@@ -963,5 +999,49 @@ internal sealed class DocxDocumentBuilder(
             diagnostics.Add(DocumentDiagnostic.Warning(code, message));
     }
 
-    private readonly record struct Segment(string Text, InlineStyle Style);
+    private sealed class Segment(string text, InlineStyle style)
+    {
+        private string _text = text;
+        private System.Text.StringBuilder? _buffer;
+
+        public InlineStyle Style { get; } = style;
+
+        public int Length => _buffer?.Length ?? _text.Length;
+
+        public void Append(string more)
+        {
+            if (_buffer is null)
+            {
+                _buffer = new System.Text.StringBuilder(_text.Length + Math.Max(more.Length, 32));
+                _buffer.Append(_text);
+            }
+
+            _buffer.Append(more);
+        }
+
+        public string GetText()
+        {
+            if (_buffer is not null)
+            {
+                _text = _buffer.ToString();
+                _buffer = null;
+            }
+
+            return _text;
+        }
+    }
+}
+
+/// <summary>Counts paragraphs admitted across all builders of one DOCX read.</summary>
+internal sealed class DocxParagraphBudget(int remaining)
+{
+    public bool TryReserve()
+    {
+        if (remaining == 0)
+            return false;
+        remaining--;
+        return true;
+    }
+
+    public void Release() => remaining++;
 }

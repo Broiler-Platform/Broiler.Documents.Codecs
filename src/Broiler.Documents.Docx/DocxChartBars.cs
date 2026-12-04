@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
+using Broiler.Documents.Resources;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
@@ -287,7 +288,7 @@ internal static partial class DocxChartPreview
             }
             DrawLegendKeys(canvas, root, chart, series, horizontal, width, height, scale);
         }
-        return DocxVmlPath.EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
     }
 
     /// <summary>The automatic (or stated) scale of a value axis over the values measured on it.</summary>

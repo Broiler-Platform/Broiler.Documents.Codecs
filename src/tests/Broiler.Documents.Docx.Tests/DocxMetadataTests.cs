@@ -140,4 +140,53 @@ public sealed class DocxMetadataTests
         Assert.True(read.Metadata.IsEmpty);
         Assert.Equal("body", read.Document.Paragraphs.Single().Text);
     }
+
+    [Fact]
+    public void Invalid_Metadata_Timestamp_Produces_Partial_Read_Status()
+    {
+        byte[] package = DocxTestPackage.FromBody(
+            DocxTestPackage.Paragraph("body"),
+            new Dictionary<string, string>
+            {
+                [DocxMetadata.CorePart] = """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+                                       xmlns:dc="http://purl.org/dc/elements/1.1/"
+                                       xmlns:dcterms="http://purl.org/dc/terms/">
+                      <dc:title>Report</dc:title>
+                      <dcterms:created>not-a-timestamp</dcterms:created>
+                    </cp:coreProperties>
+                    """,
+            });
+
+        using var stream = new MemoryStream(package, writable: false);
+        DocumentReadResult read = new DocxDocumentCodec().Read(stream);
+
+        Assert.Equal("Report", read.Metadata.Title);
+        Assert.Null(read.Metadata.CreationDate);
+        Assert.Contains(read.Diagnostics, d => d.Code == "docx.properties.date");
+        Assert.Equal(DocumentResultStatus.Partial, read.Status);
+    }
+
+    [Fact]
+    public void Metadata_Control_Characters_Are_Sanitized_And_Diagnosed_On_Write()
+    {
+        using var stream = new MemoryStream();
+        DocumentWriteResult write = new DocxDocumentCodec().Write(
+            RichTextDocument.FromPlainText("body"),
+            stream,
+            new DocumentWriteOptions(metadata: new DocumentMetadata(
+                title: "Clean\u0007Title",
+                authors: ["Ada\u0001Lovelace"],
+                producer: "Broiler\u0002App")));
+
+        Assert.Equal(DocumentResultStatus.Partial, write.Status);
+        Assert.Contains(write.Diagnostics, d => d.Code == "docx.text.control");
+
+        stream.Position = 0;
+        DocumentReadResult read = new DocxDocumentCodec().Read(stream);
+        Assert.Equal("CleanTitle", read.Metadata.Title);
+        Assert.Equal(["AdaLovelace"], read.Metadata.Authors);
+        Assert.Equal("BroilerApp", read.Metadata.Producer);
+    }
 }

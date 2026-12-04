@@ -25,14 +25,14 @@ namespace Broiler.Documents.Pdf.Fonts;
 /// obligation that arises only when a writer gains embedding (IP-012).
 /// </para>
 /// <para>
-/// <strong>Which formats.</strong> sfnt-shaped programs only: <c>FontFile2</c>,
-/// and <c>FontFile3</c> with an <c>OpenType</c> subtype, and of those only what
+/// <strong>Which formats.</strong> sfnt-shaped programs (<c>FontFile2</c> and
+/// <c>FontFile3</c> with an <c>OpenType</c> subtype, restricted to what
 /// <see cref="BFontProgramInspector"/>'s pinned tuple accepts — no WOFF, no font
 /// collection, no variable font, no CFF2, no colour or bitmap glyphs, no
-/// Graphite or AAT. Type 1 (<c>FontFile</c>) and bare CFF (<c>FontFile3</c> with
-/// <c>Type1C</c> or <c>CIDFontType0C</c>) carry their glyph names in structures
-/// the inspector does not read; those return null and keep reporting as
-/// uninspected, which is honest.
+/// Graphite or AAT) and bare CFF programs (<c>FontFile3</c> with <c>Type1C</c> or
+/// <c>CIDFontType0C</c>), whose glyph names are read directly by
+/// <see cref="CffGlyphNames"/>. Type 1 (<c>FontFile</c>) programs stay unread and
+/// return null so they report as uninspected.
 /// </para>
 /// <para>
 /// <strong>Why the inspector and not the renderer's parser.</strong> This reads
@@ -46,13 +46,10 @@ namespace Broiler.Documents.Pdf.Fonts;
 /// </remarks>
 public sealed class GraphicsFontProgramReader : IPdfFontProgramReader
 {
-    /// <summary>Lowest code point probed when inverting the character map.</summary>
+    /// <summary>Lowest code point retained when inverting the character map.</summary>
     private const int FirstCodepoint = 0x0020;
 
-    /// <summary>Highest code point probed: the end of the Basic Multilingual Plane.</summary>
-    private const int LastCodepoint = 0xFFFF;
-
-    /// <summary>Surrogates are not characters; probing them would be meaningless.</summary>
+    /// <summary>Surrogates are not characters; mapping them would be meaningless.</summary>
     private const int FirstSurrogate = 0xD800;
 
     private const int LastSurrogate = 0xDFFF;
@@ -63,7 +60,7 @@ public sealed class GraphicsFontProgramReader : IPdfFontProgramReader
     /// </summary>
     private const int MaxGlyphs = 65_536;
 
-    /// <summary>How often the probe loop checks for cancellation.</summary>
+    /// <summary>How often the mapping enumeration checks for cancellation.</summary>
     private const int CancellationCheckMask = 0xFFF;
 
     public PdfFontProgramMap? Read(
@@ -96,11 +93,19 @@ public sealed class GraphicsFontProgramReader : IPdfFontProgramReader
         // so it is read for names and the codec decides what they say.
         if (CffFormat(descriptorKey, subtype) is string cff)
         {
-            if (CffGlyphNames.Read(program, context.CancellationToken) is IReadOnlyDictionary<int, string> names)
-                return new PdfFontProgramMap(cff, new Dictionary<int, string>(), names);
+            try
+            {
+                if (CffGlyphNames.Read(program, context.CancellationToken) is IReadOnlyDictionary<int, string> names)
+                    return new PdfFontProgramMap(cff, new Dictionary<int, string>(), names);
 
-            declined = "the CFF charset could not be read";
-            return null;
+                declined = "the CFF charset could not be read";
+                return null;
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or OperationCanceledException))
+            {
+                declined = "the CFF reader faulted on it (" + ex.GetType().Name + ")";
+                return null;
+            }
         }
 
         string? format = SfntFormat(descriptorKey, subtype);
@@ -190,35 +195,14 @@ public sealed class GraphicsFontProgramReader : IPdfFontProgramReader
             : null;
 
     /// <summary>
-    /// Inverts the program's character map into glyph-to-text by probing it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The composed parser answers "which glyph draws this character", which is
-    /// the question a renderer asks. Extraction asks the opposite one, and the
-    /// parser exposes no way to enumerate the map, so the inverse is built by
-    /// asking the forward question once per code point in the BMP.
-    /// </para>
-    /// <para>
-    /// It is a bounded loop over a fixed range — about sixty-five thousand
-    /// dictionary lookups, once per font, and never a function of the document's
-    /// size. Crude, and honest about being crude: the alternative is a second
-    /// font parser, and this repository would rather probe a reviewed one than
-    /// write an unreviewed one.
-    /// </para>
-    /// <para>
-    /// The lowest code point mapping to a glyph wins, so a glyph reachable as both
-    /// <c>A</c> and a compatibility form resolves to <c>A</c>.
-    /// </para>
-    /// </remarks>
-    /// <summary>
     /// What each glyph spells, inverted from the program's character map.
     /// </summary>
     /// <remarks>
-    /// The first character to reach a glyph wins. A font that maps several
-    /// characters to one glyph — a ligature slot, a duplicated dash — gets the
-    /// lowest of them, which is arbitrary but stable, and stability is what
-    /// matters for text that has to compare equal across two reads of one file.
+    /// <see cref="BFontProgramInspection.Mappings"/> enumerates the validated
+    /// Unicode scalar-to-glyph entries directly (including supplementary scalars
+    /// formatted via <see cref="char.ConvertFromUtf32(int)"/>). When multiple
+    /// scalars map to the same glyph — a ligature slot or a compatibility form —
+    /// the lowest scalar wins so extraction stays deterministic across reads.
     /// </remarks>
     private static Dictionary<int, string> BuildGlyphText(
         BFontProgramInspection font,

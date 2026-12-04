@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Broiler.Documents.Pdf.Structure;
 using Broiler.Documents.Pdf.Text;
+using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Pdf.Security;
 
@@ -154,14 +155,14 @@ internal static class PdfPasswordEncoding
 
     private static bool TryWinAnsi(string password, out byte[] bytes)
     {
-        char[] table = PdfEncodings.WinAnsiEncoding;
         bytes = new byte[password.Length];
         for (int i = 0; i < password.Length; i++)
         {
-            int code = password[i] == '\0' ? 0 : Array.IndexOf(table, password[i], 1);
-            if (code < 0)
+            char c = password[i];
+            if (c == '\0')
+                bytes[i] = 0;
+            else if (!Windows1252.TryEncodeDefined(c, out bytes[i]))
                 return false;
-            bytes[i] = (byte)code;
         }
 
         return true;

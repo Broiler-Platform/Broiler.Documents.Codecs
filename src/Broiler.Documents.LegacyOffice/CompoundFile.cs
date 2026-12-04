@@ -10,26 +10,27 @@ namespace Broiler.Documents.LegacyOffice;
 internal sealed class CompoundFile : IDisposable
 {
     internal const int SignatureLength = 8;
+    internal const int Version3SectorSize = 512;
+    internal const int DirectoryEntrySize = 128;
+    internal const int MiniSectorSize = 64;
+    internal const int MiniStreamCutoff = 4096;
+    internal const int HeaderFatSlots = 109;
 
-    private const int HeaderSize = 512;
-    private const int DirectoryEntrySize = 128;
-    private const int MiniSectorSize = 64;
-    private const int MiniStreamCutoff = 4096;
-    private const int HeaderFatSlots = 109;
+    internal const int FreeSector = -1;
+    internal const int EndOfChain = -2;
+    internal const int FatSector = -3;
+    internal const int DifatSector = -4;
+
+    internal const byte StorageEntry = 1;
+    internal const byte StreamEntry = 2;
+    internal const byte RootEntry = 5;
+    internal static ReadOnlySpan<byte> SignatureBytes => [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+    private const int HeaderSize = Version3SectorSize;
     private const int MaxDirectoryEntries = 65536;
     private const int MaxAllocationTableBytes = 16 * 1024 * 1024;
-
-    private const int FreeSector = -1;
-    private const int EndOfChain = -2;
-    private const int FatSector = -3;
-    private const int DifatSector = -4;
     private const int NoEntry = -1;
-
-    private const byte StorageEntry = 1;
-    private const byte StreamEntry = 2;
-    private const byte RootEntry = 5;
     private static readonly Encoding DirectoryEncoding = new UnicodeEncoding(false, false, true);
-    private static ReadOnlySpan<byte> Signature => [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
     private readonly CompoundFileSource _source;
     private readonly int _sectorSize;
@@ -45,7 +46,11 @@ internal sealed class CompoundFile : IDisposable
         _rootStreams = new Dictionary<string, CompoundStream>(StringComparer.Ordinal);
     }
 
-    internal static bool HasSignature(ReadOnlySpan<byte> prefix) => prefix.StartsWith(Signature);
+    internal static bool HasSignature(ReadOnlySpan<byte> prefix) => prefix.StartsWith(SignatureBytes);
+
+    internal bool HasSummaryPropertySets =>
+        FindRootStream("\u0005SummaryInformation") is not null
+        || FindRootStream("\u0005DocumentSummaryInformation") is not null;
 
     internal static CompoundFile Read(CompoundFileSource source, bool isPrefix = false)
     {
@@ -360,10 +365,10 @@ internal sealed class CompoundFile : IDisposable
 
     private static long SectorOffset(int id, int sectorSize) => ((long)id + 1) * sectorSize;
 
-    private static int Int32(ReadOnlySpan<byte> bytes, int offset) =>
+    internal static int Int32(ReadOnlySpan<byte> bytes, int offset) =>
         BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]);
 
-    private static int UInt16(ReadOnlySpan<byte> bytes, int offset) =>
+    internal static int UInt16(ReadOnlySpan<byte> bytes, int offset) =>
         BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]);
 
     private readonly record struct DirectoryEntry(string Name, byte Type, int Left, int Right, int Child, int Start, long Length);

@@ -53,7 +53,7 @@ public sealed class IccColorProfileReader : IPdfColorProfileReader
             return null;
         }
 
-        if (!IccProfile.TryParse(profile, out IccProfile? parsed, out declined))
+        if (!IccProfile.TryParse(profile, out IccProfile? parsed, out declined, context.CancellationToken))
             return null;
 
         if (parsed!.Components != components)
@@ -62,6 +62,6 @@ public sealed class IccColorProfileReader : IPdfColorProfileReader
             return null;
         }
 
-        return IccTransform.TryCreate(parsed, intent, out declined);
+        return IccTransform.TryCreate(parsed, intent, out declined, context.CancellationToken);
     }
 }

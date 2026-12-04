@@ -31,8 +31,18 @@ internal static class RtfCodePage
     public static bool IsHalfWidthKatakana(int codePage, byte value) =>
         codePage == 932 && value is >= 0xA1 and <= 0xDF;
 
-    public static Encoding? EncodingFor(int codePage) =>
-        codePage <= 0 ? null : Encodings.GetOrAdd(codePage, cp => CodePagesEncodingProvider.Instance.GetEncoding(cp));
+    public static Encoding? EncodingFor(int codePage)
+    {
+        if (codePage <= 0)
+            return null;
+        if (Encodings.TryGetValue(codePage, out Encoding? cached))
+            return cached;
+
+        Encoding? resolved = CodePagesEncodingProvider.Instance.GetEncoding(codePage);
+        if (resolved is not null)
+            Encodings.TryAdd(codePage, resolved);
+        return resolved;
+    }
 
     /// <summary>True when <paramref name="codePage"/> decodes byte-for-byte without loss here.</summary>
     public static bool IsFullySupported(int codePage) =>
@@ -52,8 +62,18 @@ internal static class RtfCodePage
         return (char)value;
     }
 
-    private static char[]? TableFor(int codePage) =>
-        codePage <= 0 ? null : Tables.GetOrAdd(codePage, BuildTable);
+    private static char[]? TableFor(int codePage)
+    {
+        if (codePage <= 0)
+            return null;
+        if (Tables.TryGetValue(codePage, out char[]? cached))
+            return cached;
+
+        char[]? built = BuildTable(codePage);
+        if (built is not null)
+            Tables.TryAdd(codePage, built);
+        return built;
+    }
 
     private static char[]? BuildTable(int codePage)
     {

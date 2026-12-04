@@ -91,9 +91,9 @@ internal sealed class BroilerDocTool
     /// <para>
     /// This is the objection the in-process harness raises against spawning a
     /// process, and it deserves a real answer rather than a guessed path. The
-    /// answer is: look where this runner's own build configuration says, then
-    /// look at every configuration the CLI has been built in, and if neither
-    /// finds it, say exactly where it looked.
+    /// answer is: look in this runner's shared artifacts output, then where its
+    /// build configuration says, then in every configuration the CLI has been
+    /// built in. If none contains it, say exactly where it looked.
     /// </para>
     /// <para>
     /// Both steps are needed because the solution and the project disagree about
@@ -115,14 +115,21 @@ internal sealed class BroilerDocTool
             return Wrap(explicitPath);
         }
 
-        // AppContext.BaseDirectory is
-        // src/tests/Broiler.Documents.Corpus/bin/<configuration>/<tfm>/.
         var here = new DirectoryInfo(AppContext.BaseDirectory);
+        var looked = new List<string>();
+        DirectoryInfo? artifactsBin = here.Parent?.Parent;
+        if (artifactsBin?.Name == "bin")
+        {
+            // UseArtifactsOutput puts the runner in bin/<project>/<pivot>.
+            BroilerDocTool? sibling = In(Path.Combine(artifactsBin.FullName, "Broiler.Documents.Cli", here.Name), looked);
+            if (sibling is not null)
+                return sibling;
+        }
+
+        // The conventional output is bin/<configuration>/<tfm>/.
         string targetFramework = here.Name;
         string configuration = here.Parent?.Name ?? "Release";
         string bin = Path.Combine(repositoryRoot, "src", "Broiler.Documents.Cli", "bin");
-
-        var looked = new List<string>();
 
         BroilerDocTool? found = In(Path.Combine(bin, configuration, targetFramework), looked);
         if (found is not null)
@@ -166,12 +173,9 @@ internal sealed class BroilerDocTool
         if (!File.Exists(library))
             return null;
 
-        foreach (string name in new[] { "broilerdoc.exe", "broilerdoc" })
-        {
-            string candidate = Path.Combine(directory, name);
-            if (File.Exists(candidate))
-                return new BroilerDocTool(candidate, null);
-        }
+        string appHost = Path.Combine(directory, OperatingSystem.IsWindows() ? "broilerdoc.exe" : "broilerdoc");
+        if (File.Exists(appHost))
+            return new BroilerDocTool(appHost, null);
 
         return new BroilerDocTool("dotnet", library);
     }

@@ -42,7 +42,7 @@ internal static class HtmlPageBackground
         string? mediaType;
         if (source.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
-            if (!DataUriParser.TryParse(source, out string parsedType, out data, out _))
+            if (!DataUriParser.TryParse(source, limits.MaxBinBytes, out string parsedType, out data, out _))
                 return null;
             mediaType = parsedType;
         }
@@ -62,7 +62,7 @@ internal static class HtmlPageBackground
         BImageResource resource;
         try
         {
-            resource = BImageResource.FromEncoded(data, mediaType);
+            resource = DocumentImageFormats.CreateEncodedResource(data, mediaType);
         }
         catch (ArgumentException)
         {
@@ -77,7 +77,7 @@ internal static class HtmlPageBackground
         if (!resources.TryAdmit(request, DocumentResourceOperations.ExtractToModel, out DocumentResourceId id, out _))
             return null;
 
-        (double width, double height) = HtmlImagePixels.Read(data.Span) is (int pixelsWide, int pixelsHigh)
+        (double width, double height) = DocumentImageFormats.ReadPixelDimensions(data.Span) is (int pixelsWide, int pixelsHigh)
             ? (pixelsWide * 72.0 / 96.0, pixelsHigh * 72.0 / 96.0)
             : (0, 0);
         string repeat = declarations.GetValueOrDefault("background-repeat") ??

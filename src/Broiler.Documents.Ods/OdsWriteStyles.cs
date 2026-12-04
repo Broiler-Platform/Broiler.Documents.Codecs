@@ -103,8 +103,12 @@ internal sealed class OdsWriteStyles(Action reportUnsupportedFormat)
                 Strikethrough = style.Strikethrough == true,
             });
 
+        var key = ((string?)null, appearance);
+        if (_cells.TryGetValue(key, out string? existing))
+            return existing;
+
         string name = "cf" + _cells.Count.ToString(CultureInfo.InvariantCulture);
-        _cells.Add((null, appearance), name);
+        _cells.Add(key, name);
         XNamespace styleNs = OdsNamespaces.Style;
         Definitions.Add(new XElement(styleNs + "style",
             new XAttribute(styleNs + "name", name),

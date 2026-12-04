@@ -168,7 +168,7 @@ internal static class BiffValues
         if (column > 255)
             return null;
 
-        string letters = new CellAddress(0, column).Format()[..^1];
+        string letters = CellAddress.ColumnToLetters(column);
         return ((columnFlags & 0x4000) == 0 ? "$" : "") + letters
             + ((columnFlags & 0x8000) == 0 ? "$" : "") + (row + 1).ToString(CultureInfo.InvariantCulture);
     }

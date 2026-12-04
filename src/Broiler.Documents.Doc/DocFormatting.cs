@@ -221,7 +221,9 @@ internal sealed partial class DocReader
         if (height == 0)
             return style;
         if (I16(operand, 2) != 0)
-            return height > 0 ? style with { LineSpacing = height / 240f } : style;
+            return height > 0
+                ? style with { LineHeightRule = LineHeightRule.Proportional, LineHeight = 0, LineSpacing = height / 240f }
+                : style;
         return style with
         {
             LineHeightRule = height < 0 ? LineHeightRule.Exact : LineHeightRule.AtLeast,
@@ -351,7 +353,7 @@ internal sealed partial class DocReader
             _ => page,
         };
 
-    private static PageGeometry DefaultPage { get; } = new(612, 792, 90, 90, 72, 72, 36, 36);
+    internal static PageGeometry DefaultPage { get; } = new(612, 792, 90, 90, 72, 72, 36, 36);
 
     private readonly record struct FormattingRun(int Start, int End, ushort Style, byte[] Properties);
     private readonly record struct CharacterProperties(InlineStyle Style, bool Deleted = false, bool Inserted = false, bool Object = false);

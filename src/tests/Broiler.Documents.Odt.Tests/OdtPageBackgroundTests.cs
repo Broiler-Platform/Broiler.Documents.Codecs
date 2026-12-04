@@ -181,6 +181,20 @@ public sealed class OdtPageBackgroundTests
     }
 
     [Fact]
+    public void Png_Physical_Size_Requires_The_Complete_Chunk()
+    {
+        byte[] png = OdtTestPackage.OnePixelPng;
+        byte[] phys = [0x00, 0x00, 0x00, 0x09, 0x70, 0x48, 0x59, 0x73,
+            0x00, 0x00, 0x2E, 0x23, 0x00, 0x00, 0x2E, 0x23, 0x01, 0x00, 0x00, 0x00, 0x00];
+        byte[] metadata = [.. png[..33], .. phys];
+
+        var (width, height) = Assert.IsType<(double, double)>(OdtImageFormats.StatedSize(metadata));
+        Assert.Equal(72.0 / 300, width, 3);
+        Assert.Equal(72.0 / 300, height, 3);
+        Assert.Null(OdtImageFormats.StatedSize(metadata.AsSpan(0, metadata.Length - 1)));
+    }
+
+    [Fact]
     public void An_Axial_Shape_Fill_Survives_A_Round_Trip()
     {
         var fill = new ShapeFill(BColor.FromArgb(255, 0, 0), BColor.FromArgb(0, 0, 255), 90, Axial: true);

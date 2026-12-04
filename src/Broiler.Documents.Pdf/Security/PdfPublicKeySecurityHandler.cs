@@ -290,9 +290,5 @@ internal static class PdfPublicKeySecurityHandler
     /// ("128 means 128"), and a value of 16 or less is taken as bytes, which
     /// producers write as well. Zero outside 40 to 128 bits.
     /// </summary>
-    private static int KeyBytes(int declared)
-    {
-        int bytes = declared <= 16 ? declared : declared / 8;
-        return bytes is >= 5 and <= 16 ? bytes : 0;
-    }
+    private static int KeyBytes(int declared) => PdfSecurity.CryptFilterKeyBytes(declared);
 }

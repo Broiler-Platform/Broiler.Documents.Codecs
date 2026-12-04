@@ -103,8 +103,10 @@ internal sealed class HtmlStyleSheet
         int index = 0;
         while (index < css.Length)
         {
-            int open = css.IndexOf('{', index);
-            int semicolon = css.IndexOf(';', index);
+            int openPos = HtmlCss.FindUnquotedDelimiter(css, '{', index);
+            int open = openPos < css.Length ? openPos : -1;
+            int semiPos = HtmlCss.FindUnquotedDelimiter(css, ';', index);
+            int semicolon = semiPos < css.Length ? semiPos : -1;
             if (semicolon >= 0 && (open < 0 || semicolon < open))
             {
                 if (css[index..semicolon].Trim().Length > 0)
@@ -118,7 +120,7 @@ internal sealed class HtmlStyleSheet
                 return;
 
             string prelude = css[index..open].Trim();
-            int close = EndOfBlock(css, open);
+            int close = HtmlCss.EndOfBlock(css, open);
             string body = css[(open + 1)..close];
             index = close + 1;
 
@@ -136,24 +138,6 @@ internal sealed class HtmlStyleSheet
             if (prelude.Length > 0)
                 Apply(prelude, body, rules, ref skipped);
         }
-    }
-
-    /// <summary>
-    /// The index of the brace closing the block that opens at <paramref name="open"/>,
-    /// or the end of the text when the document never closes it.
-    /// </summary>
-    private static int EndOfBlock(string css, int open)
-    {
-        int depth = 0;
-        for (int index = open; index < css.Length; index++)
-        {
-            if (css[index] == '{')
-                depth++;
-            else if (css[index] == '}' && --depth == 0)
-                return index;
-        }
-
-        return css.Length;
     }
 
     /// <summary>
@@ -218,7 +202,7 @@ internal sealed class HtmlStyleSheet
     /// reading <c>&lt;!-- p</c>, which is not a type selector, so the one case
     /// this whole file was written for would have been skipped as unimplemented.
     /// </remarks>
-    private static string WithoutComments(string css)
+    internal static string WithoutComments(string css)
     {
         if (css.IndexOf("/*", StringComparison.Ordinal) < 0 &&
             css.IndexOf("<!--", StringComparison.Ordinal) < 0 &&

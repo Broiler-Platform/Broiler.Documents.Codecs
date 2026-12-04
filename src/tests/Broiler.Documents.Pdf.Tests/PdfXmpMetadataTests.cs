@@ -1,3 +1,5 @@
+using System.IO.Compression;
+
 namespace Broiler.Documents.Pdf.Tests;
 
 /// <summary>
@@ -210,6 +212,57 @@ public sealed class PdfXmpMetadataTests
             StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("raw")]
+    [InlineData("hex")]
+    [InlineData("flate")]
+    [InlineData("png")]
+    public void Xmp_Admission_Uses_The_Final_Packet_Length(string encoding)
+    {
+        byte[] packet = PdfFileBuilder.Latin1(Packet("<dc:title>From XMP</dc:title>"));
+        byte[] encoded = packet;
+        string? filter = null;
+        string parameters = string.Empty;
+
+        if (encoding == "hex")
+        {
+            encoded = PdfFileBuilder.Latin1(Convert.ToHexString(packet) + ">");
+            filter = "ASCIIHexDecode";
+        }
+        else if (encoding is "flate" or "png")
+        {
+            filter = "FlateDecode";
+            if (encoding == "png")
+            {
+                const int columns = 5;
+                while (packet.Length % columns != 0)
+                    packet = [.. packet, (byte)' '];
+
+                encoded = new byte[packet.Length / columns * (columns + 1)];
+                for (int row = 0; row < packet.Length / columns; row++)
+                    packet.AsSpan(row * columns, columns).CopyTo(encoded.AsSpan(row * (columns + 1) + 1));
+                parameters = " /DecodeParms << /Predictor 15 /Columns 5 >>";
+            }
+
+            using var output = new MemoryStream();
+            using (var compressor = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
+                compressor.Write(encoded);
+            encoded = output.ToArray();
+        }
+
+        byte[] pdf = DocumentWithPacket(encoded, "/Title (From Info)", filter, parameters);
+
+        PdfReadResult exact = Read(pdf, new PdfReadOptions(pdfLimits: new PdfLimits(maxXmpBytes: packet.LongLength)));
+        Assert.Equal("From XMP", exact.Metadata.Title);
+        Assert.DoesNotContain(exact.Diagnostics, diagnostic => diagnostic.Code == PdfDiagnosticCodes.MetadataXmpUnusable);
+
+        PdfReadResult below = Read(pdf, new PdfReadOptions(pdfLimits: new PdfLimits(maxXmpBytes: packet.LongLength - 1)));
+        Assert.Equal("From Info", below.Metadata.Title);
+        Assert.Contains("larger than the XMP byte ceiling", Only(below, PdfDiagnosticCodes.MetadataXmpUnusable).Message,
+            StringComparison.Ordinal);
+        Assert.Equal("Body", below.Document.PlainText);
+    }
+
     [Fact]
     public void A_Metadata_Entry_That_Is_Not_A_Stream_Is_Reported_As_Unusable()
     {
@@ -237,7 +290,10 @@ public sealed class PdfXmpMetadataTests
         $"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>";
 
     /// <summary>One page of text, optionally carrying an XMP packet and an Info dictionary.</summary>
-    private static byte[] Document(string? xmp, string? info)
+    private static byte[] Document(string? xmp, string? info) =>
+        DocumentWithPacket(xmp is null ? null : PdfFileBuilder.Latin1(xmp), info);
+
+    private static byte[] DocumentWithPacket(byte[]? xmp, string? info, string? filter = null, string parameters = "")
     {
         var builder = new PdfFileBuilder();
         int catalog = builder.Reserve();
@@ -248,7 +304,7 @@ public sealed class PdfXmpMetadataTests
 
         string metadata = xmp is null
             ? string.Empty
-            : $" /Metadata {builder.AddStream("/Type /Metadata /Subtype /XML", xmp)} 0 R";
+            : $" /Metadata {builder.AddStream("/Type /Metadata /Subtype /XML" + parameters, xmp, filter)} 0 R";
 
         string trailer = info is null
             ? string.Empty

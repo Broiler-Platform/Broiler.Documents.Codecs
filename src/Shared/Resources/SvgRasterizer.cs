@@ -35,6 +35,7 @@ internal static class SvgRasterizer
     private const int MaxElements = 20_000;
     private const int MaxPoints = 1_000_000;
     private const int MaxPixels = 1024;
+    private const int MaxOpacityLayerDepth = 8;
     private static readonly XNamespace Svg = "http://www.w3.org/2000/svg";
 
     private sealed class UnsupportedException : Exception;
@@ -52,11 +53,11 @@ internal static class SvgRasterizer
     }
 
     private sealed record Paint(BColor? Fill, BColor? Stroke, double StrokeWidth, double FillOpacity, double StrokeOpacity,
-        bool EvenOdd, string LineCap, string LineJoin, double MiterLimit, BColor Color, bool Visible, double Opacity = 1);
+        bool EvenOdd, string LineCap, string LineJoin, double MiterLimit, BColor Color, bool Visible);
 
     private readonly record struct Contour(List<(double X, double Y)> Points, bool Closed);
 
-    private sealed record Op(PointF[][] Contours, BColor Color);
+    private sealed record Op(PointF[][] Contours, BColor Color, double LayerOpacity = 0, bool EndLayer = false);
 
     /// <summary>True when the data looks like an SVG document: an XML text whose root is <c>svg</c>.</summary>
     public static bool IsSvg(ReadOnlySpan<byte> data)
@@ -140,18 +141,11 @@ internal static class SvgRasterizer
 
         var paint = new Paint(new BColor(0, 0, 0), null, 1, 1, 1, false, "butt", "miter", 4, new BColor(0, 0, 0), true);
         var ops = new List<Op>();
-        int elements = 0, points = 0;
-        Walk(root, rootMatrix, paint, ops, ref elements, ref points, isRoot: true);
-        if (ops.Count == 0)
+        Walk(root, rootMatrix, paint, ops);
+        if (!HasDrawableContours(ops))
             return null;
 
-        using var bitmap = new BBitmap(pixelsWide, pixelsHigh);
-        using (var canvas = bitmap.OpenCanvas())
-        {
-            foreach (Op op in ops)
-                canvas.FillGlyphContours(op.Contours, op.Color);
-        }
-        return EmfRasterizer.EncodePng(bitmap);
+        return EncodeOps(ops, pixelsWide, pixelsHigh, postTransform: null);
     }
 
     /// <summary>
@@ -164,9 +158,8 @@ internal static class SvgRasterizer
     {
         var paint = new Paint(new BColor(0, 0, 0), null, 1, 1, 1, false, "butt", "miter", 4, new BColor(0, 0, 0), true);
         var ops = new List<Op>();
-        int elements = 0, points = 0;
-        Walk(root, Matrix.Identity, paint, ops, ref elements, ref points, isRoot: true);
-        if (ops.Count == 0)
+        Walk(root, Matrix.Identity, paint, ops);
+        if (!HasDrawableContours(ops))
             return null;
 
         double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
@@ -187,25 +180,202 @@ internal static class SvgRasterizer
         int pixelsHigh = Math.Max(1, (int)Math.Ceiling(height * scale));
         Matrix device = new Matrix(1, 0, 0, 1, -left, -top).Then(new Matrix(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0));
 
-        using var bitmap = new BBitmap(pixelsWide, pixelsHigh);
-        using (var canvas = bitmap.OpenCanvas())
+        return EncodeOps(ops, pixelsWide, pixelsHigh, device);
+    }
+
+    private static bool HasDrawableContours(List<Op> ops)
+    {
+        foreach (Op op in ops)
         {
-            foreach (Op op in ops)
-            {
-                PointF[][] contours = op.Contours
-                    .Select(contour => contour.Select(point => device.Apply(point.X, point.Y)).ToArray())
-                    .ToArray();
-                canvas.FillGlyphContours(contours, op.Color);
-            }
+            if (op.Contours.Length > 0)
+                return true;
         }
+
+        return false;
+    }
+
+    private static byte[] EncodeOps(List<Op> ops, int pixelsWide, int pixelsHigh, Matrix? postTransform)
+    {
+        using var bitmap = new BBitmap(pixelsWide, pixelsHigh);
+        int index = 0;
+        RenderLayer(ops, ref index, bitmap, pixelsWide, pixelsHigh, postTransform);
         return EmfRasterizer.EncodePng(bitmap);
     }
 
-    private static void Walk(XElement element, Matrix parent, Paint inherited, List<Op> ops, ref int elements, ref int points, bool isRoot = false)
+    private static void RenderLayer(List<Op> ops, ref int index, BBitmap target, int pixelsWide, int pixelsHigh, Matrix? postTransform)
     {
-        if (++elements > MaxElements)
-            throw new UnsupportedException();
+        while (index < ops.Count)
+        {
+            Op op = ops[index++];
+            if (op.EndLayer)
+                return;
 
+            if (op.LayerOpacity > 0)
+            {
+                using var layer = new BBitmap(pixelsWide, pixelsHigh);
+                RenderLayer(ops, ref index, layer, pixelsWide, pixelsHigh, postTransform);
+                CompositeLayer(layer, target, op.LayerOpacity);
+                continue;
+            }
+
+            using var canvas = target.OpenCanvas();
+            canvas.FillGlyphContours(TransformContours(op.Contours, postTransform), op.Color);
+            while (index < ops.Count && ops[index] is { EndLayer: false, LayerOpacity: <= 0 } next)
+            {
+                index++;
+                canvas.FillGlyphContours(TransformContours(next.Contours, postTransform), next.Color);
+            }
+        }
+    }
+
+    private static PointF[][] TransformContours(PointF[][] contours, Matrix? postTransform)
+    {
+        if (postTransform is not { } device)
+            return contours;
+        return contours
+            .Select(contour => contour.Select(point => device.Apply(point.X, point.Y)).ToArray())
+            .ToArray();
+    }
+
+    private static void CompositeLayer(BBitmap sourceBitmap, BBitmap destBitmap, double layerOpacity)
+    {
+        byte[] src = sourceBitmap.ToPixelBuffer(copy: false).Rgba;
+        byte[] dst = destBitmap.ToPixelBuffer(copy: false).Rgba;
+        double scale = Math.Clamp(layerOpacity, 0, 1);
+        for (int i = 0; i + 3 < src.Length; i += 4)
+        {
+            byte srcA = src[i + 3];
+            if (srcA == 0)
+                continue;
+            double alpha = (srcA / 255.0) * scale;
+            if (alpha <= 0)
+                continue;
+            byte dstA = dst[i + 3];
+            if (dstA == 0)
+            {
+                dst[i] = src[i];
+                dst[i + 1] = src[i + 1];
+                dst[i + 2] = src[i + 2];
+                dst[i + 3] = (byte)Math.Round(alpha * 255.0);
+                continue;
+            }
+
+            double destAlpha = dstA / 255.0;
+            double outAlpha = alpha + destAlpha * (1.0 - alpha);
+            dst[i] = (byte)Math.Round((src[i] * alpha + dst[i] * destAlpha * (1.0 - alpha)) / outAlpha);
+            dst[i + 1] = (byte)Math.Round((src[i + 1] * alpha + dst[i + 1] * destAlpha * (1.0 - alpha)) / outAlpha);
+            dst[i + 2] = (byte)Math.Round((src[i + 2] * alpha + dst[i + 2] * destAlpha * (1.0 - alpha)) / outAlpha);
+            dst[i + 3] = (byte)Math.Round(outAlpha * 255.0);
+        }
+    }
+
+    private readonly record struct WalkFrame(
+        XElement? Element,
+        Matrix Parent,
+        Paint Inherited,
+        bool IsRoot,
+        int LayerStartOpIndex = -1,
+        double LayerOpacity = 1.0);
+
+    private static void Walk(XElement root, Matrix matrix, Paint paint, List<Op> ops)
+    {
+        var pending = new List<WalkFrame> { new(root, matrix, paint, IsRoot: true) };
+        int visited = 0;
+        int points = 0;
+        int activeOpacityLayers = 0;
+        int activeLayerFrames = 0;
+        while (pending.Count > 0)
+        {
+            WalkFrame frame = pending[^1];
+            pending.RemoveAt(pending.Count - 1);
+            if (frame.Element is null)
+            {
+                activeLayerFrames--;
+                if (frame.LayerOpacity > 0)
+                    activeOpacityLayers--;
+                CloseContainerLayer(ops, frame.LayerStartOpIndex, frame.LayerOpacity);
+                continue;
+            }
+
+            RenderElement(frame, ops, pending, ++visited, ref points, ref activeOpacityLayers, ref activeLayerFrames);
+        }
+    }
+
+    private static void CloseContainerLayer(List<Op> ops, int startOpIndex, double layerOpacity)
+    {
+        if (layerOpacity <= 0)
+        {
+            ops.RemoveRange(startOpIndex, ops.Count - startOpIndex);
+            return;
+        }
+
+        int innerCount = ops.Count - (startOpIndex + 1);
+        if (innerCount == 0)
+        {
+            ops.RemoveAt(startOpIndex);
+        }
+        else if (innerCount == 1 && ops[startOpIndex + 1] is { EndLayer: false, LayerOpacity: <= 0 } singleLeaf)
+        {
+            ops[startOpIndex] = singleLeaf with { Color = WithOpacity(singleLeaf.Color, layerOpacity) };
+            ops.RemoveAt(startOpIndex + 1);
+        }
+        else
+        {
+            ops.Add(new Op([], default, EndLayer: true));
+        }
+    }
+
+    private static void QueueContainerChildren(
+        XElement element,
+        Matrix matrix,
+        Paint paint,
+        double elementOpacity,
+        List<Op> ops,
+        List<WalkFrame> pending,
+        int visited,
+        ref int activeOpacityLayers,
+        ref int activeLayerFrames)
+    {
+        if (elementOpacity < 1)
+        {
+            int startOpIndex = ops.Count;
+            if (elementOpacity > 0)
+            {
+                if (activeOpacityLayers >= MaxOpacityLayerDepth)
+                    throw new UnsupportedException();
+                activeOpacityLayers++;
+                ops.Add(new Op([], default, LayerOpacity: elementOpacity));
+            }
+
+            activeLayerFrames++;
+            pending.Add(new WalkFrame(null, default, paint, IsRoot: false, LayerStartOpIndex: startOpIndex, LayerOpacity: elementOpacity));
+        }
+
+        int firstChild = pending.Count;
+        foreach (XElement child in element.Elements())
+        {
+            if (pending.Count - activeLayerFrames >= MaxElements - visited)
+                throw new UnsupportedException();
+            pending.Add(new WalkFrame(child, matrix, paint, IsRoot: false));
+        }
+
+        // The work list is consumed from its end. Preserve SVG paint order.
+        pending.Reverse(firstChild, pending.Count - firstChild);
+    }
+
+    private static void RenderElement(
+        WalkFrame frame,
+        List<Op> ops,
+        List<WalkFrame> pending,
+        int visited,
+        ref int points,
+        ref int activeOpacityLayers,
+        ref int activeLayerFrames)
+    {
+        XElement element = frame.Element!;
+        Matrix parent = frame.Parent;
+        Paint inherited = frame.Inherited;
+        bool isRoot = frame.IsRoot;
         if (element.Name.Namespace != Svg)
             return;
 
@@ -219,6 +389,9 @@ internal static class SvgRasterizer
                 throw new UnsupportedException();
         }
 
+        double elementOpacity = style.TryGetValue("opacity", out string? opacityText) && Number(opacityText) is double parsedOpacity
+            ? Math.Clamp(parsedOpacity, 0, 1)
+            : 1.0;
         Paint paint = Inherit(inherited, style);
         Matrix matrix = isRoot ? parent : Transform((string?)element.Attribute("transform")).Then(parent);
 
@@ -233,15 +406,13 @@ internal static class SvgRasterizer
                 if (!(width > 0) || !(height > 0))
                     return;
                 Matrix inner = ViewBoxMatrix(element, box, width, height).Then(new Matrix(1, 0, 0, 1, x, y)).Then(matrix);
-                foreach (XElement child in element.Elements())
-                    Walk(child, inner, paint, ops, ref elements, ref points);
+                QueueContainerChildren(element, inner, paint, elementOpacity, ops, pending, visited, ref activeOpacityLayers, ref activeLayerFrames);
                 return;
             }
             case "svg":
             case "g":
             case "a":
-                foreach (XElement child in element.Elements())
-                    Walk(child, matrix, paint, ops, ref elements, ref points);
+                QueueContainerChildren(element, matrix, paint, elementOpacity, ops, pending, visited, ref activeOpacityLayers, ref activeLayerFrames);
                 return;
             case "defs":
             case "title":
@@ -262,24 +433,24 @@ internal static class SvgRasterizer
                 // draws nothing there either.
                 return;
             case "path":
-                Draw(PathData((string?)element.Attribute("d")), matrix, paint, ops, ref points);
+                Draw(PathData((string?)element.Attribute("d")), matrix, paint, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             case "rect":
-                Draw(Rect(element), matrix, paint, ops, ref points);
+                Draw(Rect(element), matrix, paint, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             case "circle":
             {
                 double r = Coordinate(element, "r");
-                Draw(Ellipse(Coordinate(element, "cx"), Coordinate(element, "cy"), r, r), matrix, paint, ops, ref points);
+                Draw(Ellipse(Coordinate(element, "cx"), Coordinate(element, "cy"), r, r), matrix, paint, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             }
             case "ellipse":
                 Draw(Ellipse(Coordinate(element, "cx"), Coordinate(element, "cy"), Coordinate(element, "rx"), Coordinate(element, "ry")),
-                    matrix, paint, ops, ref points);
+                    matrix, paint, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             case "line":
                 Draw([new([(Coordinate(element, "x1"), Coordinate(element, "y1")), (Coordinate(element, "x2"), Coordinate(element, "y2"))], false)],
-                    matrix, paint with { Fill = null }, ops, ref points);
+                    matrix, paint with { Fill = null }, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             case "polyline":
             case "polygon":
@@ -289,7 +460,7 @@ internal static class SvgRasterizer
                 for (int i = 0; i + 1 < numbers.Count; i += 2)
                     list.Add((numbers[i], numbers[i + 1]));
                 if (list.Count >= 2)
-                    Draw([new(list, element.Name.LocalName == "polygon")], matrix, paint, ops, ref points);
+                    Draw([new(list, element.Name.LocalName == "polygon")], matrix, paint, elementOpacity, activeOpacityLayers, ops, ref points);
                 return;
             }
             default:
@@ -301,7 +472,14 @@ internal static class SvgRasterizer
 
     private static bool IsNone(string? value) => value is null || value.Trim() == "none";
 
-    private static void Draw(List<Contour> contours, Matrix matrix, Paint paint, List<Op> ops, ref int points)
+    private static void Draw(
+        List<Contour> contours,
+        Matrix matrix,
+        Paint paint,
+        double elementOpacity,
+        int activeOpacityLayers,
+        List<Op> ops,
+        ref int points)
     {
         if (!paint.Visible || contours.Count == 0)
             return;
@@ -312,7 +490,8 @@ internal static class SvgRasterizer
                 throw new UnsupportedException();
         }
 
-        if (paint.Fill is BColor fill && paint.FillOpacity * paint.Opacity > 0)
+        PointF[][]? fillContours = null;
+        if (paint.Fill is not null && paint.FillOpacity > 0)
         {
             var filled = new List<PointF[]>();
             foreach (Contour contour in contours)
@@ -323,17 +502,37 @@ internal static class SvgRasterizer
             if (paint.EvenOdd && filled.Count > 1)
                 throw new UnsupportedException();
             if (filled.Count > 0)
-                ops.Add(new Op([.. filled], WithOpacity(fill, paint.FillOpacity * paint.Opacity)));
+                fillContours = [.. filled];
         }
 
-        if (paint.Stroke is BColor stroke && paint.StrokeOpacity * paint.Opacity > 0 && paint.StrokeWidth > 0)
+        if (elementOpacity <= 0)
+            return;
+
+        PointF[][]? strokeContours = null;
+        if (paint.Stroke is not null && paint.StrokeOpacity > 0 && paint.StrokeWidth > 0)
         {
             var outline = new List<PointF[]>();
             foreach (Contour contour in contours)
                 StrokeContour(contour, paint, matrix, outline);
             if (outline.Count > 0)
-                ops.Add(new Op([.. outline], WithOpacity(stroke, paint.StrokeOpacity * paint.Opacity)));
+                strokeContours = [.. outline];
         }
+
+        if (fillContours is not null && strokeContours is not null && elementOpacity < 1)
+        {
+            if (activeOpacityLayers >= MaxOpacityLayerDepth)
+                throw new UnsupportedException();
+            ops.Add(new Op([], default, LayerOpacity: elementOpacity));
+            ops.Add(new Op(fillContours, WithOpacity(paint.Fill!.Value, paint.FillOpacity)));
+            ops.Add(new Op(strokeContours, WithOpacity(paint.Stroke!.Value, paint.StrokeOpacity)));
+            ops.Add(new Op([], default, EndLayer: true));
+            return;
+        }
+
+        if (fillContours is not null)
+            ops.Add(new Op(fillContours, WithOpacity(paint.Fill!.Value, paint.FillOpacity * elementOpacity)));
+        if (strokeContours is not null)
+            ops.Add(new Op(strokeContours, WithOpacity(paint.Stroke!.Value, paint.StrokeOpacity * elementOpacity)));
     }
 
     private static BColor WithOpacity(BColor color, double opacity) =>
@@ -478,12 +677,6 @@ internal static class SvgRasterizer
             paint = paint with { FillOpacity = fo };
         if (style.TryGetValue("stroke-opacity", out string? strokeOpacity) && Number(strokeOpacity) is double so)
             paint = paint with { StrokeOpacity = so };
-        if (style.TryGetValue("opacity", out string? opacity) && Number(opacity) is double o && o < 1)
-            // Opacity is not inherited but composes down the tree: a group's
-            // fades everything in it, whatever their own fill-opacity says.
-            // The group is a layer; for the shapes side by side this subset
-            // meets, fading each paint is the same.
-            paint = paint with { Opacity = paint.Opacity * o };
         if (style.TryGetValue("fill-rule", out string? rule))
             paint = paint with { EvenOdd = rule.Trim() == "evenodd" };
         if (style.TryGetValue("stroke-linecap", out string? cap))

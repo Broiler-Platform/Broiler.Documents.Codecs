@@ -23,22 +23,18 @@ internal static class DocxDiagram
     {
         public Dictionary<string, (XElement? Root, long Length)> Parts { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, (DocxRelationships Value, long Length)> Relationships { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public long ExpandedBytes;
     }
 
     public static Cache? Load(ZipArchive archive, XElement references, XElement anchor,
-        DocxRelationships owner, DocxDocumentBuilder builder, DocxTheme theme, ReadState state)
+        DocxRelationships owner, DocxDocumentBuilder builder, DocxTheme theme, ReadState state, Func<long, bool> reserveXml)
     {
         void Report(string code, string message) => builder.AddDiagnosticOnce(code, message);
         bool Reserve(long length)
         {
-            if (length > builder.Limits.MaxDocumentBytes - state.ExpandedBytes)
-            {
-                Report("docx.diagram.limit", "Saved diagram references exceeded the document XML expansion budget; later cached content was skipped.");
-                return false;
-            }
-            state.ExpandedBytes += length;
-            return true;
+            if (reserveXml(length))
+                return true;
+            Report("docx.diagram.limit", "DOCX chart and diagram parts exceeded the cumulative XML byte allowance.");
+            return false;
         }
         DocxRelationships RelationshipsFor(string partPath)
         {
@@ -48,7 +44,7 @@ internal static class DocxDiagram
             if (!Reserve(length)) return DocxRelationships.Empty;
             if (cached) return part.Value;
             DocxRelationships value = DocxPackage.ReadRelationships(archive, path,
-                DocxPackage.BasePartDirectory(partPath), builder.Limits, builder.Diagnostics);
+                DocxPackage.BasePartDirectory(partPath), builder.Limits, builder.Diagnostics, maxExpandedBytes: length);
             state.Relationships[path] = (value, length);
             return value;
         }
@@ -63,7 +59,8 @@ internal static class DocxDiagram
             // overall expansion budget. Count each reference, but parse a part once.
             if (!Reserve(length)) return null;
             if (cached) return part.Root;
-            XElement? root = entry is null ? null : DocxPackage.LoadEntryXml(entry, builder.Limits, builder.Diagnostics, "docx.diagram.xml")?.Root;
+            XElement? root = entry is null ? null : DocxPackage.LoadEntryXml(entry,
+                Math.Min(length, builder.Limits.MaxBinBytes), builder.Diagnostics, "docx.diagram.xml")?.Root;
             state.Parts[relationship.Target] = (root, length);
             return root;
         }
@@ -115,7 +112,7 @@ internal static class DocxDiagram
             XNamespace groupNamespace = DocxNamespaces.WordGroup;
             var result = new XElement(groupNamespace + (root ? "wgp" : "grpSp"));
             XElement? properties = source.Element(sourceNamespace + "grpSpPr");
-            var mapped = new XElement(groupNamespace + "grpSpPr", properties?.Attributes(), properties?.Nodes());
+            XElement mapped = DocxPackage.CopyElementAs(groupNamespace + "grpSpPr", properties);
             if (root && mapped.Element(A + "xfrm") is null)
             {
                 XElement? extent = anchor.Element(DocxNamespaces.WordDrawing + "extent");
@@ -167,16 +164,16 @@ internal static class DocxDiagram
             XElement? properties = source.Element(sourceNamespace + "spPr");
             return new XElement(pictureNamespace + "pic",
                 new XElement(pictureNamespace + "nvPicPr",
-                    names?.Elements().Select(name => new XElement(pictureNamespace + name.Name.LocalName, name.Attributes(), name.Nodes()))),
-                new XElement(pictureNamespace + "blipFill", fill?.Attributes(), fill?.Nodes()),
-                new XElement(pictureNamespace + "spPr", properties?.Attributes(), properties?.Nodes()));
+                    names?.Elements().Select(name => DocxPackage.CopyElementAs(pictureNamespace + name.Name.LocalName, name))),
+                DocxPackage.CopyElementAs(pictureNamespace + "blipFill", fill),
+                DocxPackage.CopyElementAs(pictureNamespace + "spPr", properties));
         }
         XElement Shape(XElement source)
         {
             XNamespace shapeNamespace = DocxNamespaces.WordShape;
             var result = new XElement(shapeNamespace + "wsp");
             XElement? shapeProperties = source.Element(sourceNamespace + "spPr");
-            var properties = new XElement(shapeNamespace + "spPr", shapeProperties?.Attributes(), shapeProperties?.Nodes());
+            XElement properties = DocxPackage.CopyElementAs(shapeNamespace + "spPr", shapeProperties);
             string? preset = (string?)properties.Element(A + "prstGeom")?.Attribute("prst");
             if (preset is not (null or "rect" or "ellipse" or "line" or "straightConnector1" or "notchedRightArrow"))
                 Report("docx.diagram.geometry", "A saved diagram's unsupported preset geometry was approximated by a rectangle.");
@@ -200,14 +197,16 @@ internal static class DocxDiagram
             }
             result.Add(properties);
             XElement? style = source.Element(sourceNamespace + "style");
-            if (style is not null) result.Add(new XElement(shapeNamespace + "style", style.Attributes(), style.Nodes()));
+            if (style is not null)
+                result.Add(DocxPackage.CopyElementAs(shapeNamespace + "style", style));
             XElement? text = source.Element(sourceNamespace + "txBody") ??
                 source.Element(sourceNamespace + "txSp")?.Element(sourceNamespace + "txBody");
             if (text is not null)
             {
                 result.Add(new XElement(shapeNamespace + "txbx", new XElement(W + "txbxContent", Paragraphs(text, style, builder, theme))));
                 XElement? body = text.Element(A + "bodyPr");
-                if (body is not null) result.Add(new XElement(shapeNamespace + "bodyPr", body.Attributes(), body.Nodes()));
+                if (body is not null)
+                    result.Add(DocxPackage.CopyElementAs(shapeNamespace + "bodyPr", body));
             }
             return result;
         }
@@ -225,7 +224,8 @@ internal static class DocxDiagram
             foreach (XAttribute attribute in part.Attributes()) result.SetAttributeValue(attribute.Name, attribute.Value);
             foreach (XElement child in part.Elements())
             {
-                result.Elements(child.Name).Remove(); result.Add(new XElement(child));
+                result.Elements(child.Name).Remove();
+                result.Add(DocxPackage.CopyElement(child));
             }
         }
         return result;
@@ -241,7 +241,7 @@ internal static class DocxDiagram
             XElement properties = Merge(listStyle?.Element(A + "defPPr"), listStyle?.Element(A + ("lvl" + (level + 1) + "pPr")), own);
             XElement defaults = Merge(listStyle?.Element(A + "defPPr")?.Element(A + "defRPr"),
                 listStyle?.Element(A + ("lvl" + (level + 1) + "pPr"))?.Element(A + "defRPr"), own?.Element(A + "defRPr"));
-            XElement spacingDefaults = new(defaults);
+            XElement spacingDefaults = DocxPackage.CopyElement(defaults);
             if (spacingDefaults.Attribute("sz") is null)
             {
                 XAttribute? firstSize = paragraph.Elements(A + "r").Select(r => r.Element(A + "rPr")?.Attribute("sz")).FirstOrDefault(a => a is not null)

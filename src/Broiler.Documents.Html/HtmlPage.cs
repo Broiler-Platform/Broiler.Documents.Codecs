@@ -80,6 +80,7 @@ internal static class HtmlPage
         if (string.IsNullOrWhiteSpace(css))
             return false;
 
+        css = HtmlStyleSheet.WithoutComments(css);
         if (!TryFindRule(css, out string body))
             return false;
 
@@ -140,8 +141,7 @@ internal static class HtmlPage
             $"margin: {Length(page.MarginTop)} {Length(page.MarginRight)} " +
             $"{Length(page.MarginBottom)} {Length(page.MarginLeft)}; }}");
 
-    private static string Length(double points) =>
-        points.ToString("0.###", CultureInfo.InvariantCulture) + "pt";
+    private static string Length(double points) => HtmlCss.FormatPoints(points);
 
     /// <summary>
     /// Finds the body of the first <c>@page</c> rule.
@@ -172,25 +172,12 @@ internal static class HtmlPage
             string selector = css[(at + "@page".Length)..open].Trim();
             if (selector.Length == 0)
             {
-                int depth = 0;
-                for (int index = open; index < css.Length; index++)
-                {
-                    if (css[index] == '{')
-                    {
-                        depth++;
-                    }
-                    else if (css[index] == '}')
-                    {
-                        depth--;
-                        if (depth == 0)
-                        {
-                            body = HtmlCss.WithoutNestedBlocks(css[(open + 1)..index]);
-                            return true;
-                        }
-                    }
-                }
+                int close = HtmlCss.EndOfBlock(css, open);
+                if (close >= css.Length)
+                    return false;
 
-                return false;
+                body = HtmlCss.WithoutNestedBlocks(css[(open + 1)..close]);
+                return true;
             }
 
             at = css.IndexOf("@page", open, StringComparison.OrdinalIgnoreCase);

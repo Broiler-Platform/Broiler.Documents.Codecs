@@ -103,4 +103,70 @@ public sealed class OdtRunningContentTests
     {
         Assert.True(RoundTrip(RichTextDocument.FromPlainText("body")).RunningContent.IsEmpty);
     }
+
+    [Fact]
+    public void A_Header_Table_Round_Trips_Through_The_Master_Page()
+    {
+        var headerParagraphs = new[]
+        {
+            RichTextParagraph.Plain("LeftCol"),
+            RichTextParagraph.Plain("RightCol"),
+        };
+        var headerTable = new DocumentTable(
+            0,
+            2,
+            [
+                new TableRow([
+                    new TableCell(0, 1, 0, shading: new BColor(230, 240, 250)),
+                    new TableCell(1, 1, 1),
+                ]),
+            ],
+            [180, 220]);
+
+        RichTextDocument source = RichTextDocument.FromPlainText("body").WithRunningContent(
+            RunningContent.Empty.WithHeader(
+                PageSelection.Default,
+                headerParagraphs,
+                tables: [headerTable]));
+
+        RunningContent running = RoundTrip(source).RunningContent;
+        Assert.Equal("LeftCol|RightCol", TextOf(running.Header(PageSelection.Default)));
+        DocumentTable roundTripped = Assert.Single(running.HeaderTables(PageSelection.Default));
+        Assert.Equal([180, 220], roundTripped.ColumnWidths);
+        Assert.Equal(new BColor(230, 240, 250), roundTripped.Rows[0].Cells[0].Shading);
+    }
+
+    [Fact]
+    public void A_Polygon_Shape_With_Outline_Paths_Round_Trips_Its_Contours()
+    {
+        IReadOnlyList<IReadOnlyList<(double X, double Y)>> triangle =
+        [
+            [(0.0, 1.0), (0.5, 0.0), (1.0, 1.0)],
+        ];
+        var shape = new DocumentShape(
+            0,
+            10,
+            20,
+            100,
+            80,
+            fill: ShapeFill.Solid(new BColor(200, 100, 50)),
+            geometry: ShapeGeometry.Diamond)
+        {
+            OutlinePaths = triangle,
+        };
+        RichTextDocument source = RichTextDocument.FromPlainText("body").WithShapes([shape]);
+
+        using var outStream = new MemoryStream();
+        DocumentWriteResult writeResult = new OdtDocumentCodec().Write(source, outStream);
+        Assert.DoesNotContain(writeResult.Diagnostics, d => d.Code == "odt.shape.geometry");
+
+        outStream.Position = 0;
+        DocumentReadResult readResult = new OdtDocumentCodec().Read(outStream);
+        DocumentShape readShape = Assert.Single(readResult.Document.Shapes);
+        Assert.NotNull(readShape.OutlinePaths);
+        var contour = Assert.Single(readShape.OutlinePaths!);
+        Assert.Equal(3, contour.Count);
+        Assert.Equal(0.5, contour[1].X, 3);
+        Assert.Equal(0.0, contour[1].Y, 3);
+    }
 }

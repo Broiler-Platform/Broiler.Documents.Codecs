@@ -88,13 +88,29 @@ public sealed class PdfUriPolicy
             return false;
         }
 
-        foreach (char c in value)
+        for (int i = 0; i < value.Length; i++)
         {
+            char c = value[i];
             // Control characters, NUL, CR, and LF are how a link value turns into
             // a second header, a second command, or a second URI.
             if (char.IsControl(c))
             {
                 reason = "the value contains a control character";
+                return false;
+            }
+
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= value.Length || !char.IsLowSurrogate(value[i + 1]))
+                {
+                    reason = "the value contains an unpaired surrogate";
+                    return false;
+                }
+                i++;
+            }
+            else if (char.IsLowSurrogate(c))
+            {
+                reason = "the value contains an unpaired surrogate";
                 return false;
             }
         }
@@ -107,6 +123,7 @@ public sealed class PdfUriPolicy
         }
 
         string scheme = uri.Scheme.ToLowerInvariant();
+        bool requiresHost = true;
         switch (scheme)
         {
             case "https":
@@ -115,26 +132,29 @@ public sealed class PdfUriPolicy
                 break;
             case "mailto" when AllowMailto:
                 // A mailto target carries no authority, so the host checks below
-                // do not apply to it.
-                canonical = uri.AbsoluteUri;
-                return true;
+                // do not apply to it, while the canonical stored length bound still does.
+                requiresHost = false;
+                break;
             default:
                 reason = $"the {scheme} scheme is not admitted by the active policy";
                 return false;
         }
 
-        if (!string.IsNullOrEmpty(uri.UserInfo))
+        if (requiresHost)
         {
-            // User information in an http(s) URI is a long-standing spoofing
-            // vector and is never needed by a document link.
-            reason = "the value carries user information";
-            return false;
-        }
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                // User information in an http(s) URI is a long-standing spoofing
+                // vector and is never needed by a document link.
+                reason = "the value carries user information";
+                return false;
+            }
 
-        if (string.IsNullOrEmpty(uri.Host))
-        {
-            reason = "the value has no host";
-            return false;
+            if (string.IsNullOrEmpty(uri.Host))
+            {
+                reason = "the value has no host";
+                return false;
+            }
         }
 
         canonical = uri.AbsoluteUri;

@@ -16,17 +16,21 @@ namespace Broiler.Documents.Odt;
 
 internal static class OdtReader
 {
-    public static DocumentReadResult Read(byte[] bytes, DocumentReadOptions options)
+    public static DocumentReadResult Read(
+        byte[] bytes,
+        DocumentReadOptions options,
+        System.Threading.CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();
         try
         {
             return OdtFlatDocument.LooksLikeXml(bytes)
-                ? ReadFlat(bytes, options, diagnostics)
-                : ReadPackage(bytes, options, diagnostics);
+                ? ReadFlat(bytes, options, diagnostics, cancellationToken)
+                : ReadPackage(bytes, options, diagnostics, cancellationToken);
         }
         catch (InvalidDataException ex)
         {
@@ -47,7 +51,8 @@ internal static class OdtReader
     private static DocumentReadResult ReadPackage(
         byte[] bytes,
         DocumentReadOptions options,
-        List<DocumentDiagnostic> diagnostics)
+        List<DocumentDiagnostic> diagnostics,
+        System.Threading.CancellationToken cancellationToken)
     {
         using var stream = new MemoryStream(bytes, writable: false);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
@@ -72,6 +77,7 @@ internal static class OdtReader
             return new DocumentReadResult(RichTextDocument.Empty, diagnostics, DocumentResultStatus.Rejected);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         XDocument? content = OdtPackage.LoadEntryXml(
             contentEntry,
             options.Limits,
@@ -81,7 +87,9 @@ internal static class OdtReader
         if (content is null)
             return new DocumentReadResult(RichTextDocument.Empty, diagnostics, DocumentResultStatus.Rejected);
 
+        cancellationToken.ThrowIfCancellationRequested();
         OdtStyles styles = OdtStyles.Load(archive, content, options.Limits, diagnostics);
+        cancellationToken.ThrowIfCancellationRequested();
         var resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
         var images = new OdtImageLoader(archive, manifest, options.Limits, resources,
             (options as OdtReadOptions)?.ResolveLinkedImage);
@@ -93,7 +101,8 @@ internal static class OdtReader
             OdtMetadata.Load(archive, options.Limits, diagnostics),
             ReadSettings(archive, options.Limits, diagnostics),
             options,
-            diagnostics);
+            diagnostics,
+            cancellationToken);
     }
 
     /// <summary>
@@ -114,8 +123,10 @@ internal static class OdtReader
     private static DocumentReadResult ReadFlat(
         byte[] bytes,
         DocumentReadOptions options,
-        List<DocumentDiagnostic> diagnostics)
+        List<DocumentDiagnostic> diagnostics,
+        System.Threading.CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         XDocument? document = DocumentPackage.LoadXml(
             bytes,
             diagnostics,
@@ -146,7 +157,9 @@ internal static class OdtReader
             return new DocumentReadResult(RichTextDocument.Empty, diagnostics, DocumentResultStatus.Rejected);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         OdtStyles styles = OdtStyles.Load(root, contentRoot: null, options.Limits, diagnostics);
+        cancellationToken.ThrowIfCancellationRequested();
         var resources = new DocumentConversionContextBuilder(options.ResourcePolicy);
         var images = new OdtImageLoader(archive: null, OdtManifest.Empty, options.Limits, resources);
         return ReadDocument(
@@ -157,7 +170,8 @@ internal static class OdtReader
             root.Element(OdtNamespaces.Office + "meta"),
             root.Element(OdtNamespaces.Office + "settings"),
             options,
-            diagnostics);
+            diagnostics,
+            cancellationToken);
     }
 
     /// <summary>The part of a read that is the same for a package and a flat document.</summary>
@@ -169,7 +183,8 @@ internal static class OdtReader
         XElement? meta,
         XElement? settings,
         DocumentReadOptions options,
-        List<DocumentDiagnostic> diagnostics)
+        List<DocumentDiagnostic> diagnostics,
+        System.Threading.CancellationToken cancellationToken)
     {
         // One resolution, used by both. The page and the header that sits on
         // it belong to the same master page, and reading them from two
@@ -207,6 +222,19 @@ internal static class OdtReader
         styles.PageFillBounds = OdtMetadata.PageFillBounds(metadata.Producer);
         styles.LegacyShapeColors = OdtMetadata.LegacyShapeColors(metadata.Producer);
         XElement? master = ResolveMasterPage(content, styles);
+        var runningCache = new Dictionary<XElement, RunningContent>();
+        RunningContent CachedRunning(XElement? target)
+        {
+            if (target is null)
+                return RunningContent.Empty;
+            if (!runningCache.TryGetValue(target, out RunningContent? cached))
+            {
+                cached = ReadRunningContent(target, styles, images, options.Limits, diagnostics);
+                runningCache[target] = cached;
+            }
+            return cached;
+        }
+
         // A document with no master page at all is on Writer's default page
         // style: A4 with 2 cm margins (hiddenSectionsAroundPageBreak.fodt,
         // bookmark_order.fodt), and so is one whose master page names no page
@@ -215,9 +243,8 @@ internal static class OdtReader
         // layout says nothing usable keeps the caller's page fallback.
         PageGeometry? page = ReadPageGeometry(master, styles, diagnostics) ??
             (master is null || !NamesPageLayout(master, styles) ? WriterDefaultPage : null);
-        RichTextDocument document = ReadContent(content, styles, images, page, options.Limits, diagnostics, master);
-        document = document.WithRunningContent(
-            ReadRunningContent(master, styles, images, options.Limits, diagnostics));
+        RichTextDocument document = ReadContent(content, styles, images, page, options.Limits, diagnostics, master, CachedRunning, cancellationToken);
+        document = document.WithRunningContent(CachedRunning(master));
         // The page the content settled on wins: an opening paragraph on
         // Writer's built-in Landscape style turns the first page.
         document = document.WithPageGeometry(document.PageGeometry ?? page);
@@ -250,7 +277,7 @@ internal static class OdtReader
             document = document.WithNoteNumbering(document.NoteNumbering with
             {
                 EndnotePage = endnotePage,
-                EndnoteRunningContent = ReadRunningContent(endnoteMaster, styles, images, options.Limits, diagnostics),
+                EndnoteRunningContent = CachedRunning(endnoteMaster),
             });
         }
         document = document.WithShowsRevisions(OdtRevisions.Shown(settings));
@@ -293,7 +320,9 @@ internal static class OdtReader
         PageGeometry? page,
         DocumentLimits limits,
         List<DocumentDiagnostic> diagnostics,
-        XElement? initialMaster)
+        XElement? initialMaster,
+        Func<XElement?, RunningContent> cachedRunning,
+        System.Threading.CancellationToken cancellationToken)
     {
         XElement? body = FindTextBody(content);
         if (body is null)
@@ -314,27 +343,49 @@ internal static class OdtReader
             .Where(master => master.Attribute(OdtNamespaces.Style + "name") is not null)
             .GroupBy(master => (string)master.Attribute(OdtNamespaces.Style + "name")!)
             .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
+        var partStylesByMaster = new Dictionary<XElement, PageStyle>();
+        var sequenceCache = new Dictionary<XElement, PageStyleSequence>();
+        PageStyle PageStyleFor(XElement master)
+        {
+            if (!partStylesByMaster.TryGetValue(master, out PageStyle? styleEntry))
+            {
+                RunningContent running = ReadParts(master, RunningContent.Empty, false, styles, images, limits, diagnostics);
+                styleEntry = new PageStyle(
+                    ReadPageGeometry(master, styles, diagnostics) ?? page,
+                    running,
+                    ReadPageBackground(master, PageLayoutProperties(master, styles), styles));
+                partStylesByMaster[master] = styleEntry;
+            }
+            return styleEntry;
+        }
         PageStyleSequence? SequenceFor(XElement? first)
         {
             if (first is null)
                 return null;
+            if (sequenceCache.TryGetValue(first, out PageStyleSequence? existingSequence))
+                return existingSequence;
             var seen = new Dictionary<XElement, int>();
             var sequence = new List<PageStyle>();
             XElement? master = first;
             int repeatFrom = 0;
             while (master is not null && sequence.Count < limits.MaxGroupDepth)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (seen.TryGetValue(master, out repeatFrom))
-                    return new PageStyleSequence(sequence, repeatFrom);
+                {
+                    var cyclic = new PageStyleSequence(sequence, repeatFrom);
+                    sequenceCache[first] = cyclic;
+                    return cyclic;
+                }
                 seen.Add(master, sequence.Count);
-                RunningContent running = ReadParts(master, RunningContent.Empty, false, styles, images, limits, diagnostics);
-                sequence.Add(new PageStyle(ReadPageGeometry(master, styles, diagnostics) ?? page, running,
-                    ReadPageBackground(master, PageLayoutProperties(master, styles), styles)));
+                sequence.Add(PageStyleFor(master));
                 master = NextMasterPage(master, styles);
             }
-            return new PageStyleSequence(sequence, sequence.Count - 1);
+            var builtSequence = new PageStyleSequence(sequence, sequence.Count - 1);
+            sequenceCache[first] = builtSequence;
+            return builtSequence;
         }
-        starts.Add((0, page, ReadRunningContent(initialMaster, styles, images, limits, diagnostics), SequenceFor(initialMaster), null));
+        starts.Add((0, page, cachedRunning(initialMaster), SequenceFor(initialMaster), null));
         // A page layout used only for left (or right) pages starts on an even
         // (or odd) page: LibreOffice inserts a blank page before it otherwise,
         // the first page included, and counts that page in at-page anchors.
@@ -351,6 +402,7 @@ internal static class OdtReader
         OdtReadContext? context = null;
         context = new OdtReadContext(styles, images, builder, page)
         {
+            CancellationToken = cancellationToken,
             IsBody = true,
             Variables = ReadVariables(content),
             Regions = OdtRevisions.ReadRegions(body),
@@ -402,7 +454,7 @@ internal static class OdtReader
                 }
                 if (starts[^1].Index == index)
                     starts.RemoveAt(starts.Count - 1);
-                starts.Add((index, selected, ReadRunningContent(master, styles, images, limits, diagnostics), SequenceFor(master), number));
+                starts.Add((index, selected, cachedRunning(master), SequenceFor(master), number));
                 NoteParity(index, master);
                 return true;
             },
@@ -2553,6 +2605,7 @@ internal static class OdtReader
             FrameTextWidth = frameTextWidth,
             InShapeText = true,
             PageRelativeShapes = pageRelativeShapes,
+            CancellationToken = context.CancellationToken,
         };
         // A custom shape holds its geometry alongside its text. The geometry is
         // the shape's form, not content, and walking it as a block reports an
@@ -2750,10 +2803,18 @@ internal static class OdtReader
         double parentY = 0,
         string? inheritedAnchor = null,
         int inheritedAnchorPage = 0,
-        int depth = 0)
+        int depth = 0,
+        int drawingDepth = 0)
     {
-        if (depth > 16)
+        if (drawingDepth > 16)
             return;
+        if (depth > context.Builder.Limits.MaxGroupDepth)
+        {
+            context.Builder.AddDiagnosticOnce(
+                "odt.limit.depth",
+                "ODT drawing nesting exceeded MaxGroupDepth. The deepest content was skipped.");
+            return;
+        }
 
         double groupX = OdtUnits.TryParseLength((string?)group.Attribute(OdtNamespaces.Svg + "x"), out double gx) ? gx : 0;
         double groupY = OdtUnits.TryParseLength((string?)group.Attribute(OdtNamespaces.Svg + "y"), out double gy) ? gy : 0;
@@ -2775,7 +2836,7 @@ internal static class OdtReader
         {
             if (child.Name == OdtNamespaces.Draw + "g")
             {
-                ReadDrawGroup(child, context, totalX, totalY, anchorType, anchorPage, depth + 1);
+                ReadDrawGroup(child, context, totalX, totalY, anchorType, anchorPage, depth + 1, drawingDepth + 1);
             }
             else if (child.Name == OdtNamespaces.Draw + "custom-shape" || child.Name == OdtNamespaces.Draw + "line" || child.Name == OdtNamespaces.Draw + "connector" ||
                      child.Name == OdtNamespaces.Draw + "ellipse" || child.Name == OdtNamespaces.Draw + "rect" || child.Name == OdtNamespaces.Draw + "polygon")
@@ -2807,6 +2868,7 @@ internal static class OdtReader
 
         foreach (XElement element in elements)
         {
+            context.CancellationToken.ThrowIfCancellationRequested();
             XName name = element.Name;
 
             if (name == OdtNamespaces.Text + "p" || name == OdtNamespaces.Text + "h")
@@ -2981,7 +3043,7 @@ internal static class OdtReader
             // beside the body, not body content.
             if (name == OdtNamespaces.Draw + "g")
             {
-                ReadDrawGroup(element, context, parentX: 0, parentY: 0, inheritedAnchor: null, inheritedAnchorPage: 0, depth: depth + 1);
+                ReadDrawGroup(element, context, depth: depth + 1, drawingDepth: depth + 1);
                 continue;
             }
 
@@ -3309,7 +3371,8 @@ internal static class OdtReader
         // run in it starts from - and those of a span with no text in it, which
         // Writer keeps where the paragraph starts and sets the empty line in
         // (tdf139638.odt: an empty 10.5 pt span in a 12 pt paragraph).
-        context.Builder.StartParagraph(paragraphStyle, EmptySpansMark(paragraph, inherited, context));
+        int inlineDepth = depth + 1;
+        context.Builder.StartParagraph(paragraphStyle, EmptySpansMark(paragraph, inherited, context, inlineDepth));
         bool contextual = false;
         foreach (XElement properties in context.Styles.ParagraphProperties(styleName))
         {
@@ -3317,7 +3380,7 @@ internal static class OdtReader
                 contextual = stated == "true";
         }
         context.Builder.SetSpacingContext(context.Styles.NamedParagraphStyle(styleName), contextual);
-        ReadInlineContent(paragraph, context, inherited, depth + 1);
+        ReadInlineContent(paragraph, context, inherited, inlineDepth);
         context.Builder.FinishParagraph();
     }
 
@@ -3327,24 +3390,27 @@ internal static class OdtReader
     /// outer to inner and in order. Any other paragraph keeps
     /// <paramref name="inherited"/>.
     /// </summary>
-    private static InlineStyle EmptySpansMark(XElement paragraph, InlineStyle inherited, OdtReadContext context)
+    private static InlineStyle EmptySpansMark(XElement paragraph, InlineStyle inherited, OdtReadContext context, int depth)
     {
         InlineStyle mark = inherited;
         bool spans = false;
-        return Apply(paragraph, inherited) && spans ? mark : inherited;
+        return Apply(paragraph, inherited, depth) && spans ? mark : inherited;
 
-        bool Apply(XElement parent, InlineStyle style)
+        bool Apply(XElement parent, InlineStyle style, int groupDepth)
         {
             foreach (XNode node in parent.Nodes())
             {
                 if (node is XElement span && span.Name == OdtNamespaces.Text + "span")
                 {
+                    if (groupDepth >= context.Builder.Limits.MaxGroupDepth)
+                        return false;
+
                     InlineStyle spanStyle = style;
                     foreach (XElement properties in context.Styles.TextPropertiesForSpan((string?)span.Attribute(OdtNamespaces.Text + "style-name")))
                         spanStyle = ApplyTextProperties(properties, spanStyle, context.Styles, context.Builder);
                     spans = true;
                     mark = spanStyle;
-                    if (!Apply(span, spanStyle))
+                    if (!Apply(span, spanStyle, groupDepth + 1))
                         return false;
                 }
                 else if (node is not XComment && node is not XProcessingInstruction &&
@@ -3386,7 +3452,8 @@ internal static class OdtReader
         var result = System.Collections.Immutable.ImmutableArray.CreateBuilder<NamedParagraphStyle>();
         var scratch = new OdtDocumentBuilder(DocumentLimits.Default, []);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach ((string id, string name) in styles.NamedParagraphStyles)
+        // Resolving a declared style can add its missing Writer built-in parent.
+        foreach ((string id, string name) in styles.NamedParagraphStyles.ToArray())
         {
             if (!NamedParagraphStyle.IsValidName(name) || !names.Add(name))
                 continue;
@@ -3536,7 +3603,7 @@ internal static class OdtReader
             {
                 if (context.IsBody && context.TableDepth == 0)
                     builder.MarkObject();
-                ReadDrawGroup(element, context, parentX: 0, parentY: 0, inheritedAnchor: null, inheritedAnchorPage: 0, depth: 0);
+                ReadDrawGroup(element, context, depth: depth + 1);
                 continue;
             }
 
@@ -3545,7 +3612,7 @@ internal static class OdtReader
             {
                 if (context.IsBody && context.TableDepth == 0)
                     builder.MarkObject();
-                ReadShape(element, context, depth: 0);
+                ReadShape(element, context, depth);
                 continue;
             }
 
@@ -3561,13 +3628,13 @@ internal static class OdtReader
             {
                 if (context.IsBody && context.TableDepth == 0)
                     builder.MarkObject();
-                if (ReadFloatingTable(element, context, depth: 0))
+                if (ReadFloatingTable(element, context, depth))
                     continue;
 
                 // A frame holding a text box is a shape; one holding an image is
                 // a picture. Try the shape first and fall through when it is not.
                 if (element.Element(OdtNamespaces.Draw + "text-box") is not null &&
-                    ReadShape(element, context, depth: 0))
+                    ReadShape(element, context, depth))
                 {
                     continue;
                 }

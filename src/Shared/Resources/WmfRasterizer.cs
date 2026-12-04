@@ -191,19 +191,8 @@ internal static class WmfRasterizer
                     break;
                 }
                 case 0x0538 when p.Length >= 2: // POLYPOLYGON
-                {
-                    int polygons = U16(p, 0);
-                    if (polygons <= 0 || p.Length < 2 + polygons * 2)
-                        break;
-                    var counts = new int[polygons];
-                    int total = 0;
-                    for (int i = 0; i < polygons; i++)
-                        total += counts[i] = U16(p, 2 + i * 2);
-                    int at = 2 + polygons * 2;
-                    if (p.Length >= at + total * 4)
-                        emf.PolyPolygon(counts, p.Slice(at, total * 4));
+                    TranslatePolyPolygon(p, emf);
                     break;
-                }
                 case 0x041B or 0x0418 when p.Length >= 8: // RECTANGLE, ELLIPSE
                     emf.Record(function == 0x041B ? 43u : 42u, I16(p, 6), I16(p, 4), I16(p, 2), I16(p, 0));
                     break;
@@ -275,6 +264,28 @@ internal static class WmfRasterizer
     private const uint PatCopy = 0x00F00021;
 
     /// <summary>The box a WMF without a placeable header draws in: its first window origin and extent.</summary>
+    private static void TranslatePolyPolygon(ReadOnlySpan<byte> parameters, EmfWriter emf)
+    {
+        int polygons = U16(parameters, 0);
+        int pointsAt = 2 + polygons * 2;
+        if (polygons == 0 || pointsAt > parameters.Length)
+            return;
+
+        int available = (parameters.Length - pointsAt) / 4;
+        int remaining = available;
+        var counts = new int[polygons];
+        for (int i = 0; i < counts.Length; i++)
+        {
+            int count = U16(parameters, 2 + i * 2);
+            if (count > remaining)
+                return;
+            counts[i] = count;
+            remaining -= count;
+        }
+
+        emf.PolyPolygon(counts, parameters.Slice(pointsAt, (available - remaining) * 4));
+    }
+
     private static (double, double, double, double)? WindowBox(ReadOnlySpan<byte> data, int offset)
     {
         int? x = null, y = null, width = null, height = null;

@@ -59,6 +59,37 @@ public sealed class OdtReaderStyleTests
     }
 
     [Fact]
+    public void An_Unused_Named_Style_Can_Inherit_A_Lazy_Built_In_Parent()
+    {
+        string styles = "<office:styles>" +
+            "<style:style style:name='Notes' style:family='paragraph' style:parent-style-name='Footnote'/>" +
+            "<style:style style:name='Titles' style:family='paragraph' style:parent-style-name='Heading'/>" +
+            "<style:style style:name='Closing' style:family='paragraph' style:parent-style-name='Endnote'/>" +
+            "</office:styles>";
+
+        var result = OdtTestPackage.ReadStyled("<text:p>Ordinary body</text:p>", styles);
+
+        Assert.Equal("Ordinary body", Assert.Single(result.Document.Paragraphs).Text);
+        Assert.Collection(result.Document.StyleDefaults.NamedParagraphStyles,
+            style =>
+            {
+                Assert.Equal("Notes", style.Name);
+                Assert.Equal(10f, style.Text.FontSize);
+            },
+            style =>
+            {
+                Assert.Equal("Titles", style.Name);
+                Assert.Equal(14f, style.Text.FontSize);
+            },
+            style =>
+            {
+                Assert.Equal("Closing", style.Name);
+                Assert.Equal(10f, style.Text.FontSize);
+            });
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "odt.styles.unknown");
+    }
+
+    [Fact]
     public void An_Unstyled_Heading_Takes_Writers_Built_In_Heading_Style()
     {
         // ToC-in-linked-frame-on-first-page-style.fodt: a text:h naming no

@@ -241,7 +241,7 @@ internal sealed partial class DocWriter
 
     private byte[] Section(PageGeometry? geometry)
     {
-        PageGeometry page = geometry ?? new PageGeometry(612, 792, 90, 90, 72, 72, 36, 36);
+        PageGeometry page = geometry ?? DocReader.DefaultPage;
         Check(page.IsUsable && !page.HasColumns && !page.VerticalWriting, "geometry", "The DOC preview requires one usable horizontal page column.");
         if (page.ColumnSeparator || page.HeaderSpacing != 0 || page.FooterSpacing != 0
             || page.Borders != default || page.TextGrid is not null || page.LineNumbering is not null || page.LineRegister is not null)

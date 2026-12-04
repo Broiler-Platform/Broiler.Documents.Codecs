@@ -33,11 +33,16 @@ internal sealed class RtfPageBorders
     private const double DefaultBorderWidth = 0.5;
 
     private readonly RtfColorTable _colors;
+    private readonly Action? _onApproximatedStyle;
     private readonly Side[] _sides = new Side[4];
     private int _current = -1;
     private bool _fromPageEdge;
 
-    public RtfPageBorders(RtfColorTable colors) => _colors = colors;
+    public RtfPageBorders(RtfColorTable colors, Action? onApproximatedStyle = null)
+    {
+        _colors = colors;
+        _onApproximatedStyle = onApproximatedStyle;
+    }
 
     /// <summary>True when any side draws.</summary>
     public bool HasBorders => Array.Exists(_sides, side => side.Drawn);
@@ -91,30 +96,48 @@ internal sealed class RtfPageBorders
             return true;
 
         ref Side side = ref _sides[_current];
+        ApplyBorderWord(keyword, parameter, hasParameter, _colors, ref side.Drawn, ref side.Width, ref side.Color, _onApproximatedStyle);
+        return true;
+    }
+
+    internal static void ApplyBorderWord(
+        string keyword,
+        int parameter,
+        bool hasParameter,
+        RtfColorTable colors,
+        ref bool drawn,
+        ref double width,
+        ref BColor color,
+        Action? onApproximatedStyle = null)
+    {
         switch (keyword)
         {
             case "brdrw":
                 if (hasParameter)
-                    side.Width = Math.Clamp(parameter, 0, MaxBorderTwips) / 20d;
+                    width = Math.Clamp(parameter, 0, MaxBorderTwips) / 20d;
                 break;
             case "brdrcf":
                 if (hasParameter)
-                    side.Color = _colors.Get(parameter);
+                    color = colors.Get(parameter);
                 break;
             case "brdrnone":
             case "brdrnil":
             case "brdrtbl":
-                side.Drawn = false;
+                drawn = false;
                 break;
             case "brdrsp":
             case "brdrart":
                 break;
+            case "brdrs":
+            case "brdrth":
+            case "brdrhair":
+                drawn = true;
+                break;
             default:
-                side.Drawn = true;
+                drawn = true;
+                onApproximatedStyle?.Invoke();
                 break;
         }
-
-        return true;
     }
 
     /// <summary>\sectd: the section's page has no border until it states one.</summary>

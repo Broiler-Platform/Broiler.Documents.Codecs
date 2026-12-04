@@ -36,10 +36,10 @@ internal static class DocxCoreBindings
     /// <summary>The most custom XML parts loaded as stores.</summary>
     private const int MaxCustomStores = 64;
 
-    public static void Apply(XDocument document, ZipArchive archive, DocumentLimits limits)
+    public static void Apply(XDocument document, ZipArchive archive, DocumentLimits limits, DocxTextExpansionBudget fieldBudget,
+        List<DocumentDiagnostic> diagnostics)
     {
         List<(Guid Id, XElement Root)>? stores = null;
-        long expansionBudget = limits.MaxDocumentBytes;
         foreach (XElement binding in document.Descendants(Word + "dataBinding").ToArray())
         {
             XElement? properties = binding.Parent;
@@ -62,7 +62,7 @@ internal static class DocxCoreBindings
                     child.Name.LocalName is not ("r" or "pPr" or "proofErr" or "bookmarkStart" or "bookmarkEnd")))
                 continue;
 
-            stores ??= LoadStores(archive, limits);
+            stores ??= LoadStores(archive, limits, diagnostics);
             string? text = null;
             foreach ((Guid storeId, XElement root) in stores)
             {
@@ -86,13 +86,11 @@ internal static class DocxCoreBindings
                 continue;
             // Bound the extra nodes and text even if many controls reference
             // the same value or the value contains many empty lines.
-            long cost = text.Length * 2L + 128L * (1 + text.Count(c => c is '\r' or '\n'));
-            if (cost > expansionBudget)
+            if (!fieldBudget.TryReserve(text))
                 continue;
-            expansionBudget -= cost;
 
             XElement? runProperties = target.Element(Word + "r")?.Element(Word + "rPr");
-            var run = new XElement(Word + "r", runProperties);
+            var run = new XElement(Word + "r", runProperties is null ? null : DocxPackage.CopyElement(runProperties));
             string[] lines = text.ReplaceLineEndings("\n").Split('\n');
             for (int i = 0; i < lines.Length; i++)
             {
@@ -111,13 +109,38 @@ internal static class DocxCoreBindings
     /// properties, the extended properties, then each custom XML part with the
     /// item ID its properties part gives it.
     /// </summary>
-    private static List<(Guid Id, XElement Root)> LoadStores(ZipArchive archive, DocumentLimits limits)
+    private static List<(Guid Id, XElement Root)> LoadStores(
+        ZipArchive archive, DocumentLimits limits, List<DocumentDiagnostic> diagnostics)
     {
         var stores = new List<(Guid, XElement)>();
+        long remaining = limits.MaxDocumentBytes;
+        bool reported = false;
+        XDocument? ReadStorePart(ZipArchiveEntry entry)
+        {
+            long length = entry.Length;
+            if (length > limits.MaxBinBytes)
+                return null;
+            if (length > remaining)
+            {
+                if (!reported)
+                {
+                    diagnostics.Add(DocumentDiagnostic.Warning(
+                        "docx.limit.binding-stores",
+                        "DOCX binding stores exceeded the cumulative XML byte allowance. Affected controls kept their saved values."));
+                    reported = true;
+                }
+                return null;
+            }
+
+            remaining -= length;
+            // The observed read must also fit the reservation.
+            return DocxPackage.LoadEntryXml(entry, length, [], "docx.binding.xml");
+        }
+
         void Add(Guid id, string path)
         {
             if (DocxPackage.FindEntry(archive, path) is { } entry &&
-                DocxPackage.LoadEntryXml(entry, limits, [], "docx.binding.xml")?.Root is XElement root)
+                ReadStorePart(entry)?.Root is XElement root)
                 stores.Add((id, root));
         }
 
@@ -131,7 +154,7 @@ internal static class DocxCoreBindings
             .Take(MaxCustomStores);
         foreach ((ZipArchiveEntry entry, Match match) in items)
         {
-            if (ItemId(archive, entry.FullName, match.Groups[1].Value, limits) is Guid id)
+            if (ItemId(archive, entry.FullName, match.Groups[1].Value, ReadStorePart) is Guid id)
                 Add(id, entry.FullName);
         }
 
@@ -139,12 +162,12 @@ internal static class DocxCoreBindings
     }
 
     /// <summary>The <c>ds:itemID</c> of a custom XML part, from the properties part its relationships name.</summary>
-    private static Guid? ItemId(ZipArchive archive, string itemPath, string number, DocumentLimits limits)
+    private static Guid? ItemId(ZipArchive archive, string itemPath, string number, Func<ZipArchiveEntry, XDocument?> readPart)
     {
         string propertiesPath = "customXml/itemProps" + number + ".xml";
         string relationshipsPath = "customXml/_rels/" + itemPath["customXml/".Length..] + ".rels";
         if (DocxPackage.FindEntry(archive, relationshipsPath) is { } relsEntry &&
-            DocxPackage.LoadEntryXml(relsEntry, limits, [], "docx.binding.xml")?.Root is XElement rels &&
+            readPart(relsEntry)?.Root is XElement rels &&
             rels.Elements(Relationships + "Relationship").Select(relationship => (string?)relationship.Attribute("Target"))
                 .FirstOrDefault(target => target is not null && target.Contains("itemProps", StringComparison.OrdinalIgnoreCase)) is string target)
         {
@@ -152,7 +175,7 @@ internal static class DocxCoreBindings
         }
 
         return DocxPackage.FindEntry(archive, propertiesPath) is { } entry &&
-            DocxPackage.LoadEntryXml(entry, limits, [], "docx.binding.xml")?.Root?.Attribute(DataStore + "itemID") is XAttribute itemId &&
+            readPart(entry)?.Root?.Attribute(DataStore + "itemID") is XAttribute itemId &&
             Guid.TryParse(itemId.Value, out Guid id)
             ? id
             : null;

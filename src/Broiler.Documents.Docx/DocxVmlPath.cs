@@ -1,3 +1,4 @@
+using Broiler.Documents.Resources;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -215,7 +216,7 @@ internal static class DocxVmlPath
                         stroke, penWidth);
         }
 
-        return EncodePng(bitmap);
+        return EmfRasterizer.EncodePng(bitmap);
 
         void FinishContour()
         {
@@ -244,60 +245,6 @@ internal static class DocxVmlPath
             points.Add(new PointF((float)px, (float)py));
             return true;
         }
-    }
-
-    // The codec can run before the application's image catalog is composed.
-    // Encode the generated RGBA pixels as a single, unfiltered PNG image.
-    internal static byte[] EncodePng(BBitmap bitmap)
-    {
-        using var png = new MemoryStream();
-        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-        Span<byte> header = stackalloc byte[13];
-        header.Clear();
-        BinaryPrimitives.WriteInt32BigEndian(header, bitmap.Width);
-        BinaryPrimitives.WriteInt32BigEndian(header[4..], bitmap.Height);
-        header[8] = 8;
-        header[9] = 6;
-        Chunk("IHDR"u8, header);
-
-        using var data = new MemoryStream();
-        byte[] rgba = bitmap.ToPixelBuffer(copy: false).Rgba;
-        int stride = bitmap.Width * 4;
-        using (var compressor = new ZLibStream(data, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            for (int row = 0; row < bitmap.Height; row++)
-            {
-                compressor.WriteByte(0);
-                compressor.Write(rgba.AsSpan(row * stride, stride));
-            }
-        }
-        Chunk("IDAT"u8, data.GetBuffer().AsSpan(0, (int)data.Length));
-        Chunk("IEND"u8, []);
-        return png.ToArray();
-
-        void Chunk(ReadOnlySpan<byte> type, ReadOnlySpan<byte> bytes)
-        {
-            Span<byte> field = stackalloc byte[4];
-            BinaryPrimitives.WriteInt32BigEndian(field, bytes.Length);
-            png.Write(field);
-            png.Write(type);
-            png.Write(bytes);
-            uint crc = UpdateCrc(UpdateCrc(uint.MaxValue, type), bytes);
-            BinaryPrimitives.WriteUInt32BigEndian(field, ~crc);
-            png.Write(field);
-        }
-    }
-
-    private static uint UpdateCrc(uint crc, ReadOnlySpan<byte> bytes)
-    {
-        foreach (byte value in bytes)
-        {
-            crc ^= value;
-            for (int bit = 0; bit < 8; bit++)
-                crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xedb88320u;
-        }
-
-        return crc;
     }
 
     private static bool Pair(string? value, out double x, out double y)

@@ -219,8 +219,13 @@ internal static class PdfSecurity
 
             if (sealedPermissions is null)
             {
+                if (access != PdfAccessLevel.Owner)
+                    granted = PdfPermissions.None;
+
                 warnings.Add((PdfDiagnosticCodes.EncryptionPermissionsInconsistent,
-                    "The document's encrypted copy of its permissions (/Perms) is missing or does not decrypt to a valid record, so the unprotected /P was honoured as it stands."));
+                    access == PdfAccessLevel.Owner
+                        ? "The document's encrypted permissions record (/Perms) could not be validated. The authenticated owner retains full access."
+                        : "The document's encrypted permissions record (/Perms) could not be validated. No user permissions were granted."));
             }
             else if (sealedPermissions.Value.Permissions != permissions || sealedPermissions.Value.EncryptMetadata != encryptMetadata)
             {
@@ -242,6 +247,13 @@ internal static class PdfSecurity
         PdfCryptFilter streams = version < 4 ? keyed : Select(named, filters.Streams);
         PdfCryptFilter strings = version < 4 ? keyed : Select(named, filters.Strings);
         PdfCryptFilter embedded = version < 4 ? keyed : Select(named, filters.EmbeddedFiles);
+
+        if (streams.HasInvalidAesKeyLength || strings.HasInvalidAesKeyLength)
+        {
+            return PdfSecurityResult.Failed(
+                PdfDiagnosticCodes.EncryptionUnsupported,
+                "A default AES crypt filter is incompatible with the authenticated file key length. Nothing was decrypted.");
+        }
 
         NotePartialEncryption(warnings, version, streams, strings);
 
@@ -393,20 +405,22 @@ internal static class PdfSecurity
             foreach (string selected in new[] { filters.Streams, filters.Strings })
             {
                 if (filters.Lengths.TryGetValue(selected, out int declared))
-                    return Bytes(declared);
+                    return CryptFilterKeyBytes(declared);
             }
         }
 
         int bits = Integer(store, encrypt["Length"], version == 4 ? 128 : 40);
         return bits is >= 40 and <= 128 && bits % 8 == 0 ? bits / 8 : 0;
+    }
 
-        // The standard handler states a crypt filter's length in bytes ("16
-        // means 128"), and producers write bits there as often as not.
-        static int Bytes(int declared)
-        {
-            int bytes = declared <= 16 ? declared : declared / 8;
-            return bytes is >= 5 and <= 16 ? bytes : 0;
-        }
+    /// <summary>
+    /// Converts a crypt-filter or public-key declared key length (in bytes if &lt;= 16,
+    /// otherwise in bits) to bytes, or 0 outside 40..128 bits.
+    /// </summary>
+    internal static int CryptFilterKeyBytes(int declared)
+    {
+        int bytes = declared <= 16 ? declared : declared / 8;
+        return bytes is >= 5 and <= 16 ? bytes : 0;
     }
 
     internal static PdfCryptFilter Select(Dictionary<string, PdfCryptFilter> named, string name) =>

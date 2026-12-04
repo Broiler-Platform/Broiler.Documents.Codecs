@@ -284,8 +284,24 @@ internal sealed class RtfLists
     private static string ReadNumberingText(IReadOnlyList<RtfToken> tokens, ref int next, int codePage)
     {
         var text = new StringBuilder();
-        int depth = 1;
+        var bytes = new List<byte>();
+        var skips = new Stack<int>();
+        int uc = 1;
         int skip = 0;
+
+        void Flush()
+        {
+            if (bytes.Count == 0)
+                return;
+            if (RtfCodePage.IsDbcsCodePage(codePage) && RtfCodePage.EncodingFor(codePage) is { } encoding)
+                text.Append(encoding.GetString([.. bytes]));
+            else
+                foreach (byte value in bytes)
+                    text.Append(RtfCodePage.DecodeByte(value, codePage));
+            bytes.Clear();
+        }
+
+        int depth = 1;
         while (next < tokens.Count)
         {
             RtfToken token = tokens[next++];
@@ -293,16 +309,22 @@ internal sealed class RtfLists
             {
                 case RtfTokenType.GroupStart:
                     depth++;
+                    skips.Push(uc);
                     break;
                 case RtfTokenType.GroupEnd:
                     if (--depth == 0)
+                    {
+                        Flush();
                         return text.ToString();
+                    }
+                    uc = skips.Count > 0 ? skips.Pop() : uc;
+                    skip = 0;
                     break;
                 case RtfTokenType.HexByte:
                     if (skip > 0)
                         skip--;
                     else
-                        text.Append(RtfCodePage.DecodeByte((byte)token.Parameter, codePage));
+                        bytes.Add((byte)token.Parameter);
                     break;
                 case RtfTokenType.Text:
                     foreach (char c in token.Text)
@@ -310,27 +332,37 @@ internal sealed class RtfLists
                         if (skip > 0)
                             skip--;
                         else
-                            text.Append(c < 0x80 ? c : RtfCodePage.DecodeByte((byte)c, codePage));
+                            bytes.Add((byte)c);
                     }
                     break;
                 case RtfTokenType.ControlWord:
+                    if (token.Keyword != "uc" && skip > 0)
+                    {
+                        skip--;
+                        break;
+                    }
                     switch (token.Keyword)
                     {
-                        case "u" when token.HasParameter:
-                            text.Append(unchecked((char)token.Parameter));
-                            skip = 1;
+                        case "uc" when token.HasParameter:
+                            uc = Math.Max(0, token.Parameter);
                             break;
-                        case "bullet": text.Append('•'); break;
-                        case "endash": text.Append('–'); break;
-                        case "emdash": text.Append('—'); break;
-                        case "lquote": text.Append('‘'); break;
-                        case "rquote": text.Append('’'); break;
-                        case "ldblquote": text.Append('“'); break;
-                        case "rdblquote": text.Append('”'); break;
+                        case "u" when token.HasParameter:
+                            Flush();
+                            text.Append(unchecked((char)token.Parameter));
+                            skip = uc;
+                            break;
+                        case "bullet": Flush(); text.Append('•'); break;
+                        case "endash": Flush(); text.Append('–'); break;
+                        case "emdash": Flush(); text.Append('—'); break;
+                        case "lquote": Flush(); text.Append('‘'); break;
+                        case "rquote": Flush(); text.Append('’'); break;
+                        case "ldblquote": Flush(); text.Append('“'); break;
+                        case "rdblquote": Flush(); text.Append('”'); break;
                     }
                     break;
             }
         }
+        Flush();
         return text.ToString();
     }
 

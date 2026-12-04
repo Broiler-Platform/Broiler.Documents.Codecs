@@ -33,7 +33,8 @@ namespace Broiler.Documents.Pdf.Text;
 internal sealed class PdfContentInterpreter(
     PdfObjectStore store,
     DocumentConversionContextBuilder? resources = null,
-    PdfOptionalContent? optionalContent = null)
+    PdfOptionalContent? optionalContent = null,
+    bool includeInvisibleText = true)
 {
     /// <summary>
     /// How thin an axis-aligned shape has to be, in points, before it reads as a
@@ -87,6 +88,8 @@ internal sealed class PdfContentInterpreter(
     private readonly HashSet<PdfDictionary> _activeForms = [];
 
     private readonly Stack<GraphicsState> _stack = new();
+    private int _graphicsStackBase;
+    private int _markedContentBase;
     private GraphicsState _state = GraphicsState.Initial;
     private readonly DocumentConversionContextBuilder? _resources = resources;
     private readonly List<PdfPaintedPicture> _pictures = [];
@@ -118,7 +121,9 @@ internal sealed class PdfContentInterpreter(
     private bool _marksTruncated;
     private PdfMatrix _textMatrix = PdfMatrix.Identity;
     private PdfMatrix _lineMatrix = PdfMatrix.Identity;
-    private string? _pendingActualText;
+    private string? _actualText;
+    private int _actualTextDepth;
+    private bool _actualTextEmitted;
 
     /// <summary>The value of <see cref="_hiddenDepth"/> when nothing is hidden.</summary>
     private const int NotHidden = -1;
@@ -220,6 +225,8 @@ internal sealed class PdfContentInterpreter(
     private bool _runTurned;
     private int _runOrder;
     private bool _runOpen;
+    private string? _runLinkHref;
+    private IReadOnlyList<PdfLinkRegion> _links = [];
 
     /// <summary>
     /// The pictures this page drew that decoded to pixels the model can take,
@@ -249,9 +256,10 @@ internal sealed class PdfContentInterpreter(
     /// back measured there, and a page turned to landscape reads across rather
     /// than up (<see cref="PdfPage.Display"/>).
     /// </remarks>
-    public IReadOnlyList<PdfTextFragment> Run(PdfPage page)
+    public IReadOnlyList<PdfTextFragment> Run(PdfPage page, IReadOnlyList<PdfLinkRegion> links)
     {
         ArgumentNullException.ThrowIfNull(page);
+        _links = links;
         _fragments.Clear();
         _pictures.Clear();
         _paintedPaths.Clear();
@@ -260,14 +268,16 @@ internal sealed class PdfContentInterpreter(
         _paintOrder = 0;
         _state = GraphicsState.Initial.WithMatrix(page.Display);
         _stack.Clear();
+        _graphicsStackBase = 0;
+        _markedContentBase = 0;
         ResetPath();
 
-        // A page's marked content cannot span pages, so an unbalanced BDC on one
-        // must not leave the next hidden.
+        // An unbalanced sequence on one page must leave no state for the next.
         _markedContentDepth = 0;
         _hiddenDepth = NotHidden;
         _mcidStack.Clear();
         _artifactStack.Clear();
+        ClearActualText();
 
         byte[]? content = ReadPageContent(page);
         if (content is null || content.Length == 0)
@@ -322,7 +332,7 @@ internal sealed class PdfContentInterpreter(
 
     private void Execute(byte[] content, PdfDictionary? resources, int depth)
     {
-        var lexer = new PdfLexer(content, _store.Budget.Limits);
+        var lexer = new PdfLexer(content, _store.Budget);
         var operands = new List<PdfObject>();
         var parser = new PdfObjectParser(lexer, _store.Budget);
 
@@ -348,11 +358,12 @@ internal sealed class PdfContentInterpreter(
             {
                 // Graphics state.
                 case "q":
-                    if (_stack.Count < _store.Budget.Limits.MaxNestingDepth)
-                        _stack.Push(_state);
+                    if (_stack.Count >= _store.Budget.Limits.MaxNestingDepth)
+                        throw PdfWorkBudget.Exceeded(nameof(PdfLimits.MaxNestingDepth), _store.Budget.Limits.MaxNestingDepth);
+                    _stack.Push(_state);
                     break;
                 case "Q":
-                    if (_stack.Count > 0)
+                    if (_stack.Count > _graphicsStackBase)
                         _state = _stack.Pop();
                     break;
                 case "cm":
@@ -498,9 +509,11 @@ internal sealed class PdfContentInterpreter(
                     // Flush first: the run inside the marked-content sequence is
                     // what ActualText replaces, and clearing it before the flush
                     // would emit the glyphs the tag was there to override.
-                    FlushRun();
-                    _pendingActualText = null;
-                    EndMarkedContent();
+                    if (_markedContentDepth > _markedContentBase)
+                    {
+                        FlushRun();
+                        EndMarkedContent();
+                    }
                     break;
 
                 // External objects.
@@ -660,14 +673,12 @@ internal sealed class PdfContentInterpreter(
         if (_state.FontSize == 0)
             return;
 
-        foreach (PdfGlyph glyph in font.Decode(bytes))
+        foreach (PdfGlyph glyph in font.Decode(bytes, _store.Budget))
         {
-            _store.Budget.ThrowIfCancelled();
-
             double advance = ((glyph.Width * _state.FontSize) + _state.CharSpacing +
                               (glyph.IsSpace ? _state.WordSpacing : 0)) * _state.HorizontalScale;
 
-            if (!glyph.IsMapped && glyph.Text.Length == 0)
+            if (_actualText is null && !glyph.IsMapped && glyph.Text.Length == 0)
             {
                 // An unmappable code still occupies space. Advancing without
                 // emitting text keeps the following runs correctly positioned.
@@ -676,10 +687,9 @@ internal sealed class PdfContentInterpreter(
                 continue;
             }
 
-            // Every mapping - ToUnicode, a glyph name, a font program's map -
-            // arrives here, and a ligature is how the page drew its letters,
-            // not what they are.
-            AppendGlyph(PdfLigatures.Expand(glyph.Text), advance);
+            // A replacement uses the glyphs' placement. Only the text that can
+            // be extracted is passed on to the run's character budget.
+            AppendGlyph(_actualText is null ? PdfLigatures.Expand(glyph.Text) : string.Empty, advance);
         }
     }
 
@@ -690,10 +700,29 @@ internal sealed class PdfContentInterpreter(
         PdfTextFrame frame = turned ? PdfTextFrame.Of(combined) : PdfTextFrame.Upright;
         (double x, double y) = CurrentPen();
         double effectiveSize = EffectiveFontSize();
+        string? linkHref = null;
+        if (_links.Count != 0 && _actualText is null && double.IsFinite(advance))
+        {
+            double across = _state.Rise + (turned ? Math.Abs(_state.FontSize) * PdfTextFragment.TurnedLinkCenter : 0);
+            (double centerX, double centerY) = combined.Transform(advance * 0.5, across);
+            foreach (PdfLinkRegion region in _links)
+            {
+                _store.Budget.ChargeWork(1);
+                if (!region.Contains(centerX, centerY))
+                    continue;
+                linkHref = region.Href;
+                break;
+            }
+        }
 
-        // A run reads one way. A matrix changed under it mid-string - a `cm`
-        // between two shows - that turns it ends it, wherever the pen is.
-        if (_runOpen && (turned != _runTurned || (turned && frame.Settled != _runFrame.Settled)))
+        // A fragment records one style and visibility state, even when adjacent
+        // text shows share their baseline and pen position.
+        if (_runOpen &&
+            (turned != _runTurned || (turned && frame.Settled != _runFrame.Settled) ||
+             _state.Font != _runState.Font || effectiveSize != _runFontSize ||
+             !_state.Color.Equals(_runState.Color) || _state.RenderMode != _runState.RenderMode ||
+             !string.Equals(linkHref, _runLinkHref, StringComparison.Ordinal) ||
+             (!turned && (_state.ClipLeft != _runState.ClipLeft || _state.ClipRight != _runState.ClipRight))))
             FlushRun();
 
         if (_runOpen && !ContinuesRun(_runFrame.Along(x, y), _runFrame.Across(x, y)))
@@ -712,6 +741,7 @@ internal sealed class PdfContentInterpreter(
             _runMcid = Mcid;
             _runArtifact = IsArtifact;
             _runTurned = turned;
+            _runLinkHref = linkHref;
 
             // A run takes its place in the paint order where its first glyph
             // lands. Anything painted before that is under all of it.
@@ -779,7 +809,8 @@ internal sealed class PdfContentInterpreter(
             return;
 
         _runOpen = false;
-        string text = _pendingActualText ?? _runText.ToString();
+        string? actualText = _actualText;
+        string text = actualText ?? _runText.ToString();
         _runText.Clear();
 
         if (text.Length == 0)
@@ -791,6 +822,20 @@ internal sealed class PdfContentInterpreter(
         // visible content after the layer depends on.
         if (Hidden)
             return;
+
+        bool invisible = _runState.RenderMode is 3 or 7;
+        if (actualText is not null)
+        {
+            if (_actualTextEmitted || (invisible && !includeInvisibleText))
+            {
+                if (invisible)
+                    NoteInvisibleText(extracted: false);
+                return;
+            }
+
+            _store.Budget.ChargeCharacters(actualText.Length);
+            _actualTextEmitted = true;
+        }
 
         _fragments.Add(new PdfTextFragment(
             text,
@@ -813,18 +858,23 @@ internal sealed class PdfContentInterpreter(
             // nothing about one running any other way.
             _runFrame == PdfTextFrame.Upright ? _runState.ClipLeft : double.NegativeInfinity,
             _runFrame == PdfTextFrame.Upright ? _runState.ClipRight : double.PositiveInfinity,
-            _runFrame));
+            _runFrame,
+            _runLinkHref,
+            actualText is not null));
 
         // Reported per run rather than once per document: the sink keeps a single
         // entry either way, and letting it count tells a reader whether one
         // watermark was invisible or the whole page was.
-        if (_runState.RenderMode is 3 or 7)
-        {
-            _store.Diagnostics.Skipped(
-                PdfDiagnosticCodes.TextVisibilityUncertain,
-                "The page draws text in an invisible or clipping-only rendering mode. It was extracted, because this release makes no claim about what a reader displays.");
-        }
+        if (invisible)
+            NoteInvisibleText(extracted: true);
     }
+
+    private void NoteInvisibleText(bool extracted) =>
+        _store.Diagnostics.Skipped(
+            PdfDiagnosticCodes.TextVisibilityUncertain,
+            extracted
+                ? "The page draws text in an invisible or clipping-only rendering mode. It was extracted, because this release makes no claim about what a reader displays."
+                : "The page draws text in an invisible or clipping-only rendering mode. The run contributed no separate text fragment.");
 
     // ---- marked content, XObjects and inline images ---------------------------
 
@@ -892,10 +942,13 @@ internal sealed class PdfContentInterpreter(
             }
         }
 
-        if (_store.Resolve(dictionary["ActualText"]) is PdfString actual)
+        // The outer replacement covers the entire sequence, including any
+        // nested marked content. The first eligible run supplies its placement.
+        if (_actualText is null && _store.Resolve(dictionary["ActualText"]) is PdfString actual)
         {
             FlushRun();
-            _pendingActualText = DecodeTextString(actual.Bytes);
+            _actualText = DecodeTextString(actual.Bytes);
+            _actualTextDepth = _markedContentDepth;
         }
     }
 
@@ -934,6 +987,9 @@ internal sealed class PdfContentInterpreter(
         if (_hiddenDepth == _markedContentDepth)
             _hiddenDepth = NotHidden;
 
+        if (_actualTextDepth == _markedContentDepth)
+            ClearActualText();
+
         // An unbalanced EMC is a malformed stream, not a licence to go negative
         // and let a later EMC re-open a layer that was never entered.
         if (_markedContentDepth > 0)
@@ -948,21 +1004,14 @@ internal sealed class PdfContentInterpreter(
             _artifactStack.RemoveAt(_artifactStack.Count - 1);
     }
 
-    private static string DecodeTextString(byte[] bytes)
+    private void ClearActualText()
     {
-        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
-        {
-            var builder = new StringBuilder();
-            for (int i = 2; i + 1 < bytes.Length; i += 2)
-                builder.Append((char)((bytes[i] << 8) | bytes[i + 1]));
-            return builder.ToString();
-        }
-
-        var latin = new StringBuilder(bytes.Length);
-        foreach (byte b in bytes)
-            latin.Append(PdfDocEncoding.ToChar(b));
-        return latin.ToString();
+        _actualText = null;
+        _actualTextDepth = 0;
+        _actualTextEmitted = false;
     }
+
+    private static string DecodeTextString(byte[] bytes) => PdfTextString.Decode(bytes);
 
     private void InvokeXObject(List<PdfObject> operands, PdfDictionary? resources, int depth)
     {
@@ -1034,20 +1083,43 @@ internal sealed class PdfContentInterpreter(
             GraphicsState saved = _state;
             PdfMatrix savedText = _textMatrix;
             PdfMatrix savedLine = _lineMatrix;
+            int savedGraphicsBase = _graphicsStackBase;
+            int savedMarkedBase = _markedContentBase;
+            int savedHiddenDepth = _hiddenDepth;
+            bool inheritedActualText = _actualText is not null;
+            _graphicsStackBase = _stack.Count;
+            _markedContentBase = _markedContentDepth;
 
-            if (_store.Resolve(stream.Dictionary["Matrix"]) is PdfArray matrixArray && TryMatrix(matrixArray, out PdfMatrix formMatrix))
-                _state = _state.WithMatrix(formMatrix.Concat(_state.Matrix));
+            try
+            {
+                if (_store.Resolve(stream.Dictionary["Matrix"]) is PdfArray matrixArray &&
+                    TryMatrix(matrixArray, out PdfMatrix formMatrix))
+                    _state = _state.WithMatrix(formMatrix.Concat(_state.Matrix));
 
-            // A form's /BBox clips what it draws (§8.10.1), as a W n would.
-            ClipToFormBox(stream.Dictionary);
+                // A form's /BBox clips what it draws (§8.10.1), as a W n would.
+                ClipToFormBox(stream.Dictionary);
 
-            PdfDictionary? formResources = _store.Resolve(stream.Dictionary["Resources"]) as PdfDictionary ?? resources;
-            Execute(content, formResources, depth + 1);
-            FlushRun();
-
-            _state = saved;
-            _textMatrix = savedText;
-            _lineMatrix = savedLine;
+                PdfDictionary? formResources = _store.Resolve(stream.Dictionary["Resources"]) as PdfDictionary ?? resources;
+                Execute(content, formResources, depth + 1);
+                FlushRun();
+            }
+            finally
+            {
+                while (_stack.Count > _graphicsStackBase)
+                    _stack.Pop();
+                int localMarkedLevels = _markedContentDepth - _markedContentBase;
+                _mcidStack.RemoveRange(_markedContentBase, localMarkedLevels);
+                _artifactStack.RemoveRange(_markedContentBase, localMarkedLevels);
+                _markedContentDepth = _markedContentBase;
+                _graphicsStackBase = savedGraphicsBase;
+                _markedContentBase = savedMarkedBase;
+                _hiddenDepth = savedHiddenDepth;
+                if (!inheritedActualText)
+                    ClearActualText();
+                _state = saved;
+                _textMatrix = savedText;
+                _lineMatrix = savedLine;
+            }
         }
         finally
         {
@@ -1086,50 +1158,35 @@ internal sealed class PdfContentInterpreter(
     }
 
     /// <summary>
-    /// Consumes an inline image. The scan for <c>EI</c> is bounded by the content
-    /// stream itself and requires the keyword to be delimited, so image data that
-    /// happens to contain the bytes "EI" cannot end the image early — and a
-    /// truncated image cannot loop.
+    /// Consumes an inline image using a sample or filter boundary when known.
     /// </summary>
     private void SkipInlineImage(PdfLexer lexer)
     {
-        byte[] data = lexer.Data;
-        int parametersStart = lexer.Position;
-        int position = parametersStart;
-        int parametersEnd = lexer.End;
-
-        // Skip the parameter dictionary up to ID, remembering where it ended so
-        // the image can be described from its own declaration.
-        while (position < lexer.End)
+        if (!TryReadInlineImageParameters(lexer, out PdfDictionary parameters))
         {
-            if (data[position] == (byte)'I' && position + 1 < lexer.End && data[position + 1] == (byte)'D')
-            {
-                parametersEnd = position;
-                position += 2;
-                break;
-            }
-
-            position++;
+            lexer.Position = lexer.End;
+            return;
         }
 
         // Exactly one whitespace byte separates ID from the samples.
-        if (position < lexer.End && PdfLexer.IsWhitespace(data[position]))
-            position++;
+        int samples = lexer.Position;
+        if (samples < lexer.End && PdfLexer.IsWhitespace(lexer.Data[samples]))
+            samples++;
 
-        while (position + 1 < lexer.End)
+        int? boundary = InlineImageSampleEnd(lexer, parameters, samples);
+        if (boundary is int end)
         {
-            if (data[position] == (byte)'E' && data[position + 1] == (byte)'I' &&
-                (position == 0 || PdfLexer.IsWhitespace(data[position - 1])) &&
-                (position + 2 >= lexer.End || !PdfLexer.IsRegular(data[position + 2])))
-            {
-                position += 2;
-                break;
-            }
-
-            position++;
+            lexer.Position = end;
+            lexer.SkipWhitespace();
+            if (lexer.Position > end && InlineEndAt(lexer, lexer.Position))
+                lexer.Position += 2;
+            else
+                lexer.Position = FindInlineEnd(lexer, samples);
         }
-
-        lexer.Position = Math.Min(position, lexer.End);
+        else
+        {
+            lexer.Position = FindInlineEnd(lexer, samples);
+        }
 
         // The samples are consumed either way — the scan is what keeps the lexer
         // on an operator boundary — but an image in a layer outside the
@@ -1137,9 +1194,71 @@ internal sealed class PdfContentInterpreter(
         if (!Hidden)
         {
             NotePlacementMark();
-            NoteInlineImage(data, parametersStart, parametersEnd);
+            NoteInlineImage(parameters);
         }
     }
+
+    private int? InlineImageSampleEnd(PdfLexer lexer, PdfDictionary parameters, int start)
+    {
+        PdfObject? filter = parameters["F"] ?? parameters["Filter"];
+        if (filter is PdfArray { Count: > 0 } chain)
+            filter = chain[0];
+        if (filter is PdfName { Value: "ASCIIHexDecode" or "AHx" or "ASCII85Decode" or "A85" } ascii)
+        {
+            bool hex = ascii.Value is "ASCIIHexDecode" or "AHx";
+            for (int position = start; position < lexer.End; position++)
+            {
+                ChargeInlineScan(position - start);
+                if (lexer.Data[position] == (byte)'>' &&
+                    (hex || (position > start && lexer.Data[position - 1] == (byte)'~')))
+                    return position + 1;
+            }
+            return null;
+        }
+
+        if (filter is not null and not (PdfNull or PdfArray { Count: 0 }))
+            return null;
+
+        int width = Integer(parameters, "W", "Width");
+        int height = Integer(parameters, "H", "Height");
+        bool mask = (parameters["IM"] ?? parameters["ImageMask"]) is PdfBoolean { Value: true };
+        int depth = mask ? 1 : Integer(parameters, "BPC", "BitsPerComponent");
+        string color = DescribeColorSpace(parameters["CS"] ?? parameters["ColorSpace"], null, inline: true);
+        int components = mask ? 1 : color switch
+        {
+            "DeviceGray" or "Indexed" => 1,
+            "DeviceRGB" => 3,
+            "DeviceCMYK" => 4,
+            _ => 0,
+        };
+        if (width <= 0 || height <= 0 || depth is not (1 or 2 or 4 or 8 or 16) || components == 0)
+            return null;
+
+        long rowBytes = (((long)width * depth * components) + 7) / 8;
+        return rowBytes <= (lexer.End - start) / height ? start + ((int)rowBytes * height) : null;
+    }
+
+    private int FindInlineEnd(PdfLexer lexer, int start)
+    {
+        for (int position = start; position < lexer.End - 1; position++)
+        {
+            ChargeInlineScan(position - start);
+            if (PdfLexer.IsWhitespace(lexer.Data[position - 1]) && InlineEndAt(lexer, position))
+                return position + 2;
+        }
+        return lexer.End;
+    }
+
+    private void ChargeInlineScan(int offset)
+    {
+        if ((offset & 4095) == 0)
+            _store.Budget.ThrowIfCancelled();
+        _store.Budget.ChargeWork(1);
+    }
+
+    private static bool InlineEndAt(PdfLexer lexer, int position) =>
+        position < lexer.End - 1 && lexer.Data[position] == (byte)'E' && lexer.Data[position + 1] == (byte)'I' &&
+        (position + 2 == lexer.End || !PdfLexer.IsRegular(lexer.Data[position + 2]));
 
     // ---- diagnostics ----------------------------------------------------------
 
@@ -1279,9 +1398,8 @@ internal sealed class PdfContentInterpreter(
         {
             // Describing a construct that is being skipped must not be able to
             // fail the document — the same rule the inline-image parameter read
-            // follows. A charge that lands past a limit ends this image's
-            // description and nothing else; the next charge for work the
-            // document actually needs raises it again.
+            // follows. An unsuccessful decoded-byte reservation leaves the
+            // remaining allowance available to later content.
             return null;
         }
     }
@@ -1290,13 +1408,12 @@ internal sealed class PdfContentInterpreter(
     /// Records a skipped inline image, described from the abbreviated parameter
     /// dictionary the <c>ID</c> scan already delimited.
     /// </summary>
-    private void NoteInlineImage(byte[] data, int start, int end)
+    private void NoteInlineImage(PdfDictionary parameters)
     {
         // An inline image's samples sit in the content stream rather than in a
         // stream object, so there is nothing for the filter pipeline to decode
         // here. It is reported from its declaration whether a decoder is
         // composed or not.
-        PdfDictionary parameters = ReadInlineImageParameters(data, start, end);
         PdfObject? filter = parameters["F"] ?? parameters["Filter"];
 
         _store.Features.NoteImage(
@@ -1461,38 +1578,25 @@ internal sealed class PdfContentInterpreter(
     // ---- describing what was skipped ------------------------------------------
 
     /// <summary>
-    /// Parses the abbreviated key/value pairs between <c>BI</c> and <c>ID</c>.
-    /// The range is the one the <c>ID</c> scan already bounded, so this reads
-    /// parameters and can never wander into sample data.
+    /// Parses the abbreviated key/value pairs up to the <c>ID</c> operator.
     /// </summary>
-    private PdfDictionary ReadInlineImageParameters(byte[] data, int start, int end)
+    private bool TryReadInlineImageParameters(PdfLexer lexer, out PdfDictionary parameters)
     {
-        var parameters = new PdfDictionary();
-        if (end <= start)
-            return parameters;
-
-        try
+        parameters = new PdfDictionary();
+        var parser = new PdfObjectParser(lexer, _store.Budget);
+        for (int count = 0; count <= MaxInlineImageParameters; count++)
         {
-            var lexer = new PdfLexer(data, _store.Budget.Limits, start, end);
-            var parser = new PdfObjectParser(lexer, _store.Budget);
-
-            while (parameters.Count < MaxInlineImageParameters)
-            {
-                // End of the range, or anything that is not a key, ends the read.
-                if (parser.ParseObject() is not PdfName key)
-                    break;
-
-                parameters[key.Value] = parser.ParseObject();
-            }
+            PdfToken key = lexer.ReadToken();
+            if (key is { Type: PdfTokenType.Keyword, Text: "ID" })
+                return true;
+            if (key.Type != PdfTokenType.Name || count == MaxInlineImageParameters)
+                return false;
+            parameters[key.Text] = parser.ParseObject();
+            if (parser.LastObjectWasMalformed)
+                return false;
+            parser.Rewind();
         }
-        catch (PdfLimitExceededException)
-        {
-            // Describing a construct that is being skipped must not be able to
-            // fail the document. Whatever was parsed before the budget bound is
-            // still worth reporting; the next real charge will raise this again.
-        }
-
-        return parameters;
+        return false;
     }
 
     /// <summary>
@@ -1512,29 +1616,11 @@ internal sealed class PdfContentInterpreter(
     }
 
     /// <summary>The filter chain as canonical names, in the order it is applied.</summary>
-    private List<string> FilterNames(PdfObject? filter)
-    {
-        var names = new List<string>(2);
+    private List<string> FilterNames(PdfObject? filter) =>
+        PdfFilterPipeline.ReadFilterNames(filter, _store.Resolve);
 
-        switch (_store.Resolve(filter))
-        {
-            case PdfName single:
-                names.Add(PdfFilterNames.Canonicalize(single.Value));
-                break;
-            case PdfArray array:
-                foreach (PdfObject entry in array)
-                {
-                    if (_store.Resolve(entry) is PdfName name)
-                        names.Add(PdfFilterNames.Canonicalize(name.Value));
-                }
-
-                break;
-        }
-
-        return names;
-    }
-
-    private string DescribeFilters(PdfObject? filter) => string.Join("+", FilterNames(filter));
+    private string DescribeFilters(PdfObject? filter) =>
+        PdfFilterPipeline.DescribeFilters(filter, _store.Resolve);
 
     /// <summary>
     /// The colour space as its family name only: a named space by name, an array
@@ -2060,6 +2146,13 @@ internal sealed class PdfContentInterpreter(
 
         long rgbaBytes = pixels * BPixelBuffer.BytesPerPixel;
 
+        (double left, double top, double width, double height) = PlacementOf(_state.Matrix);
+        if (width <= 0 || height <= 0)
+        {
+            NotProjected("a placement matrix with no extent");
+            return;
+        }
+
         // Projecting is charged like the decode that fed it, and for the same
         // reason: the pixels are four bytes each however few bytes the samples
         // packed them into, and a one-bit page-sized scan expands thirty-two
@@ -2083,13 +2176,6 @@ internal sealed class PdfContentInterpreter(
         if (rgba is null)
         {
             NotProjected(refusal!);
-            return;
-        }
-
-        (double left, double top, double width, double height) = PlacementOf(_state.Matrix);
-        if (width <= 0 || height <= 0)
-        {
-            NotProjected("a placement matrix with no extent");
             return;
         }
 
@@ -2753,13 +2839,7 @@ internal sealed class PdfContentInterpreter(
                 return ((data[at] << 8) | data[at + 1]) / 65535d;
             }
 
-            if (bits == 8)
-                return data[row + x] / 255d;
-
-            int perByte = 8 / bits;
-            byte packed = data[row + (x / perByte)];
-            int shift = 8 - bits - (x % perByte * bits);
-            return ((packed >> shift) & ((1 << bits) - 1)) / (double)((1 << bits) - 1);
+            return PdfImageSamples.ReadPackedSample(data.AsSpan((int)row), x, bits) / (double)((1 << bits) - 1);
         }
     }
 

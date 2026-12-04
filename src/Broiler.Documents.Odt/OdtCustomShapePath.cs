@@ -178,6 +178,7 @@ internal static class OdtCustomShapePath
         private readonly double?[] _values;
         private readonly bool[] _evaluating;
         private readonly double _left, _top, _width, _height;
+        private bool _expressionDepthExceeded;
 
         public Evaluator(XElement geometry, double left, double top, double width, double height)
         {
@@ -196,7 +197,7 @@ internal static class OdtCustomShapePath
         public bool TryParameter(string token, out double value)
         {
             value = Parameter(token, 0);
-            return double.IsFinite(value);
+            return !_expressionDepthExceeded && double.IsFinite(value);
         }
 
         private double Parameter(string token, int depth)
@@ -245,49 +246,57 @@ internal static class OdtCustomShapePath
 
             public double Parse()
             {
-                double value = Sum();
+                double value = Sum(depth);
                 SkipSpace();
                 return _position == text.Length ? value : double.NaN;
             }
 
-            private double Sum()
+            private double Sum(int nesting)
             {
-                double value = Product();
+                double value = Product(nesting);
                 while (true)
                 {
                     SkipSpace();
-                    if (Take('+')) value += Product();
-                    else if (Take('-')) value -= Product();
+                    if (Take('+')) value += Product(nesting);
+                    else if (Take('-')) value -= Product(nesting);
                     else return value;
                 }
             }
 
-            private double Product()
+            private double Product(int nesting)
             {
-                double value = Unary();
+                double value = Unary(nesting);
                 while (true)
                 {
                     SkipSpace();
-                    if (Take('*')) value *= Unary();
-                    else if (Take('/')) value /= Unary();
+                    if (Take('*')) value *= Unary(nesting);
+                    else if (Take('/')) value /= Unary(nesting);
                     else return value;
                 }
             }
 
-            private double Unary()
+            private double Unary(int nesting)
             {
-                SkipSpace();
-                if (Take('-')) return -Unary();
-                if (Take('+')) return Unary();
-                return Primary();
+                bool negative = false;
+                while (true)
+                {
+                    SkipSpace();
+                    if (Take('-'))
+                        negative = !negative;
+                    else if (!Take('+'))
+                        break;
+                }
+
+                double value = Primary(nesting);
+                return negative ? -value : value;
             }
 
-            private double Primary()
+            private double Primary(int nesting)
             {
                 SkipSpace();
                 if (Take('('))
                 {
-                    double inner = Sum();
+                    double inner = NestedSum(nesting);
                     SkipSpace();
                     return Take(')') ? inner : double.NaN;
                 }
@@ -305,17 +314,26 @@ internal static class OdtCustomShapePath
                 SkipSpace();
                 if (char.IsLetter(word[0]) && Take('('))
                 {
-                    var arguments = new List<double> { Sum() };
+                    var arguments = new List<double> { NestedSum(nesting) };
                     SkipSpace();
                     while (Take(','))
                     {
-                        arguments.Add(Sum());
+                        arguments.Add(NestedSum(nesting));
                         SkipSpace();
                     }
                     return Take(')') ? Call(word, arguments) : double.NaN;
                 }
 
-                return owner.Parameter(word, depth);
+                return owner.Parameter(word, nesting);
+            }
+
+            private double NestedSum(int nesting)
+            {
+                if (nesting < MaxDepth)
+                    return Sum(nesting + 1);
+
+                owner._expressionDepthExceeded = true;
+                return double.NaN;
             }
 
             private static double Call(string name, List<double> a) => (name, a.Count) switch

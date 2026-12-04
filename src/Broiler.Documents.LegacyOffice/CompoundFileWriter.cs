@@ -11,12 +11,12 @@ namespace Broiler.Documents.LegacyOffice;
 // MS-CFB version 3. Directory and allocation order are fixed by the root stream names.
 internal static class CompoundFileWriter
 {
-    private const int Sector = 512;
-    private const int MiniSector = 64;
-    private const int Free = -1;
-    private const int End = -2;
-    private const int Fat = -3;
-    private const int Difat = -4;
+    private const int Sector = CompoundFile.Version3SectorSize;
+    private const int MiniSector = CompoundFile.MiniSectorSize;
+    private const int Free = CompoundFile.FreeSector;
+    private const int End = CompoundFile.EndOfChain;
+    private const int Fat = CompoundFile.FatSector;
+    private const int Difat = CompoundFile.DifatSector;
     internal const int MaxBytes = 64 * 1024 * 1024;
 
     internal static byte[] Build(CancellationToken token, params (string Name, byte[] Bytes)[] streams)
@@ -104,16 +104,16 @@ internal static class CompoundFileWriter
         for (int level = entries.Length - 1; level >= 0; level = level / 2 - 1)
             redLevel++;
         int rootChild = BuildTree(0, entries.Length - 1, 0);
-        DirectoryEntry(file.AsSpan(Offset(directory), 128), "Root Entry", 5, true, Free, Free, rootChild,
+        DirectoryEntry(file.AsSpan(Offset(directory), CompoundFile.DirectoryEntrySize), "Root Entry", CompoundFile.RootEntry, true, Free, Free, rootChild,
             miniStreamCount == 0 ? End : miniStream, miniCount * MiniSector);
         for (int i = 0; i < entries.Length; i++)
         {
             Entry entry = entries[i];
-            DirectoryEntry(file.AsSpan(Offset(directory) + 128 * (i + 1), 128), entry.Name, 2, entry.Black,
+            DirectoryEntry(file.AsSpan(Offset(directory) + CompoundFile.DirectoryEntrySize * (i + 1), CompoundFile.DirectoryEntrySize), entry.Name, CompoundFile.StreamEntry, entry.Black,
                 entry.Left, entry.Right, Free, entry.Start, entry.Bytes.Length);
         }
 
-        new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }.CopyTo(file, 0);
+        CompoundFile.SignatureBytes.CopyTo(file);
         Put16(file, 24, 0x3e);
         Put16(file, 26, 3);
         Put16(file, 28, 0xfffe);
@@ -121,14 +121,14 @@ internal static class CompoundFileWriter
         Put16(file, 32, 6);
         Put32(file, 44, fatCount);
         Put32(file, 48, directory);
-        Put32(file, 56, 4096);
+        Put32(file, 56, CompoundFile.MiniStreamCutoff);
         Put32(file, 60, miniFatCount == 0 ? End : miniFat);
         Put32(file, 64, miniFatCount);
         Put32(file, 68, difatCount == 0 ? End : fatCount);
         Put32(file, 72, difatCount);
-        for (int i = 0; i < 109; i++)
+        for (int i = 0; i < CompoundFile.HeaderFatSlots; i++)
             Put32(file, 76 + 4 * i, i < fatCount ? i : Free);
-        int index = 109;
+        int index = CompoundFile.HeaderFatSlots;
         for (int i = 0; i < difatCount; i++)
         {
             int at = Offset(fatCount + i);
@@ -188,7 +188,7 @@ internal static class CompoundFileWriter
     {
         internal string Name { get; } = name;
         internal byte[] Bytes { get; } = bytes;
-        internal bool IsMini => Bytes.Length < 4096;
+        internal bool IsMini => Bytes.Length < CompoundFile.MiniStreamCutoff;
         internal bool Black;
         internal int Left;
         internal int Right;

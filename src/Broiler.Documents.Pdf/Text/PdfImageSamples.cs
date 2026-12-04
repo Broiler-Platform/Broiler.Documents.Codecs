@@ -107,7 +107,7 @@ internal readonly record struct PdfSampleFormat(
     /// simply a pixel count times a component count.
     /// </summary>
     public long ExpectedBytes =>
-        (((long)Width * Components * BitsPerComponent) + 7) / 8 * Height;
+        PdfImageSamples.SampleBytes(Width, Height, Components, BitsPerComponent);
 
     /// <summary>The bytes the projected pixels will occupy.</summary>
     public long RgbaBytes => (long)Width * Height * BPixelBuffer.BytesPerPixel;
@@ -257,6 +257,26 @@ internal static class PdfImageSamples
         value >= colourKey[component * 2] && value <= colourKey[(component * 2) + 1];
 
     /// <summary>
+    /// Total packed sample bytes for <paramref name="height"/> byte-aligned rows.
+    /// </summary>
+    public static long SampleBytes(long width, long height, long components, long bits) =>
+        (((width * components * bits) + 7) / 8) * height;
+
+    /// <summary>
+    /// Reads the <paramref name="index"/>th MSB-first packed sample (1, 2, 4, or 8 bits)
+    /// from <paramref name="row"/>.
+    /// </summary>
+    public static int ReadPackedSample(ReadOnlySpan<byte> row, int index, int bits)
+    {
+        if (bits == 8)
+            return row[index];
+
+        int bitOffset = index * bits;
+        int shift = 8 - bits - (bitOffset & 7);
+        return (row[bitOffset >> 3] >> shift) & ((1 << bits) - 1);
+    }
+
+    /// <summary>
     /// The <paramref name="x"/>th single-component sample in a row, at 1, 2, 4,
     /// or 8 bits, most significant bit first.
     /// </summary>
@@ -265,10 +285,9 @@ internal static class PdfImageSamples
         if (bits == 8)
             return samples[row + x];
 
-        int perByte = 8 / bits;
-        byte packed = samples[row + (x / perByte)];
-        int shift = 8 - bits - (x % perByte * bits);
-        return (packed >> shift) & ((1 << bits) - 1);
+        int bitOffset = x * bits;
+        int shift = 8 - bits - (bitOffset & 7);
+        return (samples[row + (bitOffset >> 3)] >> shift) & ((1 << bits) - 1);
     }
 
     /// <summary>

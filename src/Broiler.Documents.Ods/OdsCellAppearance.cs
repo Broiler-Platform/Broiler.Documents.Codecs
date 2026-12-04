@@ -93,17 +93,8 @@ internal readonly record struct OdsCellAppearance(BColor Fill, CellBorders Borde
         return text.HasAttributes ? text : null;
     }
 
-    private static TableBorder ReadBorder(string? value)
-    {
-        string[] parts = value?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? [];
-        if (parts.Length != 3 || !OdsReader.TryParseLength(parts[0], out double width) ||
-            !double.IsFinite(width) || width <= 0 ||
-            !Enum.TryParse(parts[1], ignoreCase: true, out TableBorderStyle style) || !Enum.IsDefined(style))
-            return default;
-
-        BColor color = ReadColor(parts[2]);
-        return color.A == 0 ? default : new TableBorder(color, width, style);
-    }
+    private static TableBorder ReadBorder(string? value) =>
+        Broiler.Documents.Packaging.OdfUnits.ReadBorderShorthand(value, default);
 
     private static XAttribute? WriteBorder(string side, TableBorder border) =>
         border.IsVisible && double.IsFinite(border.Width)
@@ -112,10 +103,8 @@ internal readonly record struct OdsCellAppearance(BColor Fill, CellBorders Borde
             : null;
 
     private static string Points(double value) => string.Create(CultureInfo.InvariantCulture, $"{value:0.########}pt");
-    private static string Color(BColor color) => string.Create(CultureInfo.InvariantCulture, $"#{color.R:X2}{color.G:X2}{color.B:X2}");
+    private static string Color(BColor color) => Broiler.Documents.Packaging.OdfUnits.FormatColor(color, uppercase: true);
 
     private static BColor ReadColor(string? color) =>
-        color is { Length: 7 } && color[0] == '#' &&
-        uint.TryParse(color.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb)
-            ? BColor.FromArgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb) : default;
+        Broiler.Documents.Packaging.OdfUnits.TryParseColor(color, out BColor parsed) ? parsed : default;
 }

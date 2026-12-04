@@ -1,4 +1,5 @@
 using System;
+using Broiler.Documents.Resources;
 
 namespace Broiler.Documents.Odt;
 
@@ -7,21 +8,10 @@ internal static class OdtImageFormats
 {
     /// <summary>
     /// Normalizes a media type the manifest declares, or null when this codec
-    /// does not carry that format. The manifest is a declaration, not evidence,
-    /// so it only ever narrows to the list already supported.
+    /// does not carry that format.
     /// </summary>
     public static string? ContentTypeForMediaType(string? mediaType) =>
-        mediaType?.Trim().ToLowerInvariant() switch
-        {
-            "image/png" => "image/png",
-            "image/jpeg" or "image/jpg" or "image/pjpeg" => "image/jpeg",
-            "image/gif" => "image/gif",
-            "image/bmp" or "image/x-ms-bmp" => "image/bmp",
-            "image/tiff" => "image/tiff",
-            "image/webp" => "image/webp",
-            "image/x-icon" or "image/vnd.microsoft.icon" => "image/x-icon",
-            _ => null,
-        };
+        DocumentImageFormats.NormalizeMediaType(mediaType);
 
     /// <summary>
     /// The size, in points, a JPEG (JFIF <c>APP0</c> density) or PNG
@@ -62,10 +52,10 @@ internal static class OdtImageFormats
         else if (data.Length > 24 && data[..8].SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }))
         {
             int at = 8;
-            while (at + 12 <= data.Length)
+            while (data.Length - at >= 12)
             {
                 int length = (data[at] << 24) | (data[at + 1] << 16) | (data[at + 2] << 8) | data[at + 3];
-                if (length < 0 || at + 12 + length > data.Length)
+                if (length < 0 || length > data.Length - at - 12)
                     break;
                 ReadOnlySpan<byte> type = data.Slice(at + 4, 4);
                 ReadOnlySpan<byte> body = data.Slice(at + 8, length);

@@ -205,6 +205,27 @@ public sealed class PdfOptionalContentTests
         Assert.Contains("kept rather than guessed at", note.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/AnyOff", true)]
+    [InlineData("/AllOff", true)]
+    [InlineData("/AnyOn", false)]
+    [InlineData("/AllOn", false)]
+    public void A_Membership_Policy_Over_All_On_Groups_Still_Evaluates(string policy, bool hidden)
+    {
+        // Group 4 0 R is ON (no /OFF array). AnyOff and AllOff require at least one
+        // or all groups to be off, so content must be hidden even when _off is empty.
+        byte[] pdf = Document(
+            "/OC /L0 BDC\n" + Show("Inside") + "EMC\n" + Show("Visible", 600),
+            "<< /OCGs [4 0 R] /D << /Order [4 0 R] >> >>",
+            $"/L0 << /Type /OCMD /OCGs [4 0 R] /P {policy} >>");
+
+        PdfReadResult result = Read(pdf);
+        if (hidden)
+            Assert.DoesNotContain("Inside", Text(result), StringComparison.Ordinal);
+        else
+            Assert.Contains("Inside", Text(result), StringComparison.Ordinal);
+    }
+
     // ---- fixtures -------------------------------------------------------------
 
     private static PdfReadResult Read(byte[] pdf, PdfReadOptions? options = null)

@@ -24,6 +24,11 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
             return;
         }
 
+        _paragraphs.Add(BuildParagraph(segments, paragraphStyle));
+    }
+
+    public RichTextParagraph BuildParagraph(IReadOnlyList<MarkdownSegment> segments, ParagraphStyle paragraphStyle)
+    {
         RichTextParagraph paragraph = RichTextParagraph.Empty.WithParagraphStyle(paragraphStyle);
         int offset = 0;
         foreach (MarkdownSegment segment in segments)
@@ -31,7 +36,10 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
             string text = segment.Text;
             if (text.Length > limits.MaxRunLength)
             {
-                text = text[..limits.MaxRunLength];
+                int cut = limits.MaxRunLength;
+                if (cut > 0 && char.IsHighSurrogate(text[cut - 1]) && cut < text.Length && char.IsLowSurrogate(text[cut]))
+                    cut--;
+                text = text[..cut];
                 AddDiagnosticOnce("markdown.limit.run", "A Markdown text run exceeded MaxRunLength and was truncated.");
             }
 
@@ -39,7 +47,7 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
             offset += text.Length;
         }
 
-        _paragraphs.Add(paragraph);
+        return paragraph;
     }
 
     public RichTextDocument Build() =>

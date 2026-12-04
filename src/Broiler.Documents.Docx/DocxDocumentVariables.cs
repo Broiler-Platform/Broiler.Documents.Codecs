@@ -26,7 +26,7 @@ internal static class DocxDocumentVariables
 {
     private static readonly XNamespace Word = DocxNamespaces.Wordprocessing;
 
-    public static void Apply(XDocument document, XElement? settings, DocumentLimits limits)
+    public static void Apply(XDocument document, XElement? settings, DocumentLimits limits, DocxTextExpansionBudget fieldBudget)
     {
         XElement? variables = settings?.Element(Word + "docVars");
         if (variables is null)
@@ -44,7 +44,8 @@ internal static class DocxDocumentVariables
 
         foreach (XElement simple in document.Descendants(Word + "fldSimple").ToArray())
         {
-            if (Value((string?)simple.Attribute(Word + "instr"), values) is string value && value.Length <= limits.MaxRunLength)
+            if (Value((string?)simple.Attribute(Word + "instr"), values) is string value &&
+                value.Length <= limits.MaxRunLength && fieldBudget.TryReserve(value))
             {
                 XElement? properties = simple.Element(Word + "r")?.Element(Word + "rPr");
                 simple.Elements(Word + "r").Remove();
@@ -53,14 +54,15 @@ internal static class DocxDocumentVariables
         }
 
         foreach (XElement paragraph in document.Descendants(Word + "p").ToArray())
-            ApplyComplexFields(paragraph, values, limits);
+            ApplyComplexFields(paragraph, values, limits, fieldBudget);
     }
 
     /// <summary>
     /// Replaces the result runs of each complex <c>DOCVARIABLE</c> field that
     /// begins, separates and ends among <paramref name="paragraph"/>'s own runs.
     /// </summary>
-    private static void ApplyComplexFields(XElement paragraph, Dictionary<string, string> values, DocumentLimits limits)
+    private static void ApplyComplexFields(
+        XElement paragraph, Dictionary<string, string> values, DocumentLimits limits, DocxTextExpansionBudget fieldBudget)
     {
         List<XElement> runs = [.. paragraph.Elements(Word + "r")];
         for (int begin = 0; begin < runs.Count; begin++)
@@ -86,7 +88,8 @@ internal static class DocxDocumentVariables
                     instruction.Append(string.Concat(runs[i].Elements(Word + "instrText").Select(text => text.Value)));
             }
 
-            if (separate < 0 || end < 0 || Value(instruction.ToString(), values) is not string value || value.Length > limits.MaxRunLength)
+            if (separate < 0 || end < 0 || Value(instruction.ToString(), values) is not string value ||
+                value.Length > limits.MaxRunLength || !fieldBudget.TryReserve(value))
                 continue;
 
             XElement? properties = runs.Skip(separate + 1).Take(end - separate - 1).FirstOrDefault()?.Element(Word + "rPr");
@@ -110,7 +113,7 @@ internal static class DocxDocumentVariables
 
     private static XElement Run(XElement? properties, string value)
     {
-        var run = new XElement(Word + "r", properties is null ? null : new XElement(properties));
+        var run = new XElement(Word + "r", properties is null ? null : DocxPackage.CopyElement(properties));
         string[] lines = value.ReplaceLineEndings("\n").Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {

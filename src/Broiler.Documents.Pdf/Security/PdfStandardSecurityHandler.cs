@@ -204,17 +204,17 @@ internal static class PdfStandardSecurityHandler
 
     /// <summary>
     /// Reads <c>/Perms</c> (Algorithm 13): the permissions and the metadata flag,
-    /// AES-256 encrypted under the file key in ECB mode, or null when the bytes
-    /// <c>adb</c> that mark a correct decryption are not there.
+    /// AES-256 encrypted under the file key in ECB mode. Returns null unless
+    /// the record is a single block and contains the correct decryption marker.
     /// </summary>
     public static (int Permissions, bool EncryptMetadata)? ReadPermissions(byte[] fileKey, byte[] perms)
     {
-        if (perms.Length < 16)
+        if (perms.Length != 16)
             return null;
 
         using Aes aes = Aes.Create();
         aes.Key = fileKey;
-        byte[] plain = aes.DecryptEcb(perms.AsSpan(0, 16), PaddingMode.None);
+        byte[] plain = aes.DecryptEcb(perms, PaddingMode.None);
 
         if (plain[9] != (byte)'a' || plain[10] != (byte)'d' || plain[11] != (byte)'b')
             return null;
@@ -231,6 +231,7 @@ internal static class PdfStandardSecurityHandler
     /// </summary>
     internal static byte[] Hash(ReadOnlySpan<byte> password, ReadOnlySpan<byte> salt, ReadOnlySpan<byte> userKey, PdfWorkBudget budget)
     {
+        budget.ThrowIfCancelled();
         byte[] input = new byte[password.Length + salt.Length + userKey.Length];
         password.CopyTo(input);
         salt.CopyTo(input.AsSpan(password.Length));
@@ -242,6 +243,7 @@ internal static class PdfStandardSecurityHandler
         int round = 0;
         while (true)
         {
+            budget.ThrowIfCancelled();
             int unit = password.Length + k.Length + userKey.Length;
             byte[] repeated = new byte[unit * 64];
             for (int i = 0; i < 64; i++)

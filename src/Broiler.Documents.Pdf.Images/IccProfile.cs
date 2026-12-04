@@ -69,10 +69,15 @@ internal sealed class IccProfile
     /// Reads the header and the tag table, or declines with the construct that
     /// stopped the read.
     /// </summary>
-    public static bool TryParse(ReadOnlySpan<byte> profile, out IccProfile? parsed, out string? declined)
+    public static bool TryParse(
+        ReadOnlySpan<byte> profile,
+        out IccProfile? parsed,
+        out string? declined,
+        System.Threading.CancellationToken cancellation = default)
     {
         parsed = null;
         declined = null;
+        cancellation.ThrowIfCancellationRequested();
 
         if (profile.Length < HeaderLength + 4)
         {
@@ -149,13 +154,23 @@ internal sealed class IccProfile
             return false;
         }
 
+        uint dataStart = (uint)(HeaderLength + 4 + (int)count * 12);
         var tags = new Dictionary<uint, (int Offset, int Length)>((int)count);
         for (int i = 0; i < count; i++)
         {
+            if ((i & 0x3FF) == 0)
+                cancellation.ThrowIfCancellationRequested();
+
             int entry = HeaderLength + 4 + (i * 12);
             uint signature = BinaryPrimitives.ReadUInt32BigEndian(profile[entry..]);
             uint offset = BinaryPrimitives.ReadUInt32BigEndian(profile[(entry + 4)..]);
             uint size = BinaryPrimitives.ReadUInt32BigEndian(profile[(entry + 8)..]);
+
+            if (offset < dataStart || (offset & 3) != 0)
+            {
+                declined = "a profile with a tag outside the aligned tag data area";
+                return false;
+            }
 
             if ((ulong)offset + size > (ulong)length || size < 8)
             {

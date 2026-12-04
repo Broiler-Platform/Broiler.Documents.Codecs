@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Odt.Tests;
@@ -10,6 +11,71 @@ namespace Broiler.Documents.Odt.Tests;
 /// </summary>
 public sealed class OdtShapeTests
 {
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    public void Shape_Equation_Nesting_Combines_References_And_Expressions(int functions, bool supported)
+    {
+        var draw = OdtNamespaces.Draw;
+        string outer = new string('(', 32) + "?f1" + new string(')', 32);
+        string inner = string.Concat(Enumerable.Repeat("abs(", functions)) +
+            new string('-', 200) + "25" + new string(')', functions);
+        var geometry = new XElement(draw + "enhanced-geometry",
+            new XAttribute(OdtNamespaces.Svg + "viewBox", "0 0 100 100"),
+            new XAttribute(draw + "enhanced-path", "M ?f0 0 L 100 0 100 100 Z"),
+            new XElement(draw + "equation", new XAttribute(draw + "formula", outer)),
+            new XElement(draw + "equation", new XAttribute(draw + "formula", inner)));
+
+        var outline = OdtCustomShapePath.Read(geometry);
+
+        if (supported)
+        {
+            Assert.NotNull(outline);
+            Assert.Equal((0.25, 0.0), Assert.Single(outline)[0]);
+        }
+        else
+            Assert.Null(outline);
+    }
+
+    [Fact]
+    public void Inline_Floating_Table_Content_Carries_The_Enclosing_Depth()
+    {
+        string table = "<draw:frame text:anchor-type='as-char' svg:width='4cm' svg:height='1cm'>" +
+            "<table:table><table:table-row><table:table-cell>" + OdtTestPackage.Paragraph("inside") +
+            "</table:table-cell></table:table-row></table:table></draw:frame>";
+        string body = "<text:p><text:span>" + table + "</text:span></text:p>" + OdtTestPackage.Paragraph("after");
+
+        var limited = OdtTestPackage.ReadBody(body, options: new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 3)));
+        var admitted = OdtTestPackage.ReadBody(body, options: new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 5)));
+
+        Assert.DoesNotContain("inside", limited.Document.PlainText, StringComparison.Ordinal);
+        Assert.Contains("after", limited.Document.PlainText, StringComparison.Ordinal);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "odt.limit.depth");
+        Assert.Contains("inside", admitted.Document.PlainText, StringComparison.Ordinal);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "odt.limit.depth");
+    }
+
+    [Theory]
+    [InlineData(false, 4)]
+    [InlineData(true, 5)]
+    public void Inline_Text_Boxes_And_Groups_Carry_The_Enclosing_Depth(bool grouped, int neededDepth)
+    {
+        string drawing = "<draw:frame text:anchor-type='as-char' svg:width='4cm' svg:height='1cm'>" +
+            "<draw:text-box>" + OdtTestPackage.Paragraph("inside") + "</draw:text-box></draw:frame>";
+        if (grouped)
+            drawing = "<draw:g text:anchor-type='as-char'>" + drawing + "</draw:g>";
+        string body = "<text:p><text:span>" + drawing + "</text:span></text:p>" + OdtTestPackage.Paragraph("after");
+
+        var limited = OdtTestPackage.ReadBody(body, options: new DocumentReadOptions(new DocumentLimits(maxGroupDepth: 2)));
+        var admitted = OdtTestPackage.ReadBody(body, options: new DocumentReadOptions(new DocumentLimits(maxGroupDepth: neededDepth)));
+
+        Assert.DoesNotContain(limited.Document.Shapes.SelectMany(shape => shape.Paragraphs), paragraph => paragraph.Text == "inside");
+        Assert.Contains("after", limited.Document.PlainText, StringComparison.Ordinal);
+        Assert.Contains(limited.Diagnostics, diagnostic => diagnostic.Code == "odt.limit.depth");
+        Assert.Equal("inside", Assert.Single(Assert.Single(admitted.Document.Shapes).Paragraphs).Text);
+        Assert.DoesNotContain(admitted.Diagnostics, diagnostic => diagnostic.Code == "odt.limit.depth");
+    }
+
     [Fact]
     public void An_Extended_Page_Bottom_Anchor_Keeps_Its_Position_And_Default_Fill()
     {

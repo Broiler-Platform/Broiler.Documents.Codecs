@@ -41,6 +41,25 @@ public sealed class Jbig2StreamFilterTests
     }
 
     [Fact]
+    public void Jbig2_Admission_Uses_Packed_Rows_And_An_Independent_Working_Limit()
+    {
+        const int Width = 129;
+        const int Height = 128;
+        const int PackedSize = ((Width + 7) / 8) * Height;
+        byte[] input = Page(Width, Height, GenericRegion(Uniform(Width, Height, black: true), 0, 0));
+        Assert.True(input.Length < PackedSize - 1);
+        var filter = new Jbig2StreamFilter();
+        var exact = new PdfFilterContext(Width * Height, maxExpansionRatio: 1, declaredOutputBytes: PackedSize);
+        var tooSmall = new PdfFilterContext(Width * Height, maxExpansionRatio: 1, declaredOutputBytes: PackedSize - 1);
+
+        PdfFilterResult accepted = filter.Decode(input, PdfFilterParameters.Empty, exact);
+
+        Assert.True(accepted.Succeeded, accepted.Message);
+        Assert.Equal(PackedSize, accepted.Data!.Length);
+        Assert.Equal(PdfDiagnosticCodes.FilterLimit, filter.Decode(input, PdfFilterParameters.Empty, tooSmall).DiagnosticCode);
+    }
+
+    [Fact]
     public void Two_Regions_Composite_Onto_One_Page()
     {
         bool[][] top = Pattern(32, 16);
@@ -276,6 +295,18 @@ public sealed class Jbig2StreamFilterTests
         }
 
         return image;
+    }
+
+    [Fact]
+    public void Truncated_And_Corrupt_Payloads_Return_Malformed_Without_Throwing()
+    {
+        PdfFilterResult empty = Decode([]);
+        Assert.False(empty.Succeeded);
+        Assert.Equal(PdfDiagnosticCodes.FilterMalformed, empty.DiagnosticCode);
+
+        PdfFilterResult truncated = Decode([0x00, 0x00, 0x00, 0x01, 0x30]);
+        Assert.False(truncated.Succeeded);
+        Assert.Equal(PdfDiagnosticCodes.FilterMalformed, truncated.DiagnosticCode);
     }
 
     private static bool[][] Uniform(int columns, int rows, bool black)

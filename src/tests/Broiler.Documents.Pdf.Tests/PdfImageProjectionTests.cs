@@ -783,12 +783,29 @@ public sealed class PdfImageProjectionTests
         Assert.DoesNotContain("the colour space PrivateSpaceName", refusal, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_Refused_Image_Projection_Leaves_Enough_Decoded_Bytes_For_The_Next_Page()
+    {
+        const string imageContent = "q 36 0 0 24 72 680 cm /Im0 Do Q\n";
+        string textContent = PdfFileBuilder.ShowText("Later text");
+        byte[] samples = [0x80, 0x40, 0x20, 0x10];
+        byte[] pdf = Document(
+            "/Width 6 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1",
+            samples, content: imageContent, followingPageContent: textContent);
+        long decodedBudget = imageContent.Length + samples.Length + textContent.Length;
+
+        PdfReadResult result = Read(pdf, new PdfReadOptions(pdfLimits: new PdfLimits(maxDecodedStreamBytes: decodedBudget)));
+
+        Assert.Equal("Later text", result.Document.PlainText);
+        Assert.Contains("past the read's remaining allowance", Refusal(result), StringComparison.Ordinal);
+    }
+
     // ---- fixtures -------------------------------------------------------------
 
-    private static PdfReadResult Read(byte[] pdf)
+    private static PdfReadResult Read(byte[] pdf, PdfReadOptions? options = null)
     {
         using var stream = new MemoryStream(pdf);
-        return new PdfDocumentCodec().ReadPdf(stream, null);
+        return new PdfDocumentCodec().ReadPdf(stream, options);
     }
 
     /// <summary>The single image the document carried, as pixels.</summary>
@@ -855,7 +872,8 @@ public sealed class PdfImageProjectionTests
         string? colorSpaces = null,
         PdfFileBuilder? extra = null,
         string prefix = "",
-        string? content = null)
+        string? content = null,
+        string? followingPageContent = null)
     {
         PdfFileBuilder builder = extra ?? new PdfFileBuilder();
         int catalog = builder.Reserve();
@@ -867,8 +885,19 @@ public sealed class PdfImageProjectionTests
 
         string spaces = colorSpaces is null ? string.Empty : $" /ColorSpace << {colorSpaces} >>";
 
+        string children = $"{page} 0 R";
+        int pageCount = 1;
+        if (followingPageContent is not null)
+        {
+            int followingStream = builder.AddStream(string.Empty, followingPageContent);
+            int followingPage = builder.AddObject($"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 612 792] " +
+                $"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {followingStream} 0 R >>");
+            children += $" {followingPage} 0 R";
+            pageCount++;
+        }
+
         builder.SetObject(catalog, $"<< /Type /Catalog /Pages {pages} 0 R >>");
-        builder.SetObject(pages, $"<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>");
+        builder.SetObject(pages, $"<< /Type /Pages /Kids [{children}] /Count {pageCount} >>");
         builder.SetObject(
             page,
             $"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 612 792] " +
