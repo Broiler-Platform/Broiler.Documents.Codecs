@@ -69,10 +69,13 @@ The current configuration can run **Office conformance** directly. Default-sourc
 extras runs download and verify the pinned archive before comparing documents.
 An unavailable release fails with the configured repository and tag in the log.
 
-To generate a new release in this repository, set a new `releaseTag` and
-remove `releaseRepository` and `archiveSha256` from the configuration.
-Update `corpusRevision` if the source snapshot changes. Dispatch **Office
-reference data** after the configuration reaches the default branch.
+To generate a new release in this repository, dispatch **Office reference data**
+with an unused `releaseTag` such as `office-references-v5`. The workflow copies
+the corpus revision, image and asset name into a temporary generation
+configuration for the new tag. The committed pin continues to serve **Office
+conformance**. Update `corpusRevision` if the source snapshot changes. After the
+new archive is verified, update the committed release repository, tag and SHA-256
+to select it for conformance.
 Generation uses four workers directly on the VM. The LibreOffice version
 and font-file hashes are recorded in the reference manifest, and their resulting data
 remains fixed in that release. Existing

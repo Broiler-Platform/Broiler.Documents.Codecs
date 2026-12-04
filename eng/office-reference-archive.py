@@ -40,6 +40,17 @@ def configuration(path):
     return value
 
 
+def generation_configuration(config, release_tag):
+    if not re.fullmatch(r"office-references-[A-Za-z0-9][A-Za-z0-9._-]*", release_tag):
+        raise ValueError("Choose a reference releaseTag such as office-references-v5.")
+    if release_tag.casefold() == config["releaseTag"].casefold():
+        raise ValueError("Choose a different releaseTag from the current reference archive.")
+    generation = dict(config, releaseTag=release_tag)
+    generation.pop("releaseRepository", None)
+    generation.pop("archiveSha256", None)
+    return generation
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
@@ -150,7 +161,7 @@ def require_new_release(config):
     repository = os.environ["GITHUB_REPOSITORY"]
     if config.get("releaseRepository", repository).casefold() != repository.casefold() or "archiveSha256" in config:
         raise ValueError("The configuration points at an existing pinned archive. "
-                         "Choose a new local releaseTag and remove releaseRepository and archiveSha256 before generating.")
+                         "Supply a fresh tag when dispatching Office reference data, or use prepare-generation.")
     base = os.environ.get("GITHUB_API_URL", "https://api.github.com") + f"/repos/{repository}"
     try:
         api("GET", base + "/releases/tags/" + config["releaseTag"])
@@ -191,13 +202,22 @@ def publish(config, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("config", "package", "download", "check-release", "publish"))
+    parser.add_argument("command", choices=("config", "prepare-generation", "package", "download", "check-release", "publish"))
     parser.add_argument("--config", default="tests/office/reference-source.json")
+    parser.add_argument("--release-tag")
+    parser.add_argument("--output-config", type=Path)
     parser.add_argument("--directory")
     parser.add_argument("--archive")
     args = parser.parse_args()
     config = configuration(args.config)
-    if args.command == "config":
+    if args.command == "prepare-generation":
+        if args.release_tag is None or args.output_config is None:
+            parser.error("prepare-generation requires --release-tag and --output-config")
+        generation = generation_configuration(config, args.release_tag)
+        with args.output_config.open("x", encoding="utf-8") as output:
+            json.dump(generation, output, indent=2)
+            output.write("\n")
+    elif args.command == "config":
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             for key in ("image", "releaseTag", "asset", "corpusRevision"):
                 output.write(key + "=" + config[key] + "\n")

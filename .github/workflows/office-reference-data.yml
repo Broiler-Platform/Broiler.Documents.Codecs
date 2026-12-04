@@ -1,9 +1,12 @@
 name: Office reference data
 
-# Run after selecting a new local releaseTag in tests/office/reference-source.json
-# and removing the existing archive pin. Ordinary conformance runs reuse the archive.
 on:
   workflow_dispatch:
+    inputs:
+      releaseTag:
+        description: Unused reference release tag (for example office-references-v5)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -25,11 +28,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: reference
-        run: python3 eng/office-reference-archive.py config
+        name: Prepare generation configuration
+        env:
+          REFERENCE_RELEASE_TAG: ${{ inputs.releaseTag }}
+        run: |
+          REFERENCE_CONFIG="$RUNNER_TEMP/office-reference-generation.json"
+          python3 eng/office-reference-archive.py prepare-generation \
+            --release-tag "$REFERENCE_RELEASE_TAG" --output-config "$REFERENCE_CONFIG"
+          python3 eng/office-reference-archive.py config --config "$REFERENCE_CONFIG"
+          printf 'REFERENCE_CONFIG=%s\n' "$REFERENCE_CONFIG" >> "$GITHUB_ENV"
       - name: Refuse to overwrite an existing reference release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 eng/office-reference-archive.py check-release
+        run: python3 eng/office-reference-archive.py check-release --config "$REFERENCE_CONFIG"
       - name: Configure temporary storage
         run: printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Set up .NET
@@ -109,12 +120,13 @@ jobs:
           REFERENCE_ASSET: ${{ steps.reference.outputs.asset }}
         run: |
           mkdir -p "$RUNNER_TEMP/reference-release"
-          python3 eng/office-reference-archive.py package --directory "$RUNNER_TEMP/office-references" \
+          python3 eng/office-reference-archive.py package --config "$REFERENCE_CONFIG" \
+            --directory "$RUNNER_TEMP/office-references" \
             --archive "$RUNNER_TEMP/reference-release/$REFERENCE_ASSET"
       - name: Publish immutable reference release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REFERENCE_ASSET: ${{ steps.reference.outputs.asset }}
         run: |
-          python3 eng/office-reference-archive.py publish \
+          python3 eng/office-reference-archive.py publish --config "$REFERENCE_CONFIG" \
             --archive "$RUNNER_TEMP/reference-release/$REFERENCE_ASSET"

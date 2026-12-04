@@ -4,6 +4,8 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -94,6 +96,32 @@ class ReferenceArchiveTests(unittest.TestCase):
         path.write_text(json.dumps(self.config))
         with self.assertRaisesRegex(ValueError, "commit SHA"):
             references.configuration(path)
+
+    def test_prepare_generation_uses_a_new_local_tag_and_preserves_the_pin(self):
+        source = self.root / "source.json"
+        pinned = dict(self.config, releaseRepository="publisher/references", archiveSha256="1" * 64)
+        source.write_text(json.dumps(pinned), encoding="utf-8")
+        original = source.read_bytes()
+        destination = self.root / "generation.json"
+        subprocess.run([sys.executable, spec.origin, "prepare-generation",
+                        "--config", str(source), "--release-tag", "office-references-v2",
+                        "--output-config", str(destination)], check=True)
+        self.assertEqual(original, source.read_bytes())
+        generation = references.configuration(destination)
+        self.assertEqual(dict(self.config, releaseTag="office-references-v2"), generation)
+
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "consumer/repo", "GITHUB_API_URL": "https://api.github.com"}), \
+                patch.object(references, "api", side_effect=urllib.error.HTTPError(
+                    "", 404, "not found", {}, None)) as request:
+            references.require_new_release(generation)
+        request.assert_called_once_with("GET", "https://api.github.com/repos/consumer/repo/releases/tags/office-references-v2")
+
+    def test_generation_requires_a_fresh_reference_tag(self):
+        for tag in ("", "v0.1.0-preview.38", "office-references-v2/other", "office-references-v2\nextra"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "such as office-references-v5"):
+                references.generation_configuration(self.config, tag)
+        with self.assertRaisesRegex(ValueError, "different releaseTag"):
+            references.generation_configuration(self.config, "office-references-V1")
 
     def test_corrupt_download_is_not_extracted(self):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}), \
