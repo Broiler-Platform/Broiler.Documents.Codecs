@@ -286,10 +286,7 @@ public sealed class DocumentComparison
                 Add("paragraph-style", leftIndex, rightIndex, difference);
         }
 
-        if (Options.IgnoreInlineStyle)
-            return;
-
-        string? inline = FirstInlineDifference(left, right);
+        string? inline = FirstInlineDifference(left, right, Options);
         if (inline is not null)
             Add("inline-style", leftIndex, rightIndex, inline);
     }
@@ -516,7 +513,8 @@ public sealed class DocumentComparison
                                     cellCoordinate: coord);
                             }
                         }
-                        else if (!string.Equals(cellL.Formula, cellR.Formula, StringComparison.Ordinal))
+
+                        if (!string.Equals(cellL.Formula, cellR.Formula, StringComparison.Ordinal))
                         {
                             Add("table.cell-value",
                                 cellL.ParagraphIndex,
@@ -629,7 +627,7 @@ public sealed class DocumentComparison
     /// difference for a document that merely split its runs differently while
     /// resolving to identical formatting at every character.
     /// </summary>
-    private static string? FirstInlineDifference(RichTextParagraph left, RichTextParagraph right)
+    private static string? FirstInlineDifference(RichTextParagraph left, RichTextParagraph right, ComparisonOptions options)
     {
         int leftRun = 0;
         int rightRun = 0;
@@ -650,7 +648,9 @@ public sealed class DocumentComparison
 
             InlineStyle a = left.Runs[leftRun].Style;
             InlineStyle b = right.Runs[rightRun].Style;
-            string? difference = DescribeInlineDifference(a, b);
+            string? difference = options.IgnoreInlineStyle
+                ? DescribeNoteDifference(a.Note, b.Note, options) ?? DescribeImageDifference(a.Image, b.Image)
+                : DescribeInlineDifference(a, b, options);
             if (difference is not null)
             {
                 return "formatting differs from character " +
@@ -677,7 +677,17 @@ public sealed class DocumentComparison
             ? "none"
             : FormattableString.Invariant($"{value.Position} {value.Offset:0.###} at {value.Scale:0.###}");
 
-    private static string? DescribeInlineDifference(InlineStyle left, InlineStyle right)
+    private static string DescribePageField(PageField? field) =>
+        field is not PageField value
+            ? "none"
+            : FormattableString.Invariant($"{value.Kind} ({value.Format}, adjust {value.Adjust})");
+
+    private static string DescribeStyleReference(StyleReferenceField? reference) =>
+        reference is not StyleReferenceField value
+            ? "none"
+            : Quote(value.StyleName) + (value.FromBottom ? " (from bottom)" : string.Empty);
+
+    private static string? DescribeInlineDifference(InlineStyle left, InlineStyle right, ComparisonOptions options)
     {
         if (left.Bold != right.Bold)
             return "bold " + left.Bold + " vs " + right.Bold;
@@ -687,6 +697,8 @@ public sealed class DocumentComparison
             return "underline " + left.Underline + " vs " + right.Underline;
         if (left.Strikethrough != right.Strikethrough)
             return "strikethrough " + left.Strikethrough + " vs " + right.Strikethrough;
+        if (left.Hidden != right.Hidden)
+            return "hidden " + left.Hidden + " vs " + right.Hidden;
         if (left.Capitalization != right.Capitalization)
             return "capitalization " + left.Capitalization + " vs " + right.Capitalization;
         if (left.Shift != right.Shift)
@@ -701,10 +713,48 @@ public sealed class DocumentComparison
             return "background " + ColorText.Format(left.Background) + " vs " + ColorText.Format(right.Background);
         if (!string.Equals(left.LinkHref, right.LinkHref, StringComparison.Ordinal))
             return "link " + Quote(left.LinkHref) + " vs " + Quote(right.LinkHref);
+        if (!string.Equals(left.CharacterStyle, right.CharacterStyle, StringComparison.Ordinal))
+            return "character style " + Quote(left.CharacterStyle) + " vs " + Quote(right.CharacterStyle);
+        if (left.PageField != right.PageField)
+            return "page field " + DescribePageField(left.PageField) + " vs " + DescribePageField(right.PageField);
+        if (left.StyleReference != right.StyleReference)
+            return "style reference " + DescribeStyleReference(left.StyleReference) + " vs " + DescribeStyleReference(right.StyleReference);
         if (!Equals(left.Revision, right.Revision))
             return "tracked change " + DescribeRevision(left.Revision) + " vs " + DescribeRevision(right.Revision);
+        if (DescribeNoteDifference(left.Note, right.Note, options) is string noteDiff)
+            return noteDiff;
 
         return DescribeImageDifference(left.Image, right.Image);
+    }
+
+    private static string? DescribeNoteDifference(DocumentNote? left, DocumentNote? right, ComparisonOptions options)
+    {
+        if (ReferenceEquals(left, right))
+            return null;
+        if (left is null)
+            return "note present only on the right (" + right!.Kind.ToString().ToLowerInvariant() + ")";
+        if (right is null)
+            return "note present only on the left (" + left.Kind.ToString().ToLowerInvariant() + ")";
+        if (left.Kind != right.Kind)
+            return "note kind " + left.Kind + " vs " + right.Kind;
+        if (!string.Equals(left.CustomMark, right.CustomMark, StringComparison.Ordinal))
+            return "note custom mark " + Quote(left.CustomMark) + " vs " + Quote(right.CustomMark);
+
+        RichTextDocument leftDoc = RichTextDocument.FromParagraphs(left.Paragraphs);
+        if (left.Tables.Count > 0)
+            leftDoc = leftDoc.WithTables(left.Tables);
+        RichTextDocument rightDoc = RichTextDocument.FromParagraphs(right.Paragraphs);
+        if (right.Tables.Count > 0)
+            rightDoc = rightDoc.WithTables(right.Tables);
+
+        DocumentComparison inner = Compare(leftDoc, rightDoc, options);
+        if (!inner.Equal)
+        {
+            string detail = inner.Differences.Count > 0 ? inner.Differences[0].Detail : "content differs";
+            return "note content differs (" + detail + ")";
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -740,6 +790,8 @@ public sealed class DocumentComparison
             return "image size " + Dimension(left.Width) + "x" + Dimension(left.Height) + " vs " +
                 Dimension(right.Width) + "x" + Dimension(right.Height);
         }
+        if (!left.Data.Span.SequenceEqual(right.Data.Span))
+            return "image payload bytes differ";
 
         return null;
     }

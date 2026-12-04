@@ -151,16 +151,10 @@ public static class CompareCommand
         double? numericTolerance = null;
         if (context.Line.Has("numeric-tolerance"))
         {
-            string? tolStr = context.Line.Get("numeric-tolerance");
-            if (double.TryParse(tolStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double tol) ||
-                double.TryParse(tolStr, NumberStyles.Float, CultureInfo.CurrentCulture, out tol))
-            {
-                numericTolerance = Math.Max(0, tol);
-            }
-            else
-            {
-                numericTolerance = 0;
-            }
+            double tol = context.Line.GetDouble("numeric-tolerance", 0);
+            if (tol < 0)
+                throw new UsageException("The --numeric-tolerance option requires a non-negative number.", context.Line.Spec.Name);
+            numericTolerance = tol;
         }
 
         var options = new ComparisonOptions
@@ -273,8 +267,12 @@ public static class CompareCommand
         context.Report();
         context.Report("render");
         context.Report("  pages           " + leftPages.Pages.Count + " vs " + rightPages.Pages.Count);
+        if (leftPages.Layout.Truncated || rightPages.Layout.Truncated)
+            context.Report("  truncated       yes (--max-pages stopped pagination before the end)");
 
-        bool equal = leftPages.Pages.Count == rightPages.Pages.Count;
+        bool equal = leftPages.Pages.Count == rightPages.Pages.Count &&
+            !leftPages.Layout.Truncated &&
+            !rightPages.Layout.Truncated;
         int shared = Math.Min(leftPages.Pages.Count, rightPages.Pages.Count);
         var pageResults = new JsonArray();
 
@@ -321,6 +319,8 @@ public static class CompareCommand
             ["settings"] = pipeline.Manifest(leftPages),
             ["leftPageCount"] = leftPages.Pages.Count,
             ["rightPageCount"] = rightPages.Pages.Count,
+            ["leftTruncated"] = leftPages.Layout.Truncated,
+            ["rightTruncated"] = rightPages.Layout.Truncated,
             ["pages"] = pageResults,
         };
 
@@ -364,17 +364,7 @@ public static class CompareCommand
 
     private static bool LooksLikeImage(string path) => ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    private static DiffStyle ParseDiffStyle(CommandLine line)
-    {
-        string value = line.Get("diff-style", "overlay")!;
-        return value.ToLowerInvariant() switch
-        {
-            "overlay" => DiffStyle.Overlay,
-            "mask" => DiffStyle.Mask,
-            "heat" => DiffStyle.Heat,
-            _ => throw new UsageException("--diff-style expects overlay, mask, or heat, not \"" + value + "\"."),
-        };
-    }
+    private static DiffStyle ParseDiffStyle(CommandLine line) => DocumentOptions.ParseDiffStyle(line);
 
     /// <summary>The three numbers that turn a measurement into a verdict.</summary>
     private sealed class Thresholds

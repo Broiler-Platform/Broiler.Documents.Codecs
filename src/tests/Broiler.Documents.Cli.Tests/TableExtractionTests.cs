@@ -126,6 +126,72 @@ public sealed class TableExtractionTests : IDisposable
         Assert.Contains("</table>", run.Output);
     }
 
+    [Theory]
+    [InlineData("markdown", "| A | B |", "| Alpha | 17 |", "| Beta | 42 |")]
+    [InlineData("html", "<th>A</th>", "<td>Alpha</td>", "<td>Beta</td>")]
+    public void Headerless_Extraction_Preserves_The_First_Data_Row(
+        string format, string label, string firstRow, string secondRow)
+    {
+        string csvFile = _cli.Path("data.csv");
+        File.WriteAllText(csvFile, "Alpha,17\nBeta,42\n");
+
+        CliRun run = CliHarness.RunExpecting(ExitCode.Ok, "extract", csvFile, "--to", format);
+
+        Assert.Contains(label, run.Output, StringComparison.Ordinal);
+        Assert.Contains(firstRow, run.Output, StringComparison.Ordinal);
+        Assert.Contains(secondRow, run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_Model_Header_Is_Rendered_Once_And_Only_If_Selected()
+    {
+        var table = new DocumentTable(0, 2,
+        [
+            new TableRow([new TableCell(0, 1, 0)], isHeader: true),
+            new TableRow([new TableCell(1, 1, 0)]),
+        ]);
+        RichTextDocument document = RichTextDocument.FromPlainText("Title\nValue").WithTables([table]);
+
+        ExtractedTable whole = TableExtractor.Extract(table, 0, document, new TableExtractOptions());
+        string html = whole.RenderHtml();
+        Assert.Contains("<th>Title</th>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<td>Title</td>", html, StringComparison.Ordinal);
+        Assert.Contains("<td>Value</td>", html, StringComparison.Ordinal);
+        Assert.Contains("╞", whole.Render("text", new TableExtractOptions(), table), StringComparison.Ordinal);
+
+        ExtractedTable subset = TableExtractor.Extract(table, 0, document, new TableExtractOptions { Range = "A2:A2" });
+        Assert.Contains("| Value |", subset.RenderMarkdown(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Title", subset.RenderMarkdown(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("grid")]
+    public void Text_Extraction_Renders_Only_The_Selected_Range(string format)
+    {
+        string csvFile = _cli.Path("data.csv");
+        File.WriteAllText(csvFile, "Alpha,17\nBeta,42\n");
+
+        CliRun run = CliHarness.RunExpecting(ExitCode.Ok, "extract", csvFile, "--range", "B2:B2", "--to", format);
+
+        Assert.Contains("│ B   │", run.Output, StringComparison.Ordinal);
+        Assert.Contains("│  2 │ 42  │", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Alpha", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Beta", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("17", run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Text_Extraction_Keeps_Multiline_Values_In_Their_Grid_Cell()
+    {
+        string csvFile = _cli.Path("data.csv");
+        File.WriteAllText(csvFile, "Alpha,17\nBeta,\"line one\r\nline two\"\n");
+
+        CliRun run = CliHarness.RunExpecting(ExitCode.Ok, "extract", csvFile, "--range", "B2:B2", "--to", "text");
+
+        Assert.Contains("│  2 │ line one line two │", run.Output, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Extract_CellRange_SubsetsTable()
     {

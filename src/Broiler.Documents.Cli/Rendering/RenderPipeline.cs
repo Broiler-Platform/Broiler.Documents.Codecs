@@ -233,22 +233,31 @@ public sealed class RenderPipeline
         LayoutResult result = layout.Layout(document, setup.ToPageBox());
 
         var pages = new List<BBitmap>();
-        using (var rasterizer = new DocumentRasterizer(_settings, images))
+        try
         {
-            foreach (LayoutPage page in result.Pages.Where(page => IsSelected(page.Number)))
-                pages.Add(rasterizer.Render(page, result.Setup, setup));
+            using (var rasterizer = new DocumentRasterizer(_settings, images))
+            {
+                foreach (LayoutPage page in result.Pages.Where(page => IsSelected(page.Number)))
+                    pages.Add(rasterizer.Render(page, result.Setup, setup));
+            }
+
+            var notes = new List<string>(result.Notes);
+            notes.AddRange(images.Notes);
+
+            if (pages.Count == 0)
+            {
+                throw new UsageException(
+                    "--pages selected no pages; the document laid out to " + result.Pages.Count + " page(s).");
+            }
+
+            return new RenderOutcome(result, setup, pages, notes);
         }
-
-        var notes = new List<string>(result.Notes);
-        notes.AddRange(images.Notes);
-
-        if (pages.Count == 0)
+        catch
         {
-            throw new UsageException(
-                "--pages selected no pages; the document laid out to " + result.Pages.Count + " page(s).");
+            foreach (BBitmap bitmap in pages)
+                bitmap.Dispose();
+            throw;
         }
-
-        return new RenderOutcome(result, setup, pages, notes);
     }
 
     /// <summary>

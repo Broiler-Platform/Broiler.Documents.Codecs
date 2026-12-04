@@ -157,6 +157,18 @@ public static class DocumentOptions
         };
     }
 
+    internal static Comparison.DiffStyle ParseDiffStyle(CommandLine line)
+    {
+        string value = line.Get("diff-style", "overlay")!;
+        return value.ToLowerInvariant() switch
+        {
+            "overlay" => Comparison.DiffStyle.Overlay,
+            "mask" => Comparison.DiffStyle.Mask,
+            "heat" => Comparison.DiffStyle.Heat,
+            _ => throw new UsageException("--diff-style expects overlay, mask, or heat, not \"" + value + "\"."),
+        };
+    }
+
     internal static char? CsvDelimiterFrom(CommandLine line, string name)
     {
         string? value = line.Get(name);

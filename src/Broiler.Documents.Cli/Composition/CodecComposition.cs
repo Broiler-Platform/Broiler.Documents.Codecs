@@ -150,25 +150,16 @@ public static class CodecComposition
     /// the credentials and nothing else.
     /// </para>
     /// </remarks>
-    private sealed class PasswordedPdfCodec(DocumentCodec inner, PdfDecryptionCredentials credentials) : DocumentCodec(inner.Descriptor)
+    private sealed class PasswordedPdfCodec(DocumentCodec inner, PdfDecryptionCredentials credentials) : DelegatingDocumentCodec(inner)
     {
-        public override bool CanRead => inner.CanRead;
-
-        public override bool CanWrite => inner.CanWrite;
-
-        public override DocumentProbeResult Probe(DocumentProbeRequest request) => inner.Probe(request);
-
         public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null) =>
-            inner.Read(source, WithCredentials(options));
+            Inner.Read(source, WithCredentials(options));
 
         public override DocumentReadResult Read(DocumentReadRequest request) =>
-            inner.Read(new DocumentReadRequest(request.Input, WithCredentials(request.Options), request.CancellationToken, request.Hints));
+            Inner.Read(new DocumentReadRequest(request.Input, WithCredentials(request.Options), request.CancellationToken, request.Hints));
 
         public override ValueTask<DocumentReadResult> ReadAsync(DocumentReadRequest request) =>
-            inner.ReadAsync(new DocumentReadRequest(request.Input, WithCredentials(request.Options), request.CancellationToken, request.Hints));
-
-        public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null) =>
-            inner.Write(document, destination, options);
+            Inner.ReadAsync(new DocumentReadRequest(request.Input, WithCredentials(request.Options), request.CancellationToken, request.Hints));
 
         private DocumentReadOptions WithCredentials(DocumentReadOptions? options) => options switch
         {

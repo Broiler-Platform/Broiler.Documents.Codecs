@@ -179,8 +179,9 @@ public sealed class FontResolution
         TrueTypeFont? face = MetricFace(path);
         if (face is null || face.UnitsPerEm <= 0 || face.Ascender <= 0 || face.Descender > 0)
             return null;
-        double scale = font.Size / face.UnitsPerEm;
-        return (face.Ascender * scale, -face.Descender * scale);
+        return (
+            Broiler.Documents.Model.Fonts.FontMetricConversions.DesignUnitsToPoints(face.Ascender, font.Size, face.UnitsPerEm),
+            Broiler.Documents.Model.Fonts.FontMetricConversions.DesignUnitsToPoints(-face.Descender, font.Size, face.UnitsPerEm));
     }
 
     /// <summary>The hhea line gap from the face a run is drawn with, in points.</summary>
@@ -198,7 +199,9 @@ public sealed class FontResolution
             _metricLineGaps[path] = lineGap;
         }
 
-        return lineGap is >= 0 ? lineGap.Value * font.Size / face.UnitsPerEm : null;
+        return lineGap is >= 0
+            ? Broiler.Documents.Model.Fonts.FontMetricConversions.DesignUnitsToPoints(lineGap.Value, font.Size, face.UnitsPerEm)
+            : null;
     }
 
     /// <summary>
@@ -244,39 +247,53 @@ public sealed class FontResolution
         try
         {
             using var stream = File.OpenRead(path);
-            using var reader = new BinaryReader(stream);
+            if (stream.Length < 12)
+                return null;
+
+            Span<byte> buf = stackalloc byte[16];
             long faceOffset = 0;
-            uint signature = ReadUInt32BigEndian(reader);
+            if (stream.ReadAtLeast(buf[..12], 12, throwOnEndOfStream: false) < 12)
+                return null;
+
+            uint signature = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf);
             if (signature == 0x74746366) // ttcf
             {
-                _ = ReadUInt32BigEndian(reader); // collection version
-                uint faceCount = ReadUInt32BigEndian(reader);
+                if (stream.Length < 16)
+                    return null;
+                stream.Position = 8;
+                if (stream.ReadAtLeast(buf[..8], 8, throwOnEndOfStream: false) < 8)
+                    return null;
+                uint faceCount = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf);
                 if (faceCount == 0)
                     return null;
-                faceOffset = ReadUInt32BigEndian(reader);
+                faceOffset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf[4..]);
                 if (faceOffset < 0 || faceOffset > stream.Length - 12)
                     return null;
                 stream.Position = faceOffset;
-                _ = ReadUInt32BigEndian(reader);
+                if (stream.ReadAtLeast(buf[..12], 12, throwOnEndOfStream: false) < 12)
+                    return null;
             }
 
-            ushort tableCount = ReadUInt16BigEndian(reader);
-            if (tableCount > 4096 || faceOffset > stream.Length - 12)
+            ushort tableCount = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(buf[4..]);
+            if (tableCount == 0 || tableCount > 4096 || faceOffset + 12 + (long)tableCount * 16 > stream.Length)
                 return null;
-            stream.Position = faceOffset + 12;
 
+            stream.Position = faceOffset + 12;
             for (int i = 0; i < tableCount; i++)
             {
-                uint tag = ReadUInt32BigEndian(reader);
-                _ = ReadUInt32BigEndian(reader); // checksum
-                uint offset = ReadUInt32BigEndian(reader);
-                uint length = ReadUInt32BigEndian(reader);
+                if (stream.ReadAtLeast(buf, 16, throwOnEndOfStream: false) < 16)
+                    return null;
+                uint tag = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf);
                 if (tag != 0x68686561) // hhea
                     continue;
+                uint offset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf[8..]);
+                uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf[12..]);
                 if (length < 10 || offset > stream.Length - 10)
                     return null;
                 stream.Position = offset + 8;
-                return unchecked((short)ReadUInt16BigEndian(reader));
+                if (stream.ReadAtLeast(buf[..2], 2, throwOnEndOfStream: false) < 2)
+                    return null;
+                return System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(buf);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -286,15 +303,6 @@ public sealed class FontResolution
 
         return null;
     }
-
-    private static ushort ReadUInt16BigEndian(BinaryReader reader) =>
-        (ushort)((reader.ReadByte() << 8) | reader.ReadByte());
-
-    private static uint ReadUInt32BigEndian(BinaryReader reader) =>
-        ((uint)reader.ReadByte() << 24) |
-        ((uint)reader.ReadByte() << 16) |
-        ((uint)reader.ReadByte() << 8) |
-        reader.ReadByte();
 
     private static string Describe(string? path) => path ?? "(none)";
 
@@ -346,8 +354,8 @@ public sealed class FontResolution
         }
         else
         {
-            faces.SetIfAbsent(false, false, path);
-            _fontService.AddFontFile(family, path);
+            faces.Set(false, false, path);
+            _fontService.AddFontFile(family, path, false, false);
         }
 
         _notes.Add("mapped " + familyToken + " to " + path);
@@ -368,28 +376,31 @@ public sealed class FontResolution
         int mapped = 0;
         foreach (string file in files)
         {
-            string family = string.Empty;
-            bool bold = false;
-            bool italic = false;
             FontMetadataInfo? meta = FontMetadataReader.ReadFromFile(file);
             if (meta is not null && !string.IsNullOrWhiteSpace(meta.Family))
             {
-                family = meta.Family;
-                bold = meta.IsBold;
-                italic = meta.IsItalic;
+                GetOrAdd(meta.Family).SetIfAbsent(meta.IsBold, meta.IsItalic, file);
+                mapped++;
+
+                for (int i = 1; i < meta.TotalFacesInCollection; i++)
+                {
+                    FontMetadataInfo? faceMeta = FontMetadataReader.ReadFromFile(file, i);
+                    if (faceMeta is not null && !string.IsNullOrWhiteSpace(faceMeta.Family))
+                        GetOrAdd(faceMeta.Family).SetIfAbsent(faceMeta.IsBold, faceMeta.IsItalic, file);
+                }
             }
             else
             {
-                (family, bold, italic) = GuessFace(Path.GetFileNameWithoutExtension(file));
-            }
-            if (family.Length == 0)
-                continue;
+                (string family, bool bold, bool italic) = GuessFace(Path.GetFileNameWithoutExtension(file));
+                if (family.Length == 0)
+                    continue;
 
-            GetOrAdd(family).SetIfAbsent(bold, italic, file);
-            _fontService.AddFontFile(family, file, bold, italic);
-            mapped++;
+                GetOrAdd(family).SetIfAbsent(bold, italic, file);
+                mapped++;
+            }
         }
 
+        _fontService.AddFontDirectory(directory);
         _notes.Add($"scanned {directory}: {files.Length} font file(s), {mapped} face(s) mapped");
     }
 

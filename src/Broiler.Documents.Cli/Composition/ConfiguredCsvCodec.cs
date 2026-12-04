@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading.Tasks;
 using Broiler.Documents.Csv;
 using Broiler.Documents.Model;
 
@@ -10,25 +11,26 @@ namespace Broiler.Documents.Cli.Composition;
 /// Explicit typed options take precedence, including the roundtrip reread dialect.
 /// </summary>
 internal sealed class ConfiguredCsvCodec(CsvReadOptions read, CsvWriteOptions write)
-    : DocumentCodec(new CsvDocumentCodec().Descriptor)
+    : DelegatingDocumentCodec(new CsvDocumentCodec())
 {
-    private readonly CsvDocumentCodec _inner = new();
-
-    public override bool CanRead => true;
-    public override bool CanWrite => true;
-    public override DocumentProbeResult Probe(DocumentProbeRequest request) => _inner.Probe(request);
-
     public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null) =>
-        _inner.Read(source, ReadOptions(options));
+        Inner.Read(source, ReadOptions(options));
 
     public override DocumentReadResult Read(DocumentReadRequest request) =>
-        _inner.Read(new DocumentReadRequest(request.Input, ReadOptions(request.Options), request.CancellationToken, request.Hints));
+        Inner.Read(new DocumentReadRequest(request.Input, ReadOptions(request.Options), request.CancellationToken, request.Hints));
+
+    public override ValueTask<DocumentReadResult> ReadAsync(DocumentReadRequest request) =>
+        Inner.ReadAsync(new DocumentReadRequest(request.Input, ReadOptions(request.Options), request.CancellationToken, request.Hints));
 
     public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null) =>
-        _inner.Write(document, destination, WriteOptions(options));
+        Inner.Write(document, destination, WriteOptions(options));
 
     public override DocumentWriteResult Write(DocumentWriteRequest request) =>
-        _inner.Write(new DocumentWriteRequest(request.Document, request.Destination,
+        Inner.Write(new DocumentWriteRequest(request.Document, request.Destination,
+            WriteOptions(request.Options), request.CancellationToken, request.RequireAtomic, request.IsStaged));
+
+    public override ValueTask<DocumentWriteResult> WriteAsync(DocumentWriteRequest request) =>
+        Inner.WriteAsync(new DocumentWriteRequest(request.Document, request.Destination,
             WriteOptions(request.Options), request.CancellationToken, request.RequireAtomic, request.IsStaged));
 
     private DocumentReadOptions ReadOptions(DocumentReadOptions? options) =>

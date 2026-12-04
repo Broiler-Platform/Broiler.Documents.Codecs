@@ -348,4 +348,74 @@ public sealed class RenderAndCompareTests : IDisposable
 
         CliHarness.RunExpecting(ExitCode.Different, "compare", a, b, "--fail-on", "info", "--quiet");
     }
+
+    [Fact]
+    public void Compare_Detects_Footnote_Body_And_Image_Payload_Differences()
+    {
+        var noteLeft = new Broiler.Documents.Model.DocumentNote(
+            Broiler.Documents.Model.NoteKind.Footnote,
+            [Broiler.Documents.Model.RichTextParagraph.Plain("Left footnote.")]);
+        var noteRight = new Broiler.Documents.Model.DocumentNote(
+            Broiler.Documents.Model.NoteKind.Footnote,
+            [Broiler.Documents.Model.RichTextParagraph.Plain("Right footnote.")]);
+
+        var docNoteLeft = Broiler.Documents.Model.RichTextDocument.FromParagraphs([
+            Broiler.Documents.Model.RichTextParagraph.Plain("Body")
+                .InsertText(4, Broiler.Documents.Model.DocumentNote.PlaceholderText, Broiler.Documents.Model.InlineStyle.Default with { Note = noteLeft }),
+        ]);
+        var docNoteRight = Broiler.Documents.Model.RichTextDocument.FromParagraphs([
+            Broiler.Documents.Model.RichTextParagraph.Plain("Body")
+                .InsertText(4, Broiler.Documents.Model.DocumentNote.PlaceholderText, Broiler.Documents.Model.InlineStyle.Default with { Note = noteRight }),
+        ]);
+
+        var noteComp = Broiler.Documents.Cli.Comparison.DocumentComparison.Compare(
+            docNoteLeft, docNoteRight, new Broiler.Documents.Cli.Comparison.ComparisonOptions { IgnoreInlineStyle = true });
+        Assert.False(noteComp.Equal);
+        Assert.Contains(noteComp.Differences, d => d.Detail.Contains("note content differs", StringComparison.Ordinal));
+
+        var imgA = new Broiler.Documents.Model.InlineImage(new byte[] { 1, 2, 3, 4 }, "image/png", 10, 10);
+        var imgB = new Broiler.Documents.Model.InlineImage(new byte[] { 1, 2, 3, 9 }, "image/png", 10, 10);
+        var docImgA = Broiler.Documents.Model.RichTextDocument.FromParagraphs([
+            Broiler.Documents.Model.RichTextParagraph.Create(Broiler.Documents.Model.InlineImage.PlaceholderText, Broiler.Documents.Model.InlineStyle.Default with { Image = imgA }),
+        ]);
+        var docImgB = Broiler.Documents.Model.RichTextDocument.FromParagraphs([
+            Broiler.Documents.Model.RichTextParagraph.Create(Broiler.Documents.Model.InlineImage.PlaceholderText, Broiler.Documents.Model.InlineStyle.Default with { Image = imgB }),
+        ]);
+
+        var imgComp = Broiler.Documents.Cli.Comparison.DocumentComparison.Compare(
+            docImgA, docImgB, new Broiler.Documents.Cli.Comparison.ComparisonOptions());
+        Assert.False(imgComp.Equal);
+        Assert.Contains(imgComp.Differences, d => d.Detail.Contains("image payload bytes differ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Compare_With_Render_Truncated_By_Max_Pages_Reports_Different()
+    {
+        string body = string.Join("\n", Enumerable.Range(1, 150).Select(i => $"Paragraph {i} of a multi-page document."));
+        string a = _cli.Path("trunc-a.docx");
+        string b = _cli.Path("trunc-b.docx");
+        CliHarness.RunExpecting(ExitCode.Ok, "new", "--out", a, "--text", body, "--quiet");
+        CliHarness.RunExpecting(ExitCode.Ok, "new", "--out", b, "--text", body, "--quiet");
+
+        JsonObject json = CliHarness.RunExpecting(
+            ExitCode.Different, "compare", a, b, "--render", "--max-pages", "1", "--json").Json();
+
+        Assert.False(json["equal"]!.GetValue<bool>());
+        Assert.True(json["render"]!["leftTruncated"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Usage_Errors_With_Json_Flag_Emit_Structured_Json_Object()
+    {
+        JsonObject unknownOption = CliHarness.RunExpecting(ExitCode.Usage, "formats", "--unknown-flag", "--json").Json();
+        Assert.Equal("formats", unknownOption["command"]!.GetValue<string>());
+        Assert.Equal(ExitCode.Usage, unknownOption["exitCode"]!.GetValue<int>());
+        Assert.False(unknownOption["ok"]!.GetValue<bool>());
+        Assert.Contains("--unknown-flag", unknownOption["error"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        JsonObject unknownCmd = CliHarness.RunExpecting(ExitCode.Usage, "compair", "a", "b", "--json").Json();
+        Assert.Equal("compair", unknownCmd["command"]!.GetValue<string>());
+        Assert.Equal(ExitCode.Usage, unknownCmd["exitCode"]!.GetValue<int>());
+        Assert.False(unknownCmd["ok"]!.GetValue<bool>());
+    }
 }

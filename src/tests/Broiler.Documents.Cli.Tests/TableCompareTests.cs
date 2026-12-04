@@ -375,5 +375,26 @@ public sealed class TableCompareTests : IDisposable
         var cellDiff = Assert.Single(diffs, d => d!["kind"]!.GetValue<string>() == "table.cell-value");
         Assert.Equal(0, cellDiff!["tableIndex"]!.GetValue<int>());
         Assert.Equal("B2", cellDiff!["cellCoordinate"]!.GetValue<string>());
+
+        // Invalid or negative numeric tolerances fail with usage exit code instead of silently becoming 0
+        CliHarness.RunExpecting(ExitCode.Usage, "compare", leftCsv, rightCsv, "--numeric-tolerance", "not-a-number");
+        CliHarness.RunExpecting(ExitCode.Usage, "compare", leftCsv, rightCsv, "--numeric-tolerance", "-0.5");
+    }
+
+    [Fact]
+    public void Compare_Detects_Formula_Change_Even_When_Display_Value_Is_Within_Numeric_Tolerance()
+    {
+        var leftTable = new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0, formula: "=SUM(B1:B2)")])]);
+        var rightTable = new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0, formula: "=AVERAGE(B1:B2)")])]);
+
+        var left = RichTextDocument.FromPlainText("100.001").WithTables([leftTable]);
+        var right = RichTextDocument.FromPlainText("100.002").WithTables([rightTable]);
+
+        var comp = DocumentComparison.Compare(left, right, new ComparisonOptions { NumericTolerance = 0.05 });
+
+        Assert.False(comp.Equal);
+        var diff = Assert.Single(comp.Differences);
+        Assert.Equal("table.cell-value", diff.Kind);
+        Assert.Contains("formula \"=SUM(B1:B2)\" vs \"=AVERAGE(B1:B2)\"", diff.Detail);
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using Broiler.Documents.Cli.Composition;
 using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.LegacyOffice;
@@ -256,7 +257,21 @@ public static class DocumentIo
         if (result.Status == DocumentResultStatus.Rejected)
             return result;
 
-        WriteAllBytes(destination, staging.ToArray());
+        if (destination == StandardStreamToken)
+        {
+            WriteAllBytes(destination, staging.ToArray());
+            return result;
+        }
+
+        try
+        {
+            PublishFile(destination, staging);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new DocumentIoException(ExitCode.Input, "Cannot write " + destination + ": " + exception.Message);
+        }
+
         return result;
     }
 
@@ -289,25 +304,55 @@ public static class DocumentIo
             }
         }
 
-        string path = Path.GetFullPath(destination);
-        string temp = Path.Combine(Path.GetDirectoryName(path)!, ".broilerdoc-" + Guid.NewGuid().ToString("N") + ".tmp");
-        bool ownsTemp = false;
         try
         {
-            EnsureDirectory(path);
-            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                ownsTemp = true;
-                staging.Position = 0;
-                staging.CopyTo(file);
-                file.Flush(flushToDisk: true);
-            }
-            File.Move(temp, path, overwrite: true);
+            PublishFile(destination, staging);
             return result;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return DocumentWriteResult.Rejected("legacy-office.write.destination", "The staged export could not replace the destination.");
+        }
+    }
+
+    private static void PublishFile(string destination, Stream staging)
+    {
+        string path = Path.GetFullPath(destination);
+        EnsureDirectory(path);
+        bool exists = File.Exists(path);
+        if (exists)
+        {
+            // Test write access without truncating the existing destination.
+            using var existing = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        }
+
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, ".broilerdoc-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool ownsTemp = false;
+        try
+        {
+            UnixFileMode? unixMode = !OperatingSystem.IsWindows() && exists ? File.GetUnixFileMode(path) : null;
+            bool encrypt = OperatingSystem.IsWindows() && exists && (File.GetAttributes(path) & FileAttributes.Encrypted) != 0;
+            using (FileStream file = CreateStagingFile(temp, path, exists, unixMode))
+            {
+                ownsTemp = true;
+                if (!encrypt)
+                    WriteStage(file, staging);
+            }
+
+            if (OperatingSystem.IsWindows() && encrypt)
+            {
+                File.Encrypt(temp);
+                using var file = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None);
+                WriteStage(file, staging);
+            }
+
+            if (!OperatingSystem.IsWindows() && unixMode is { } mode)
+                File.SetUnixFileMode(temp, mode);
+
+            if (exists)
+                File.Replace(temp, path, destinationBackupFileName: null);
+            else
+                File.Move(temp, path);
         }
         finally
         {
@@ -317,6 +362,34 @@ public static class DocumentIo
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
             }
         }
+    }
+
+    private static FileStream CreateStagingFile(string temp, string path, bool exists, UnixFileMode? unixMode)
+    {
+        if (OperatingSystem.IsWindows() && exists)
+        {
+            var security = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
+            return new FileInfo(temp).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
+                bufferSize: 4096, FileOptions.None, security);
+        }
+
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+        if (!OperatingSystem.IsWindows() && unixMode is { } mode)
+            options.UnixCreateMode = mode;
+        return new FileStream(temp, options);
+    }
+
+    private static void WriteStage(FileStream file, Stream staging)
+    {
+        staging.Position = 0;
+        staging.CopyTo(file);
+        file.Flush(flushToDisk: true);
     }
 
     /// <summary>Reads a file, or standard input for <c>-</c>, refusing anything over the limit.</summary>

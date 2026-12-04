@@ -1,4 +1,5 @@
 using Broiler.Documents.Cli.Documents;
+using Broiler.Documents.Docx;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Cli.Tests;
@@ -71,6 +72,78 @@ public sealed class EditOperationTests
         Assert.True(paragraph.StyleAt(4).Bold);
         Assert.False(paragraph.StyleAt(6).Bold);
     }
+
+    [Fact]
+    public void A_Formatting_Only_Edit_Preserves_Document_Level_State()
+    {
+        var footer = RunningContent.Empty.WithFooter(PageSelection.Default, [RichTextParagraph.Plain("Footer")]);
+        var background = ShapeFill.Solid(BColor.Black);
+        RichTextDocument source = TableDocument()
+            .WithRunningContent(footer)
+            .WithPageBackground(background)
+            .WithShowsRevisions(false);
+
+        RichTextDocument edited = EditOperations.Apply(source, ["inline:0:*:bold=on"]);
+
+        Assert.True(edited.Paragraphs[0].StyleAt(0).Bold);
+        Assert.Same(source.Tables[0], Assert.Single(edited.Tables));
+        Assert.Same(source.Sections[0], Assert.Single(edited.Sections));
+        Assert.Same(source.Shapes[0], Assert.Single(edited.Shapes));
+        Assert.Equal(footer, edited.RunningContent);
+        Assert.Equal(background, edited.PageBackground);
+        Assert.False(edited.ShowsRevisions);
+    }
+
+    [Fact]
+    public void Paragraph_Changes_Rebase_The_Table_Section_And_Shape()
+    {
+        RichTextDocument edited = EditOperations.Apply(TableDocument(), ["insert:0:Prefix", "split:2:2"]);
+
+        Assert.Equal(["Prefix", "Title", "Fi", "rst", "Second"], edited.Paragraphs.Select(paragraph => paragraph.Text));
+        DocumentTable table = Assert.Single(edited.Tables);
+        Assert.Equal(2, table.ParagraphIndex);
+        Assert.Equal(3, table.ParagraphCount);
+        Assert.Equal(2, table.Rows[0].Cells[0].ParagraphCount);
+        Assert.Equal(4, table.Rows[0].Cells[1].ParagraphIndex);
+        DocumentSection section = Assert.Single(edited.Sections);
+        // Core's default affinity includes an insertion at the section start.
+        Assert.Equal(0, section.ParagraphIndex);
+        Assert.Equal(5, section.ParagraphCount);
+        Assert.Equal(4, Assert.Single(edited.Shapes).ParagraphIndex);
+    }
+
+    [Fact]
+    public void A_Merge_Across_Table_Cell_Ownership_Is_Refused()
+    {
+        var exception = Assert.Throws<UsageException>(() => EditOperations.Apply(TableDocument(), ["merge:1"]));
+
+        Assert.Contains("different table cells or sections", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Editing_Docx_In_Place_Preserves_A_Table_Outside_The_Changed_Text()
+    {
+        using var harness = new CliHarness();
+        string path = harness.Path("table.docx");
+        var codec = new DocxDocumentCodec();
+        RichTextDocument source = TableDocument().WithSections([]).WithShapes([]);
+        DocumentIo.Save(source, path, codec, DocumentWriteOptions.Default);
+
+        CliHarness.RunExpecting(ExitCode.Ok, "edit", path, "--in-place", "--op", "inline:0:*:bold=on", "--quiet");
+        using var stream = File.OpenRead(path);
+        RichTextDocument edited = codec.Read(stream).Document;
+
+        Assert.True(edited.Paragraphs[0].StyleAt(0).Bold);
+        DocumentTable table = Assert.Single(edited.Tables);
+        Assert.Equal(2, Assert.Single(table.Rows).Cells.Count);
+        Assert.Equal(["Title", "First", "Second"], edited.Paragraphs.Select(paragraph => paragraph.Text));
+    }
+
+    private static RichTextDocument TableDocument() =>
+        RichTextDocument.FromPlainText("Title\nFirst\nSecond")
+            .WithTables([new DocumentTable(1, 2, [new TableRow([new TableCell(1, 1, 0), new TableCell(2, 1, 1)])])])
+            .WithSections([new DocumentSection(0, 3, 1, 0)])
+            .WithShapes([new DocumentShape(2, 0, 0, 12, 12, ShapeFill.Solid(BColor.Black))]);
 
     [Fact]
     public void A_Dollar_Means_The_End_Of_The_Paragraph()

@@ -119,9 +119,9 @@ public static class RoundtripCommand
         double? numTolerance = null;
         if (context.Line.Has("numeric-tolerance"))
         {
-            string? tolStr = context.Line.Get("numeric-tolerance");
-            if (!double.TryParse(tolStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double nt) || nt < 0)
-                throw new UsageException("The --numeric-tolerance option requires a non-negative number.");
+            double nt = context.Line.GetDouble("numeric-tolerance", 0);
+            if (nt < 0)
+                throw new UsageException("The --numeric-tolerance option requires a non-negative number.", context.Line.Spec.Name);
             numTolerance = nt;
         }
 
@@ -405,15 +405,5 @@ public static class RoundtripCommand
         return path;
     }
 
-    private static DiffStyle ParseDiffStyle(CommandLine line)
-    {
-        string value = line.Get("diff-style", "overlay")!;
-        return value.ToLowerInvariant() switch
-        {
-            "overlay" => DiffStyle.Overlay,
-            "mask" => DiffStyle.Mask,
-            "heat" => DiffStyle.Heat,
-            _ => throw new UsageException("--diff-style expects overlay, mask, or heat, not \"" + value + "\"."),
-        };
-    }
+    private static DiffStyle ParseDiffStyle(CommandLine line) => DocumentOptions.ParseDiffStyle(line);
 }

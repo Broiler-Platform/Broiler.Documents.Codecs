@@ -100,7 +100,8 @@ public static class ExtractCommand
         bool headers = context.Line.Has("headers");
         bool fillMerged = context.Line.Has("fill-merged");
         string emptyValue = context.Line.Get("empty", "")!;
-        char delimiter = ParseDelimiter(context.Line.Get("delimiter", "comma"));
+        string? rawDelimiter = context.Line.Get("delimiter");
+        char delimiter = string.IsNullOrEmpty(rawDelimiter) ? ',' : DocumentOptions.ParseDelimiter(rawDelimiter);
 
         if (loaded.Document.Tables.Count == 0)
         {
@@ -167,16 +168,22 @@ public static class ExtractCommand
         }
 
         var extractedTables = TableExtractor.ExtractAll(loaded.Document, options, tableIndices);
-        string payload = TableExtractor.RenderCombined(extractedTables, targetFormat, options, loaded.Document);
+        string? outTemplate = context.Line.Has("out") ? context.Line.Require("out") : null;
+        bool perTableTemplate = outTemplate is not null &&
+            outTemplate != DocumentIo.StandardStreamToken &&
+            (outTemplate.Contains("{table}") || outTemplate.Contains("{index}") || outTemplate.Contains("{n}"));
 
-        if (context.Line.Has("out"))
+        string? payload = !perTableTemplate || context.Json
+            ? TableExtractor.RenderCombined(extractedTables, targetFormat, options, loaded.Document)
+            : null;
+
+        if (outTemplate is not null)
         {
-            string outTemplate = context.Line.Require("out");
             if (outTemplate == DocumentIo.StandardStreamToken)
             {
-                context.WriteOutLine(payload);
+                context.WriteOutLine(payload!);
             }
-            else if (outTemplate.Contains("{table}") || outTemplate.Contains("{index}") || outTemplate.Contains("{n}"))
+            else if (perTableTemplate)
             {
                 foreach (var table in extractedTables)
                 {
@@ -193,47 +200,34 @@ public static class ExtractCommand
             }
             else
             {
-                DocumentIo.WriteAllBytes(outTemplate, Encoding.UTF8.GetBytes(payload));
+                DocumentIo.WriteAllBytes(outTemplate, Encoding.UTF8.GetBytes(payload!));
                 context.Report($"wrote {outTemplate} ({targetFormat})");
             }
         }
         else
         {
-            context.WriteOutLine(payload);
+            context.WriteOutLine(payload!);
         }
 
-        var tablesArray = new JsonArray();
-        foreach (var t in extractedTables)
-            tablesArray.Add(t.ToJson());
+        if (context.Json)
+        {
+            var tablesArray = new JsonArray();
+            foreach (var t in extractedTables)
+                tablesArray.Add(t.ToJson());
 
-        context.Result["source"] = source;
-        context.Result["format"] = loaded.FormatName;
-        context.Result["targetFormat"] = targetFormat;
-        context.Result["tableCount"] = loaded.Document.Tables.Count;
-        context.Result["extractedCount"] = extractedTables.Count;
-        context.Result["tables"] = tablesArray;
-        context.Result["content"] = payload;
-        context.Result["diagnostics"] = DocumentReport.ToJson(loaded.Diagnostics);
+            context.Result["source"] = source;
+            context.Result["format"] = loaded.FormatName;
+            context.Result["targetFormat"] = targetFormat;
+            context.Result["tableCount"] = loaded.Document.Tables.Count;
+            context.Result["extractedCount"] = extractedTables.Count;
+            context.Result["tables"] = tablesArray;
+            context.Result["content"] = payload;
+            context.Result["diagnostics"] = DocumentReport.ToJson(loaded.Diagnostics);
+        }
 
         return DocumentReport.ApplyFailOn(
             loaded.Diagnostics,
             DocumentOptions.FailOnFrom(context.Line),
             ExitCode.Ok);
-    }
-
-    private static char ParseDelimiter(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-            return ',';
-
-        return value.ToLowerInvariant() switch
-        {
-            "comma" => ',',
-            "semicolon" => ';',
-            "tab" => '\t',
-            "pipe" => '|',
-            _ when value.Length == 1 && value[0] is not ('"' or '\r' or '\n') => value[0],
-            _ => throw new UsageException("--delimiter expects one character other than a quote or line break, or comma, semicolon, tab, pipe.")
-        };
     }
 }

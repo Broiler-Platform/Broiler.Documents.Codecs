@@ -88,4 +88,34 @@ public sealed class FontMetricPathTests
         Assert.Null(fonts.MetricPath(Font("Arial Narrow")));
         Assert.Null(fonts.VerticalMetrics(Font("Arial Narrow")));
     }
+
+    [Fact]
+    public void Explicit_Font_File_Overrides_Scanned_Directory_Regular_Face()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "broiler-font-test-" + Guid.NewGuid().ToString("N"));
+        string explicitFile = Path.Combine(Path.GetTempPath(), "broiler-explicit-" + Guid.NewGuid().ToString("N") + ".ttf");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string scannedFirst = Path.Combine(tempDir, "TestSans-Regular.ttf");
+            File.WriteAllBytes(scannedFirst, []);
+            File.WriteAllBytes(explicitFile, []);
+
+            FontResolution dirOnly = FontResolution.FromCommandLine(
+                CommandLine.Parse(Spec, ["--font-dir", tempDir]), hostFallback: null);
+            Assert.Equal(scannedFirst, dirOnly.MetricPath(Font("TestSans")));
+
+            FontResolution overridden = FontResolution.FromCommandLine(
+                CommandLine.Parse(Spec, ["--font-dir", tempDir, "--font-file", "TestSans=" + explicitFile]),
+                hostFallback: null);
+            Assert.Equal(explicitFile, overridden.MetricPath(Font("TestSans")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+            if (File.Exists(explicitFile))
+                File.Delete(explicitFile);
+        }
+    }
 }

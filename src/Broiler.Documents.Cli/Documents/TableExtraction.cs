@@ -33,13 +33,41 @@ public sealed class TableExtractOptions
 /// </summary>
 public sealed class ExtractedTable
 {
+    private IReadOnlyList<IReadOnlyDictionary<string, string>>? _records;
+
     public int TableIndex { get; init; }
     public string Bounds { get; init; } = string.Empty;
     public int RowCount { get; init; }
     public int ColumnCount { get; init; }
     public IReadOnlyList<string> Headers { get; init; } = [];
     public IReadOnlyList<IReadOnlyList<string>> Rows { get; init; } = [];
-    public IReadOnlyList<IReadOnlyDictionary<string, string>> Records { get; init; } = [];
+    public IReadOnlyList<IReadOnlyDictionary<string, string>> Records
+    {
+        get => _records ??= BuildRecords();
+        init => _records = value;
+    }
+    internal bool HasHeaderRow { get; init; }
+    internal int FirstRowIndex { get; init; }
+    internal int FirstColumnIndex { get; init; }
+    internal string EmptyValue { get; init; } = string.Empty;
+
+    private List<IReadOnlyDictionary<string, string>> BuildRecords()
+    {
+        int dataStartRow = HasHeaderRow ? 1 : 0;
+        var records = new List<IReadOnlyDictionary<string, string>>(Math.Max(0, Rows.Count - dataStartRow));
+        for (int r = dataStartRow; r < Rows.Count; r++)
+        {
+            var row = Rows[r];
+            var dict = new Dictionary<string, string>(Headers.Count, StringComparer.OrdinalIgnoreCase);
+            for (int c = 0; c < Headers.Count; c++)
+            {
+                string val = c < row.Count ? row[c] : EmptyValue;
+                dict[Headers[c]] = val;
+            }
+            records.Add(dict);
+        }
+        return records;
+    }
 
     public JsonObject ToJson()
     {
@@ -89,9 +117,7 @@ public sealed class ExtractedTable
             "json" => RenderJson(options.Headers),
             "markdown" or "md" => RenderMarkdown(options.Headers),
             "html" or "htm" => RenderHtml(options.Headers),
-            "text" or "grid" => sourceTable is not null
-                ? TableIntrospection.RenderGrid(sourceTable, sourceDoc, options.Evaluate, options.Culture)
-                : RenderTextGrid(),
+            "text" or "grid" => RenderTextGrid(sourceTable),
             _ => RenderCsv(options.Delimiter)
         };
     }
@@ -159,19 +185,9 @@ public sealed class ExtractedTable
             return "(empty table)\n";
 
         var sb = new StringBuilder();
-        IReadOnlyList<string> headerRow;
-        IEnumerable<IReadOnlyList<string>> dataRows;
-
-        if (useHeaders || Headers.Count == ColumnCount)
-        {
-            headerRow = Headers;
-            dataRows = Rows.Skip(1);
-        }
-        else
-        {
-            headerRow = [.. Enumerable.Range(0, ColumnCount).Select(CellAddress.ColumnToLetters)];
-            dataRows = Rows;
-        }
+        IReadOnlyList<string> headerRow = Headers.Count == ColumnCount || useHeaders ? Headers
+            : [.. Enumerable.Range(0, ColumnCount).Select(CellAddress.ColumnToLetters)];
+        IEnumerable<IReadOnlyList<string>> dataRows = HasHeaderRow || useHeaders ? Rows.Skip(1) : Rows;
 
         // Header
         sb.Append("| ").Append(string.Join(" | ", headerRow.Select(EscapeMarkdown))).AppendLine(" |");
@@ -201,9 +217,9 @@ public sealed class ExtractedTable
         sb.AppendLine("<table>");
 
         IReadOnlyList<string> headerRow = Headers;
-        IEnumerable<IReadOnlyList<string>> dataRows = Rows;
+        IEnumerable<IReadOnlyList<string>> dataRows = HasHeaderRow || useHeaders ? Rows.Skip(1) : Rows;
 
-        if ((useHeaders || Headers.Count == ColumnCount) && Rows.Count > 0)
+        if ((HasHeaderRow || useHeaders || Headers.Count == ColumnCount) && Rows.Count > 0)
         {
             sb.AppendLine("  <thead>");
             sb.AppendLine("    <tr>");
@@ -213,7 +229,6 @@ public sealed class ExtractedTable
             }
             sb.AppendLine("    </tr>");
             sb.AppendLine("  </thead>");
-            dataRows = Rows.Skip(1);
         }
 
         sb.AppendLine("  <tbody>");
@@ -232,73 +247,20 @@ public sealed class ExtractedTable
         return sb.ToString();
     }
 
-    private string RenderTextGrid()
-    {
-        if (Rows.Count == 0 || ColumnCount == 0)
-            return "(empty table)\n";
-
-        int[] colWidths = new int[ColumnCount];
-        for (int c = 0; c < ColumnCount; c++)
-        {
-            string colLetter = CellAddress.ColumnToLetters(c);
-            colWidths[c] = Math.Max(3, colLetter.Length);
-        }
-
-        foreach (var row in Rows)
-        {
-            for (int c = 0; c < Math.Min(ColumnCount, row.Count); c++)
+    private string RenderTextGrid(DocumentTable? sourceTable) =>
+        TableBoxGridRenderer.Render(
+            Rows.Count,
+            ColumnCount,
+            (r, c) =>
             {
-                int len = row[c].Length;
-                if (len > 40) len = 40;
-                if (len > colWidths[c])
-                    colWidths[c] = len;
-            }
-        }
-
-        int rowHeaderWidth = Math.Max(2, Rows.Count.ToString(CultureInfo.InvariantCulture).Length);
-        var sb = new StringBuilder();
-
-        sb.Append('┌').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < ColumnCount; c++)
-            sb.Append('┬').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┐");
-
-        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(' ');
-        for (int c = 0; c < ColumnCount; c++)
-        {
-            string colLetter = CellAddress.ColumnToLetters(c);
-            sb.Append("│ ").Append(colLetter.PadRight(colWidths[c])).Append(' ');
-        }
-        sb.AppendLine("│");
-
-        sb.Append('├').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < ColumnCount; c++)
-            sb.Append('┼').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┤");
-
-        for (int r = 0; r < Rows.Count; r++)
-        {
-            string rowNum = (r + 1).ToString(CultureInfo.InvariantCulture).PadLeft(rowHeaderWidth);
-            sb.Append("│ ").Append(rowNum).Append(' ');
-
-            var row = Rows[r];
-            for (int c = 0; c < ColumnCount; c++)
-            {
-                string text = c < row.Count ? row[c] : "";
-                if (text.Length > 40)
-                    text = text[..37] + "...";
-                sb.Append("│ ").Append(text.PadRight(colWidths[c])).Append(' ');
-            }
-            sb.AppendLine("│");
-        }
-
-        sb.Append('└').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < ColumnCount; c++)
-            sb.Append('┴').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┘");
-
-        return sb.ToString();
-    }
+                var row = Rows[r];
+                return c < row.Count ? row[c].Replace("\r", "").Replace('\n', ' ') : string.Empty;
+            },
+            r => (r == 0 && HasHeaderRow) ||
+                (sourceTable is not null && FirstRowIndex + r < sourceTable.Rows.Count &&
+                    sourceTable.Rows[FirstRowIndex + r].IsHeader),
+            FirstRowIndex,
+            FirstColumnIndex);
 
     private static string EscapeCsvField(string? value, char delimiter)
     {
@@ -429,30 +391,18 @@ public static class TableExtractor
             }
         }
 
-        var records = new List<IReadOnlyDictionary<string, string>>();
-        int dataStartRow = hasHeaders ? 1 : 0;
-
-        for (int r = dataStartRow; r < rows.Count; r++)
-        {
-            var row = rows[r];
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            for (int c = 0; c < headers.Count; c++)
-            {
-                string val = c < row.Count ? row[c] : options.EmptyValue;
-                dict[headers[c]] = val;
-            }
-            records.Add(dict);
-        }
-
         return new ExtractedTable
         {
             TableIndex = tableIndex,
             Bounds = bounds,
             RowCount = extractedRowCount,
             ColumnCount = extractedColCount,
+            HasHeaderRow = hasHeaders,
+            FirstRowIndex = minRow,
+            FirstColumnIndex = minCol,
+            EmptyValue = options.EmptyValue,
             Headers = headers,
             Rows = rows,
-            Records = records,
         };
     }
 

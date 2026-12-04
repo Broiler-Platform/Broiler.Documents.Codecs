@@ -21,12 +21,9 @@ namespace Broiler.Documents.Cli.Documents;
 /// the text you would expect rather than demanding escapes for a common case.
 /// </para>
 /// <para>
-/// Edits work on the paragraph list and rebuild the document, rather than
-/// driving the model's position-based editor. That is deliberate: positions are
-/// opaque by contract (ADR 0014) and cannot be constructed from the integer
-/// offsets a script has to speak in, while <c>RichTextParagraph</c> exposes the
-/// offset-addressed operations publicly. The paragraph and character offsets a
-/// script uses are therefore exactly the ones <c>dump --as json</c> reports.
+/// Edits use the paragraph and character offsets reported by <c>dump --as json</c>.
+/// Changes to paragraph ranges carry the model's tables, sections and shapes
+/// through the same range adjustment rules as other document edits.
 /// </para>
 /// <para>
 /// Every edit is checked against the document it is about to change, and an
@@ -106,12 +103,23 @@ public static class EditOperations
         ArgumentNullException.ThrowIfNull(operations);
 
         var paragraphs = document.Paragraphs.ToList();
+        IReadOnlyList<DocumentTable> tables = document.Tables;
+        IReadOnlyList<DocumentSection> sections = document.Sections;
+        IReadOnlyList<DocumentShape> shapes = document.Shapes;
         int index = 0;
         foreach (string operation in operations)
         {
             try
             {
-                ApplyOne(paragraphs, operation, resources);
+                if (ApplyOne(paragraphs, operation, resources, tables, sections) is ParagraphChange change &&
+                    change.Removed != change.Inserted)
+                {
+                    tables = [.. tables.Select(table => table.Shifted(change.At, change.Removed, change.Inserted))
+                        .OfType<DocumentTable>()];
+                    sections = [.. sections.Select(section => section.Shifted(change.At, change.Removed, change.Inserted))
+                        .OfType<DocumentSection>()];
+                    shapes = [.. shapes.Select(shape => ShiftShape(shape, change, paragraphs.Count))];
+                }
             }
             catch (UsageException exception)
             {
@@ -122,46 +130,107 @@ public static class EditOperations
             index++;
         }
 
-        return RichTextDocument.FromParagraphs(paragraphs);
+        if (index == 0)
+            return document;
+
+        RichTextDocument edited = RichTextDocument.FromParagraphs(paragraphs);
+        if (!ReferenceEquals(document.RunningContent, RunningContent.Empty))
+            edited = edited.WithRunningContent(document.RunningContent);
+        if (shapes.Count > 0)
+            edited = edited.WithShapes(shapes);
+        if (document.PageGeometry is not null)
+            edited = edited.WithPageGeometry(document.PageGeometry);
+        if (tables.Count > 0)
+            edited = edited.WithTables(tables);
+        if (!document.StyleDefaults.Equals(DocumentStyleDefaults.Default))
+            edited = edited.WithStyleDefaults(document.StyleDefaults);
+        if (sections.Count > 0)
+            edited = edited.WithSections(sections);
+        if (document.PageBackground is not null)
+            edited = edited.WithPageBackground(document.PageBackground);
+        if (!document.NoteNumbering.Equals(NoteNumbering.Default))
+            edited = edited.WithNoteNumbering(document.NoteNumbering);
+        if (!document.ShowsRevisions)
+            edited = edited.WithShowsRevisions(false);
+        return edited;
     }
 
-    private static void ApplyOne(List<RichTextParagraph> paragraphs, string operation, DocumentConversionContextBuilder? resources)
+    private readonly record struct ParagraphChange(int At, int Removed, int Inserted);
+
+    private static DocumentShape ShiftShape(DocumentShape shape, ParagraphChange change, int count)
+    {
+        if (shape.IsPageAnchored || shape.ParagraphIndex < change.At)
+            return shape;
+
+        int anchor = shape.ParagraphIndex >= change.At + change.Removed
+            ? shape.ParagraphIndex + change.Inserted - change.Removed
+            : change.At;
+        anchor = Math.Clamp(anchor, 0, count - 1);
+        return anchor == shape.ParagraphIndex ? shape : shape.WithParagraphIndex(anchor);
+    }
+
+    private static ParagraphChange? ApplyOne(
+        List<RichTextParagraph> paragraphs,
+        string operation,
+        DocumentConversionContextBuilder? resources,
+        IReadOnlyList<DocumentTable> tables,
+        IReadOnlyList<DocumentSection> sections)
     {
         string[] fields = SplitFields(operation);
         string verb = fields[0].Trim().ToLowerInvariant();
+        int before = paragraphs.Count;
 
         switch (verb)
         {
             case "append":
                 AppendParagraphs(paragraphs, TailFrom(operation, 1));
-                return;
+                return new ParagraphChange(before, 0, paragraphs.Count - before);
 
             case "insert":
-                InsertParagraphs(
-                    paragraphs,
-                    ParagraphIndex(paragraphs, Field(fields, 1, "P"), allowEnd: true),
-                    TailFrom(operation, 2));
-                return;
+            {
+                int at = ParagraphIndex(paragraphs, Field(fields, 1, "P"), allowEnd: true);
+                InsertParagraphs(paragraphs, at, TailFrom(operation, 2));
+                return new ParagraphChange(at, 0, paragraphs.Count - before);
+            }
 
             case "text":
-                SetText(paragraphs, ParagraphIndex(paragraphs, Field(fields, 1, "P")), TailFrom(operation, 2));
-                return;
+            {
+                int at = ParagraphIndex(paragraphs, Field(fields, 1, "P"));
+                SetText(paragraphs, at, TailFrom(operation, 2));
+                return new ParagraphChange(at, 1, paragraphs.Count - before + 1);
+            }
 
             case "delete":
-                DeleteParagraphs(paragraphs, ParagraphRange(paragraphs, Field(fields, 1, "PARAGRAPHS")));
-                return;
+            {
+                (int start, int end) = ParagraphRange(paragraphs, Field(fields, 1, "PARAGRAPHS"));
+                int removed = end - start + 1;
+                DeleteParagraphs(paragraphs, (start, end));
+                return new ParagraphChange(start, removed, paragraphs.Count - before + removed);
+            }
 
             case "merge":
-                Merge(paragraphs, ParagraphIndex(paragraphs, Field(fields, 1, "P")));
-                return;
+            {
+                int at = ParagraphIndex(paragraphs, Field(fields, 1, "P"));
+                if (at + 1 < before &&
+                    (CrossesTableBoundary(tables, at) ||
+                     sections.Any(section => SeparatesParagraphs(section.ParagraphIndex, section.ParagraphEnd, at))))
+                {
+                    throw new UsageException("The two paragraphs belong to different table cells or sections.");
+                }
+                Merge(paragraphs, at);
+                return new ParagraphChange(at, 2, 1);
+            }
 
             case "split":
-                Split(paragraphs, ParagraphIndex(paragraphs, Field(fields, 1, "P")), Field(fields, 2, "OFFSET"));
-                return;
+            {
+                int at = ParagraphIndex(paragraphs, Field(fields, 1, "P"));
+                Split(paragraphs, at, Field(fields, 2, "OFFSET"));
+                return new ParagraphChange(at, 1, 2);
+            }
 
             case "replace":
                 Replace(paragraphs, Unescape(Field(fields, 1, "SEARCH")), Unescape(TailFrom(operation, 2)));
-                return;
+                return null;
 
             case "inline":
                 // PROPS is the last field, so it takes the rest of the line,
@@ -176,7 +245,7 @@ public static class EditOperations
                     ParagraphRange(paragraphs, Field(fields, 1, "PARAGRAPHS")),
                     Field(fields, 2, "CHARS"),
                     ParseInlineDelta(TailFrom(operation, 3, name: "PROPS")));
-                return;
+                return null;
 
             case "clear":
                 ApplyInline(
@@ -184,7 +253,7 @@ public static class EditOperations
                     ParagraphRange(paragraphs, Field(fields, 1, "PARAGRAPHS")),
                     Field(fields, 2, "CHARS"),
                     InlineStyleDelta.Clear);
-                return;
+                return null;
 
             case "image":
                 InsertImage(
@@ -193,7 +262,7 @@ public static class EditOperations
                     Field(fields, 2, "OFFSET"),
                     TailFrom(operation, 3, unescape: false),
                     resources);
-                return;
+                return null;
 
             case "para":
                 // Its last field too. No paragraph property carries a colon
@@ -203,7 +272,7 @@ public static class EditOperations
                     paragraphs,
                     ParagraphRange(paragraphs, Field(fields, 1, "PARAGRAPHS")),
                     ParseParagraphDelta(TailFrom(operation, 2, name: "PROPS")));
-                return;
+                return null;
 
             default:
                 throw new UsageException(
@@ -211,6 +280,33 @@ public static class EditOperations
                     "delete, merge, split, replace, inline, clear, para, image.");
         }
     }
+
+    private static bool CrossesTableBoundary(IReadOnlyList<DocumentTable> tables, int first)
+    {
+        foreach (DocumentTable table in tables)
+        {
+            if (SeparatesParagraphs(table.ParagraphIndex, table.ParagraphEnd, first))
+                return true;
+            if (first < table.ParagraphIndex || first >= table.ParagraphEnd)
+                continue;
+
+            foreach (TableRow row in table.Rows)
+            {
+                foreach (TableCell cell in row.Cells)
+                {
+                    if (SeparatesParagraphs(cell.ParagraphIndex, cell.ParagraphEnd, first) ||
+                        CrossesTableBoundary(cell.Tables, first))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool SeparatesParagraphs(int start, int end, int first) =>
+        start < end && (start == first + 1 || end == first + 1);
 
     private static void AppendParagraphs(List<RichTextParagraph> paragraphs, string text)
     {
@@ -396,36 +492,19 @@ public static class EditOperations
     /// </remarks>
     private static string ContentTypeFor(string path, byte[] bytes)
     {
-        ReadOnlySpan<byte> span = bytes;
+        if (DocumentImageFormats.ContentTypeForSignature(bytes) is string fromSignature)
+            return fromSignature;
 
-        if (span.Length >= 8 && span[0] == 0x89 && span[1] == 0x50 && span[2] == 0x4E && span[3] == 0x47)
-            return "image/png";
-        if (span.Length >= 3 && span[0] == 0xFF && span[1] == 0xD8 && span[2] == 0xFF)
-            return "image/jpeg";
-        if (span.Length >= 6 && span[0] == 0x47 && span[1] == 0x49 && span[2] == 0x46)
-            return "image/gif";
-        if (span.Length >= 2 && span[0] == 0x42 && span[1] == 0x4D)
-            return "image/bmp";
-        if (span.Length >= 12 &&
-            span[0] == 0x52 && span[1] == 0x49 && span[2] == 0x46 && span[3] == 0x46 &&
-            span[8] == 0x57 && span[9] == 0x45 && span[10] == 0x42 && span[11] == 0x50)
-        {
-            return "image/webp";
-        }
+        string extension = Path.GetExtension(path);
+        if (DocumentImageFormats.ContentTypeForExtension(extension) is string fromExtension)
+            return fromExtension;
 
-        return Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".gif" => "image/gif",
-            ".bmp" => "image/bmp",
-            ".webp" => "image/webp",
-            ".tif" or ".tiff" => "image/tiff",
-            ".svg" => "image/svg+xml",
-            _ => throw new UsageException(
-                "Cannot tell what kind of image \"" + path + "\" is: its bytes match no known " +
-                "signature and its extension is not one this tool recognizes."),
-        };
+        if (extension.Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            return "image/svg+xml";
+
+        throw new UsageException(
+            "Cannot tell what kind of image \"" + path + "\" is: its bytes match no known " +
+            "signature and its extension is not one this tool recognizes.");
     }
 
     private static void ApplyParagraph(List<RichTextParagraph> paragraphs, (int Start, int End) range, ParagraphStyleDelta delta)

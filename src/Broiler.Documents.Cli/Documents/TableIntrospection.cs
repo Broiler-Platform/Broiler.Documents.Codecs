@@ -384,7 +384,7 @@ public static class TableIntrospection
         int continuationSlots = 0;
         int emptySlots = 0;
 
-        TableEvaluationResult eval = TableFormulaEngine.Evaluate(table, document);
+        TableEvaluationResult? eval = null;
 
         var mergedRegions = new List<TableMergedRegion>();
         var seenMergedRoots = new HashSet<TableCell>();
@@ -452,8 +452,6 @@ public static class TableIntrospection
             for (int c = 0; c < colCount; c++)
             {
                 TableGridSlot slot = grid.GetSlot(r, c);
-                string coord = new CellAddress(r, c).Format();
-                var cellAddress = new CellAddress(r, c);
 
                 if (slot.IsEmpty)
                 {
@@ -464,7 +462,7 @@ public static class TableIntrospection
                     {
                         cells.Add(new TableCellReport
                         {
-                            Coordinate = coord,
+                            Coordinate = new CellAddress(r, c).Format(),
                             Row = r,
                             Column = c,
                             RowSpan = 1,
@@ -486,7 +484,7 @@ public static class TableIntrospection
                     {
                         cells.Add(new TableCellReport
                         {
-                            Coordinate = coord,
+                            Coordinate = new CellAddress(r, c).Format(),
                             Row = r,
                             Column = c,
                             RowSpan = slot.RowSpan,
@@ -502,6 +500,8 @@ public static class TableIntrospection
 
                 rootCells++;
                 TableCell rootCell = slot.RootCell!;
+                var cellAddress = new CellAddress(r, c);
+                string? coord = includeCells ? cellAddress.Format() : null;
                 string cellText = GetCellText(rootCell, document);
 
                 string? formulaExpr = !string.IsNullOrWhiteSpace(rootCell.Formula)
@@ -517,6 +517,8 @@ public static class TableIntrospection
 
                 if (isFormula)
                 {
+                    eval ??= TableFormulaEngine.Evaluate(table, document);
+                    coord ??= cellAddress.Format();
                     var deps = eval.Dependencies.TryGetValue(cellAddress, out var depSet)
                         ? depSet
                         : TableFormulaEngine.ExtractDependencies(formulaExpr!, cellAddress, rowCount, colCount, grid);
@@ -589,7 +591,7 @@ public static class TableIntrospection
                 {
                     cells.Add(new TableCellReport
                     {
-                        Coordinate = coord,
+                        Coordinate = coord!,
                         Row = r,
                         Column = c,
                         RowSpan = rootCell.RowSpan,
@@ -786,107 +788,21 @@ public static class TableIntrospection
 
         TableEvaluationResult? eval = evaluate ? TableFormulaEngine.Evaluate(table, document) : null;
 
-        // Determine column widths
-        // Row number column width
-        int rowHeaderWidth = Math.Max(2, rowCount.ToString(CultureInfo.InvariantCulture).Length);
-        int[] colWidths = new int[colCount];
-
-        for (int c = 0; c < colCount; c++)
-        {
-            string colLetter = CellAddress.ColumnToLetters(c);
-            colWidths[c] = Math.Max(3, colLetter.Length);
-        }
-
-        for (int r = 0; r < rowCount; r++)
-        {
-            for (int c = 0; c < colCount; c++)
+        return TableBoxGridRenderer.Render(
+            rowCount,
+            colCount,
+            (r, c) =>
             {
                 TableGridSlot slot = grid.GetSlot(r, c);
-                string text = "";
                 if (slot.IsRoot && slot.RootCell is TableCell cell)
                 {
-                    if (evaluate && eval is not null)
-                        text = eval.GetFormattedValue(r, c, culture).Text;
-                    else
-                        text = GetCellText(cell, document).Replace("\r", "").Replace("\n", " ");
-                }
-                else if (slot.IsContinuation)
-                {
-                    text = "";
+                    return evaluate && eval is not null
+                        ? eval.GetFormattedValue(r, c, culture).Text
+                        : GetCellText(cell, document).Replace("\r", "").Replace("\n", " ");
                 }
 
-                if (text.Length > 40)
-                    text = text[..37] + "...";
-
-                if (text.Length > colWidths[c])
-                    colWidths[c] = text.Length;
-            }
-        }
-
-        var sb = new StringBuilder();
-
-        // Top line
-        sb.Append('┌').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < colCount; c++)
-            sb.Append('┬').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┐");
-
-        // Column letters header row
-        sb.Append("│ ").Append(new string(' ', rowHeaderWidth)).Append(' ');
-        for (int c = 0; c < colCount; c++)
-        {
-            string colLetter = CellAddress.ColumnToLetters(c);
-            sb.Append("│ ").Append(colLetter.PadRight(colWidths[c])).Append(' ');
-        }
-        sb.AppendLine("│");
-
-        // Header separator
-        sb.Append('├').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < colCount; c++)
-            sb.Append('┼').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┤");
-
-        // Data rows
-        for (int r = 0; r < rowCount; r++)
-        {
-            string rowNum = (r + 1).ToString(CultureInfo.InvariantCulture).PadLeft(rowHeaderWidth);
-            sb.Append("│ ").Append(rowNum).Append(' ');
-
-            for (int c = 0; c < colCount; c++)
-            {
-                TableGridSlot slot = grid.GetSlot(r, c);
-                string text = "";
-                if (slot.IsRoot && slot.RootCell is TableCell cell)
-                {
-                    if (evaluate && eval is not null)
-                        text = eval.GetFormattedValue(r, c, culture).Text;
-                    else
-                        text = GetCellText(cell, document).Replace("\r", "").Replace("\n", " ");
-                }
-
-                if (text.Length > 40)
-                    text = text[..37] + "...";
-
-                sb.Append("│ ").Append(text.PadRight(colWidths[c])).Append(' ');
-            }
-            sb.AppendLine("│");
-
-            // Row separator if header row or if last row
-            if (r < rowCount - 1 && table.Rows.Count > r && table.Rows[r].IsHeader)
-            {
-                sb.Append('╞').Append(new string('═', rowHeaderWidth + 2));
-                for (int c = 0; c < colCount; c++)
-                    sb.Append('╪').Append(new string('═', colWidths[c] + 2));
-                sb.AppendLine("╡");
-            }
-        }
-
-        // Bottom line
-        sb.Append('└').Append(new string('─', rowHeaderWidth + 2));
-        for (int c = 0; c < colCount; c++)
-            sb.Append('┴').Append(new string('─', colWidths[c] + 2));
-        sb.AppendLine("┘");
-
-        return sb.ToString();
+                return string.Empty;
+            },
+            r => table.Rows.Count > r && table.Rows[r].IsHeader);
     }
 }

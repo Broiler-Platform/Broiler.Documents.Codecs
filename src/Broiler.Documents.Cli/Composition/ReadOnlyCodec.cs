@@ -25,23 +25,25 @@ namespace Broiler.Documents.Cli.Composition;
 /// members refuse as well, so nothing that forgot to ask gets a PDF out of it.
 /// </para>
 /// </remarks>
-public sealed class ReadOnlyCodec(DocumentCodec inner) : DocumentCodec((inner ?? throw new ArgumentNullException(nameof(inner))).Descriptor)
+public sealed class ReadOnlyCodec(DocumentCodec inner) : DelegatingDocumentCodec(inner)
 {
-    /// <summary>The codec reads are delegated to.</summary>
-    public DocumentCodec Inner { get; } = inner;
-
-    public override bool CanRead => Inner.CanRead;
-
     public override bool CanWrite => false;
 
-    public override DocumentProbeResult Probe(DocumentProbeRequest request) => Inner.Probe(request);
-
-    public override DocumentReadResult Read(Stream source, DocumentReadOptions? options = null) => Inner.Read(source, options);
-
-    public override DocumentReadResult Read(DocumentReadRequest request) => Inner.Read(request);
-
-    public override ValueTask<DocumentReadResult> ReadAsync(DocumentReadRequest request) => Inner.ReadAsync(request);
-
     public override DocumentWriteResult Write(RichTextDocument document, Stream destination, DocumentWriteOptions? options = null) =>
-        throw new NotSupportedException("This tool does not write " + Name + ".");
+        throw CreateWriteNotSupported();
+
+    public override DocumentWriteResult Write(DocumentWriteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        throw CreateWriteNotSupported();
+    }
+
+    public override ValueTask<DocumentWriteResult> WriteAsync(DocumentWriteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        throw CreateWriteNotSupported();
+    }
+
+    private NotSupportedException CreateWriteNotSupported() =>
+        new("This tool does not write " + Name + ".");
 }

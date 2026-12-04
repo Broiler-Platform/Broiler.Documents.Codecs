@@ -76,14 +76,17 @@ public static class Program
         if (name is "--version" or "-v")
             name = "version";
 
+        bool jsonRequested = HasJsonFlag(arguments);
+
         CommandEntry? entry = registry.Find(name);
         if (entry is null)
         {
-            error.WriteLine("error: unknown command '" + name + "'.");
+            string unknownMessage = "unknown command '" + name + "'.";
+            error.WriteLine("error: " + unknownMessage);
             if (registry.Suggest(name) is string suggestion)
                 error.WriteLine("Did you mean '" + suggestion + "'?");
             error.WriteLine("Run '" + HelpText.ToolName + " --help' for the command list.");
-            return ExitCode.Usage;
+            return Finish(null, name, ExitCode.Usage, output, unknownMessage, jsonRequested);
         }
 
         CommandContext? context = null;
@@ -109,7 +112,7 @@ public static class Program
             error.WriteLine(
                 "Run '" + HelpText.ToolName + " " + (exception.CommandName ?? entry.Spec.Name) +
                 " --help' for this command's options.");
-            return Finish(context, entry.Spec.Name, ExitCode.Usage, output, exception.Message);
+            return Finish(context, entry.Spec.Name, ExitCode.Usage, output, exception.Message, jsonRequested);
         }
         catch (DocumentIoException exception)
         {
@@ -120,24 +123,24 @@ public static class Program
                 context.Result["sourceFormat"] = exception.SourceFormat;
             }
             error.WriteLine("error: " + exception.Message);
-            return Finish(context, entry.Spec.Name, exception.ExitCode, output, exception.Message);
+            return Finish(context, entry.Spec.Name, exception.ExitCode, output, exception.Message, jsonRequested);
         }
         catch (DocumentException exception)
         {
             // A codec refused the input outright rather than reporting it as a
             // diagnostic: a limit was exceeded, or the bytes were unusable.
             error.WriteLine("error: " + exception.Message);
-            return Finish(context, entry.Spec.Name, ExitCode.Read, output, exception.Message);
+            return Finish(context, entry.Spec.Name, ExitCode.Read, output, exception.Message, jsonRequested);
         }
         catch (IOException exception)
         {
             error.WriteLine("error: " + exception.Message);
-            return Finish(context, entry.Spec.Name, ExitCode.Input, output, exception.Message);
+            return Finish(context, entry.Spec.Name, ExitCode.Input, output, exception.Message, jsonRequested);
         }
         catch (UnauthorizedAccessException exception)
         {
             error.WriteLine("error: " + exception.Message);
-            return Finish(context, entry.Spec.Name, ExitCode.Input, output, exception.Message);
+            return Finish(context, entry.Spec.Name, ExitCode.Input, output, exception.Message, jsonRequested);
         }
         catch (Exception exception)
         {
@@ -146,7 +149,7 @@ public static class Program
             // needs to be able to paste it into a bug report.
             error.WriteLine("internal error: " + exception.Message);
             error.WriteLine(exception.ToString());
-            return Finish(context, entry.Spec.Name, ExitCode.Internal, output, exception.Message);
+            return Finish(context, entry.Spec.Name, ExitCode.Internal, output, exception.Message, jsonRequested);
         }
     }
 
@@ -169,10 +172,48 @@ public static class Program
         InspectCommands.Version(),
     ]);
 
-    private static int Finish(CommandContext? context, string commandName, int exitCode, TextWriter output, string message)
+    private static bool HasJsonFlag(IReadOnlyList<string> arguments)
+    {
+        for (int i = 1; i < arguments.Count; i++)
+        {
+            string argument = arguments[i];
+            if (argument == "--")
+                break;
+            if (string.Equals(argument, "--json", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(argument, "--json=true", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(argument, "--json=1", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int Finish(
+        CommandContext? context,
+        string commandName,
+        int exitCode,
+        TextWriter output,
+        string message,
+        bool jsonRequested)
     {
         if (context is null)
+        {
+            if (jsonRequested)
+            {
+                var errorDoc = new JsonObject
+                {
+                    ["command"] = commandName,
+                    ["exitCode"] = exitCode,
+                    ["ok"] = false,
+                    ["error"] = message,
+                };
+                output.WriteLine(errorDoc.ToJsonString(JsonOutput.Indented));
+            }
+
             return exitCode;
+        }
 
         context.Result["error"] = message;
         WriteJsonIfAsked(context, commandName, exitCode, output);
