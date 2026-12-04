@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using Broiler.Documents.Model;
-using Broiler.Documents.Packaging;
 using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Rtf;
@@ -46,7 +45,7 @@ public sealed class RtfDocumentCodec : DocumentCodec
 
         // No content signature: fall back to advisory filename/MIME hints only.
         DocumentSourceHints hints = request.Hints;
-        if (Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
+        if (Descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) ||
             Descriptor.MatchesMimeType(hints.MimeType))
         {
             return DocumentProbeResult.Match(

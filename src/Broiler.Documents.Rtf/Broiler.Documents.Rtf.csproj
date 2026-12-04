@@ -18,11 +18,7 @@
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Shared\Packaging\BoundedStreamReader.cs" Link="Packaging\BoundedStreamReader.cs" />
-    <Compile Include="..\Shared\Resources\DocumentImageFormats.cs" Link="Resources\DocumentImageFormats.cs" />
     <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />
     <Compile Include="..\Shared\Resources\WmfRasterizer.cs" Link="Resources\WmfRasterizer.cs" />
-    <Compile Include="..\Shared\Text\TextPrefixScanner.cs" Link="Text\TextPrefixScanner.cs" />
-    <Compile Include="..\Shared\Text\Windows1252.cs" Link="Text\Windows1252.cs" />
   </ItemGroup>
 </Project>

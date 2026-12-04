@@ -5,7 +5,6 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Broiler.Documents.Model;
-using Broiler.Documents.Packaging;
 using Broiler.Documents.Pdf.Filters;
 using Broiler.Documents.Pdf.Security;
 using Broiler.Documents.Pdf.Structure;

@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using Broiler.Documents.Model;
-using Broiler.Documents.Packaging;
 using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Html;
@@ -78,7 +77,7 @@ public sealed class HtmlDocumentCodec : DocumentCodec
         }
 
         DocumentSourceHints hints = request.Hints;
-        if (Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
+        if (Descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) ||
             Descriptor.MatchesMimeType(hints.MimeType))
         {
             return DocumentProbeResult.Match(

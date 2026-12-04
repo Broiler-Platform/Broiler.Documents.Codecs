@@ -17,10 +17,4 @@
     <PackageReference Include="Broiler.Documents" />
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
-  <ItemGroup>
-    <Compile Include="..\Shared\Packaging\BoundedStreamReader.cs" Link="Packaging\BoundedStreamReader.cs" />
-    <Compile Include="..\Shared\Resources\DataUriParser.cs" Link="Resources\DataUriParser.cs" />
-    <Compile Include="..\Shared\Resources\DocumentImageFormats.cs" Link="Resources\DocumentImageFormats.cs" />
-    <Compile Include="..\Shared\Text\TextPrefixScanner.cs" Link="Text\TextPrefixScanner.cs" />
-  </ItemGroup>
 </Project>

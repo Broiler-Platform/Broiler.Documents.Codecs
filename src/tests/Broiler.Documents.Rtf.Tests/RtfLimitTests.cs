@@ -80,6 +80,9 @@ public sealed class RtfLimitTests
 
         DocumentReadResult result = codec.Read(stream, new DocumentReadOptions(new DocumentLimits(maxDocumentBytes: 50)));
 
+        Assert.Equal(DocumentResultStatus.Partial, result.Status);
+        Assert.Equal(new string('a', 43), result.Document.PlainText);
         Assert.Contains(result.Diagnostics, d => d.Code == "rtf.size");
+        Assert.True(stream.CanRead);
     }
 }

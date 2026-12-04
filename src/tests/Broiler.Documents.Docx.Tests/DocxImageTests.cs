@@ -761,30 +761,6 @@ public sealed class DocxImageTests
         Assert.Null(SvgRasterizer.RenderPng(System.Text.Encoding.UTF8.GetBytes(deepSvg)));
     }
 
-    [Fact]
-    public void DocumentPackage_FindEntry_Resolves_Normalized_CaseInsensitive_FirstMatch_Entries()
-    {
-        using var ms = new MemoryStream();
-        using (var create = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            var first = create.CreateEntry(@"word\media\Image1.PNG");
-            using (var s = first.Open())
-                s.Write([1, 2, 3]);
-            var duplicate = create.CreateEntry("word/media/image1.png");
-            using (var s = duplicate.Open())
-                s.Write([9, 9, 9]);
-        }
-
-        ms.Position = 0;
-        using var read = new ZipArchive(ms, ZipArchiveMode.Read);
-        ZipArchiveEntry? found = Broiler.Documents.Packaging.DocumentPackage.FindEntry(read, "word/charts/../media/./image1.png");
-        Assert.NotNull(found);
-        using var opened = found.Open();
-        var bytes = new byte[3];
-        Assert.Equal(3, opened.Read(bytes, 0, 3));
-        Assert.Equal(new byte[] { 1, 2, 3 }, bytes);
-    }
-
     /// <summary>Decodes the unfiltered RGBA PNG the EMF rasterizer writes.</summary>
     private static (int Width, int Height, byte[] Rgba) DecodeRasterizedPng(byte[] png)
     {

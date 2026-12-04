@@ -5,7 +5,6 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Broiler.Documents.Model;
-using Broiler.Documents.Packaging;
 using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Csv;
@@ -28,7 +27,7 @@ internal static class DelimitedCodecHelper
         ArgumentNullException.ThrowIfNull(request);
 
         DocumentSourceHints hints = request.Hints;
-        bool hinted = descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
+        bool hinted = descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) ||
             descriptor.MatchesMimeType(WithoutParameters(hints.MimeType));
         if (!hinted)
             return DocumentProbeResult.NoMatch();

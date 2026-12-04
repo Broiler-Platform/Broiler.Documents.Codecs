@@ -9,6 +9,5 @@
     <PackageReference Include="Broiler.Documents" />
     <PackageReference Include="Broiler.Documents.Model" />
     <ProjectReference Include="..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
-    <Compile Include="..\Shared\Text\Windows1252.cs" Link="Windows1252.cs" />
   </ItemGroup>
 </Project>

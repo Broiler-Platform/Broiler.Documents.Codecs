@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Text;
 using Broiler.Documents.Model;
-using Broiler.Documents.Packaging;
 using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Markdown;
@@ -49,7 +48,7 @@ public sealed class MarkdownDocumentCodec : DocumentCodec
         }
 
         DocumentSourceHints hints = request.Hints;
-        if (Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) ||
+        if (Descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) ||
             Descriptor.MatchesMimeType(hints.MimeType))
         {
             return DocumentProbeResult.Match(

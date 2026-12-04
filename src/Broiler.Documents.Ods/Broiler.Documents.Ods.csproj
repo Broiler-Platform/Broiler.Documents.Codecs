@@ -18,10 +18,8 @@
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Shared\Packaging\BoundedStreamReader.cs" Link="Packaging\BoundedStreamReader.cs" />
-    <Compile Include="..\Shared\Packaging\DocumentPackage.cs" Link="Packaging\DocumentPackage.cs" />
     <Compile Include="..\Shared\Packaging\OdfPackage.cs" Link="Packaging\OdfPackage.cs" />
-    <Compile Include="..\Shared\Packaging\ZipPrefixScanner.cs" Link="Packaging\ZipPrefixScanner.cs" />
+    <Compile Include="..\Shared\Packaging\OdfZipPrefixScanner.cs" Link="Packaging\OdfZipPrefixScanner.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetHyperlinks.cs" Link="Spreadsheets\SpreadsheetHyperlinks.cs" />
   </ItemGroup>
 </Project>

@@ -71,7 +71,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Broiler.Documents.Cli.Tests" />
   </ItemGroup>
-  <ItemGroup>
-    <Compile Include="..\Shared\Resources\DocumentImageFormats.cs" Link="Resources\DocumentImageFormats.cs" />
-  </ItemGroup>
 </Project>

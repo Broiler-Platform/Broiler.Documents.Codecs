@@ -32,7 +32,7 @@ public sealed class XlsxDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        bool hasXlsxHint = Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
+        bool hasXlsxHint = Descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
 
         if (ZipPrefixScanner.HasLocalHeader(span))
         {

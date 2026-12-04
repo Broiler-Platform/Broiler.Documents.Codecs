@@ -33,7 +33,7 @@ public sealed class OdtDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        string? extension = BoundedStreamReader.GetExtension(hints.FileName);
+        string? extension = Path.GetExtension(hints.FileName);
         bool hasOdtHint = Descriptor.MatchesExtension(extension) ||
             OdtFlatDocument.Extension.Equals(extension, StringComparison.OrdinalIgnoreCase) ||
             Descriptor.MatchesMimeType(hints.MimeType);
@@ -56,7 +56,7 @@ public sealed class OdtDocumentCodec : DocumentCodec
             return DocumentProbeResult.NoMatch();
         }
 
-        OdfZipPrefixInfo info = ZipPrefixScanner.InspectOdf(span);
+        OdfZipPrefixInfo info = OdfZipPrefixScanner.Inspect(span);
 
         if (info.MediaType is not null)
         {

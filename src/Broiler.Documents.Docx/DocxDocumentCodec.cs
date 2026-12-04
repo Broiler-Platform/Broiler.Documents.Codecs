@@ -24,7 +24,7 @@ public sealed class DocxDocumentCodec : DocumentCodec
 
         ReadOnlySpan<byte> span = request.Prefix.Span;
         DocumentSourceHints hints = request.Hints;
-        bool hasDocxHint = Descriptor.MatchesExtension(BoundedStreamReader.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
+        bool hasDocxHint = Descriptor.MatchesExtension(Path.GetExtension(hints.FileName)) || Descriptor.MatchesMimeType(hints.MimeType);
 
         if (ZipPrefixScanner.HasLocalHeader(span))
         {

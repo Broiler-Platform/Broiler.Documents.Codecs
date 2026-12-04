@@ -51,6 +51,12 @@ by ADR 0008).
   EOF, rejects negative positions, invalid seek origins and overflow, and
   reports a disposed stream as unreadable. Closing one stream does not close the
   input or another stream.
+- **Bounded reads.** `Broiler.Documents` owns the internal bounded stream reader
+  used by synchronous `DocumentInput` materialization and the codecs. Each
+  codec still chooses its byte limit and how to report truncation. RTF retains
+  the final overflow read so its tokenizer can report a partial document.
+  Codecs CI restores the corresponding Core packages at `0.1.0-preview.39`
+  from NuGet.org.
 - **Requests.** `DocumentReadRequest` carries input, options and cancellation.
   `DocumentWriteRequest` carries document, destination, options, cancellation,
   `RequireAtomic` and `IsStaged`. Each cross-format value has exactly one owner,
@@ -129,15 +135,21 @@ by ADR 0008).
   input yields a best-effort document plus diagnostics, never an exception across
   the API (ADR 0004). `PdfLimits` adds PDF-specific accounting and composes with
   the shared limits and Media's own; the stricter remaining budget wins.
-- **Packages.** `Packaging/DocumentPackage` gives DOCX and ODT one bounded ZIP and
-  XML loader. It counts decompressed bytes, reads at most one byte past the
-  remaining budget, prohibits DTDs and disables external resolution.
-  `Resources/DocumentImageFormats` gives both codecs one table of image
-  extensions, raster signatures and preferred output extensions. Both are
-  internal.
-- **Text.** `Text/Windows1252` gives RTF and CSV one internal table for the code
-  page's 32 positions that differ from Latin-1, so neither codec registers an
-  encoding provider, which would be process-wide state.
+- **Packages.** Core's internal `DocumentPackage` and `ZipPrefixScanner` provide
+  bounded entry reads, ZIP probing, and XML loading and writing for DOCX, ODT,
+  XLSX, and ODS. Entry reads count decompressed bytes and read at most one byte
+  past the remaining budget. XML loading prohibits DTDs and disables external
+  resolution. OPC relationships and OpenDocument package markers stay in Codecs.
+- **Image helpers.** Core's internal `DocumentImageFormats` reads raster
+  signatures and dimensions and maps media types and extensions. Core's
+  `DataUriParser` applies a decoded byte limit to embedded image data URIs.
+- **Generated previews.** DOCX and ODT use Core's internal `GeneratedImageBudget`
+  to check each preview's encoded size and track cumulative bytes and count during
+  a read. The codecs choose which previews to charge and handle fallbacks and
+  diagnostics. Renderers enforce their own temporary allocation limits.
+- **Text.** Core owns the internal UTF-8 prefix scanner, media-type parameter
+  parser and Windows-1252 table. The table supports both pass-through decoding
+  and printable-only mappings without registering a process-wide encoding provider.
 - **Links.** `DocumentLinkTarget` is the one predicate the five interchange
   codecs share, on read and on write: absolute `http`, `https` and `mailto`, plus
   a non-empty `#fragment` without whitespace, quotes or a second `#`. A refused
