@@ -33,14 +33,14 @@ follow-up work is in [the component roadmap](../roadmap.md).
 | [0004](0004-document-read-limits-and-rtf-sanitization.md) | Document read limits and RTF sanitization policy |
 | [0005](0005-rtf-first-release-subset-and-text-encoding.md) | RTF first-release subset and text encoding |
 | [0006](0006-formatting-codes-projection-and-grammar.md) | Formatting Codes projection and grammar |
-| [0007](0007-pdf-component-scope-and-delivery.md) | PDF component scope and delivery |
-| [0008](0008-pdf-codec-requests-results-and-commit.md) | PDF codec requests, results, and commit semantics |
-| [0009](0009-pdf-security-resources-and-privacy.md) | PDF security, resources, and privacy |
-| [0010](0010-pdf-pagination-units-fonts-and-platforms.md) | PDF pagination, units, fonts, scripts, and platforms |
-| [0011](0011-pdf-standards-ip-provenance-and-claims.md) | PDF standards, IP, provenance, and claims (proposed; legal review pending) |
-| [0012](0012-pdf-base-implementation-and-composed-extensions.md) | PDF base implementation scope and composed extensions |
+| [0007](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0007-pdf-component-scope-and-delivery.md) | PDF component scope and delivery (moved to `Broiler.Documents.Codecs.Pdf`) |
+| [0008](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0008-pdf-codec-requests-results-and-commit.md) | PDF codec requests, results, and commit semantics (moved to `Broiler.Documents.Codecs.Pdf`) |
+| [0009](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0009-pdf-security-resources-and-privacy.md) | PDF security, resources, and privacy (moved to `Broiler.Documents.Codecs.Pdf`) |
+| [0010](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0010-pdf-pagination-units-fonts-and-platforms.md) | PDF pagination, units, fonts, scripts, and platforms (moved to `Broiler.Documents.Codecs.Pdf`) |
+| [0011](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0011-pdf-standards-ip-provenance-and-claims.md) | PDF standards, IP, provenance, and claims (moved to `Broiler.Documents.Codecs.Pdf`) |
+| [0012](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0012-pdf-base-implementation-and-composed-extensions.md) | PDF base implementation scope and composed extensions (moved to `Broiler.Documents.Codecs.Pdf`) |
 | [0013](0013-standards-ip-provenance-and-claims-beyond-pdf.md) | Standards, IP, provenance, and claims beyond PDF (proposed; supersedes 0011 on standard of review) |
 | [0014](0014-api-deprecation-and-removal.md) | API deprecation and removal |
-| [0015](0015-pdf-decryption-credentials-permissions-and-threat-model.md) | PDF decryption: credentials, permissions, and threat model (amends 0009) |
+| [0015](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/adr/0015-pdf-decryption-credentials-permissions-and-threat-model.md) | PDF decryption: credentials, permissions, and threat model (moved to `Broiler.Documents.Codecs.Pdf`) |
 | [0016](0016-spreadsheet-formats-through-the-rich-text-model.md) | Spreadsheet formats through the rich-text model (proposed) |
 | [0018](0018-legacy-office-read-preview.md) | XLS and DOC read-preview scope, shared reader and routing |

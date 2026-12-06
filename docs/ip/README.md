@@ -6,13 +6,13 @@ are tracked in the [roadmap](../roadmap.md#rights-and-provenance).
 
 | File | Contents |
 |---|---|
-| [rtf.md](rtf.md), [docx.md](docx.md), [odt.md](odt.md), [html.md](html.md), [markdown.md](markdown.md), [csv.md](csv.md), [xlsx.md](xlsx.md), [ods.md](ods.md), [xls.md](xls.md), [doc.md](doc.md), [pdf.md](pdf.md) | One register per format: every decision, its evidence, the approved labels, and the review record |
+| [rtf.md](rtf.md), [docx.md](docx.md), [odt.md](odt.md), [html.md](html.md), [markdown.md](markdown.md), [csv.md](csv.md), [xlsx.md](xlsx.md), [ods.md](ods.md), [xls.md](xls.md), [doc.md](doc.md), [pdf.md](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/pdf.md) | One register per format: every decision, its evidence, the approved labels, and the review record (PDF moved to `Broiler.Documents.Codecs.Pdf`) |
 | [legacy-office-sources.md](legacy-office-sources.md) | Shared CFB and wrapper-detection evidence cited independently by XLS and DOC |
-| [pdf-approved-sources.md](pdf-approved-sources.md) | Sources PDF code may be written from, and the similarity-review log |
-| [pdf-corpus-manifest.json](pdf-corpus-manifest.json), [schema](pdf-corpus-manifest.schema.json) | Provenance and rights for every PDF fixture. Empty: every test PDF is generated in code |
-| [briefs/src-017-normative-tables.md](briefs/src-017-normative-tables.md) | Whether normative code tables (T.4/T.6, CFF strings, T.88, T.800) may be reproduced |
-| [briefs/ip-012-font-embedding.md](briefs/ip-012-font-embedding.md) | IP-012 embedding and subsetting decision, approved 2026-10-19 with fsType enforcement |
-| [briefs/font-path.md](briefs/font-path.md) | How the writer gets a font: caller-configured, nothing bundled (decided 2026-09-02) |
+| [pdf-approved-sources.md](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/pdf-approved-sources.md) | Sources PDF code may be written from, and the similarity-review log |
+| [pdf-corpus-manifest.json](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/pdf-corpus-manifest.json), [schema](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/pdf-corpus-manifest.schema.json) | Provenance and rights for every PDF fixture. Empty: every test PDF is generated in code |
+| [briefs/src-017-normative-tables.md](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/briefs/src-017-normative-tables.md) | Whether normative code tables (T.4/T.6, CFF strings, T.88, T.800) may be reproduced |
+| [briefs/ip-012-font-embedding.md](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/briefs/ip-012-font-embedding.md) | IP-012 embedding and subsetting decision, approved 2026-10-19 with fsType enforcement |
+| [briefs/font-path.md](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/briefs/font-path.md) | How the writer gets a font: caller-configured, nothing bundled (decided 2026-09-02) |
 
 ## Standard of review
 
@@ -51,7 +51,7 @@ though the ADR itself is still marked *Proposed*.
 | [ODS](ods.md) | OASIS royalty-free mode, Sun covenant, and Microsoft OSP | Evidence assembled 2026-10-28; **every row pending** |
 | [XLS](xls.md) | MS-XLS and MS-CFB, both named in the Microsoft OSP | M0 evidence recorded 2026-11-26; dispositions pending |
 | [DOC](doc.md) | MS-DOC and MS-CFB, both named in the Microsoft OSP | M0 evidence recorded 2026-11-26; dispositions pending |
-| [PDF](pdf.md) | Adobe's ISO 32000-1 public patent licence, plus a row per referenced technology | Every construct, filter and codec row decided; IP-012 embedding and subsetting approved 2026-10-19; source rows SRC-016 to SRC-019 and SRC-024 to SRC-026 pending (decisions deferred) |
+| [PDF](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/ip/pdf.md) | Adobe's ISO 32000-1 public patent licence, plus a row per referenced technology | Every construct, filter and codec row decided; IP-012 embedding and subsetting approved 2026-10-19; source rows SRC-016 to SRC-019 and SRC-024 to SRC-026 pending (decisions deferred) |
 
 Worth keeping in view:
 

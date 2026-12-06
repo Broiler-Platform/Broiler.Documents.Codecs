@@ -85,29 +85,6 @@
       <BuildType Project="Debug" Solution="Debug-Windows|*" />
       <BuildType Project="Release" Solution="Release-Windows|*" />
     </Project>
-    <!-- Preview PDF packages; application integration has separate delivery gates
-         (docs/roadmap.md, PDF delivery gates). -->
-    <Project Path="src/Broiler.Documents.Pdf/Broiler.Documents.Pdf.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
-    <!-- Composable PDF image filters. Separate from the codec so that a host
-         composing no image decoder links no image decoder; gated on the
-         IP/licensing register per filter (docs/ip/pdf.md). -->
-    <Project Path="src/Broiler.Documents.Pdf.Images/Broiler.Documents.Pdf.Images.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
-    <Project Path="src/Broiler.Documents.Pdf.Fonts/Broiler.Documents.Pdf.Fonts.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
     <!-- Application head. IsPackable=false keeps it outside the published
          library packages. See its project file for dotnet tool packaging. -->
     <Project Path="src/Broiler.Documents.Cli/Broiler.Documents.Cli.csproj">
@@ -185,24 +162,6 @@
       <BuildType Project="Release" Solution="Release-Windows|*" />
     </Project>
     <Project Path="src/tests/Broiler.Documents.Ods.Tests/Broiler.Documents.Ods.Tests.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
-    <Project Path="src/tests/Broiler.Documents.Pdf.Tests/Broiler.Documents.Pdf.Tests.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
-    <Project Path="src/tests/Broiler.Documents.Pdf.Images.Tests/Broiler.Documents.Pdf.Images.Tests.csproj">
-      <BuildType Project="Debug" Solution="Debug-Linux|*" />
-      <BuildType Project="Release" Solution="Release-Linux|*" />
-      <BuildType Project="Debug" Solution="Debug-Windows|*" />
-      <BuildType Project="Release" Solution="Release-Windows|*" />
-    </Project>
-    <Project Path="src/tests/Broiler.Documents.Pdf.Fonts.Tests/Broiler.Documents.Pdf.Fonts.Tests.csproj">
       <BuildType Project="Debug" Solution="Debug-Linux|*" />
       <BuildType Project="Release" Solution="Release-Linux|*" />
       <BuildType Project="Debug" Solution="Debug-Windows|*" />

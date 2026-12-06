@@ -7,6 +7,8 @@
     <PackageVersion Include="Broiler.Documents.FormatCodes" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Model" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Documents.Pagination" Version="0.1.0-preview.39" />
+    <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.40" />
+    <PackageVersion Include="Broiler.Documents.Pdf.Images" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Dom" Version="0.1.0-preview.17" />
     <PackageVersion Include="Broiler.Dom.Html" Version="0.1.0-preview.17" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.20" />

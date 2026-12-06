@@ -23,10 +23,13 @@ dotnet add package Broiler.Documents.Rtf --prerelease
 
 ## Packages
 
-Thirteen preview codec packages and one shared infrastructure package are
+Ten preview codec packages and one shared infrastructure package are
 built. All target `net10.0`, ship XML
 documentation and a `.snupkg` symbol package, and are built deterministically
-with SourceLink.
+with SourceLink. The three PDF packages (`Broiler.Documents.Pdf`,
+`Broiler.Documents.Pdf.Fonts`, and `Broiler.Documents.Pdf.Images`) live in
+[Broiler.Documents.Codecs.Pdf](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf)
+and are consumed by `broilerdoc` as versioned NuGet packages.
 
 | Package | Role |
 | --- | --- |
@@ -40,9 +43,6 @@ with SourceLink.
 | `Broiler.Documents.Xlsx` | XLSX codec: reads and writes Open XML SpreadsheetML workbooks into and from the model. |
 | `Broiler.Documents.Xls` | Read and write previews for unencrypted BIFF8 XLS workbooks. |
 | `Broiler.Documents.Ods` | ODS codec: reads and writes OASIS OpenDocument spreadsheets into and from the model. |
-| `Broiler.Documents.Pdf` | Preview PDF codec for logical text import and deterministic PDF 1.7 writing, plus `PdfRasterPageWriter`. |
-| `Broiler.Documents.Pdf.Fonts` | Optional PDF font-program reader over `Broiler.Graphics`. |
-| `Broiler.Documents.Pdf.Images` | Optional PDF image filters and ICC colour-profile reader over the managed `Broiler.Media` image codecs. |
 | `Broiler.Documents.LegacyOffice` | Shared compound-file reader, writer and content classifier for legacy Office integration. |
 
 ### Dependency direction
@@ -51,14 +51,10 @@ All format codecs consume `Broiler.Documents` and `Broiler.Documents.Model` as
 versioned NuGet packages pinned in `Directory.Packages.props`:
 
 ```text
-Broiler.Documents.Rtf / Docx / Odt / Markdown / Csv / Xlsx / Ods / Pdf
+Broiler.Documents.Rtf / Docx / Odt / Markdown / Csv / Xlsx / Ods
   -> Broiler.Documents, Broiler.Documents.Model
 Broiler.Documents.Html
   -> Broiler.Documents, Broiler.Documents.Model, Broiler.Dom, Broiler.Dom.Html
-Broiler.Documents.Pdf.Fonts
-  -> Broiler.Documents.Pdf, Broiler.Graphics
-Broiler.Documents.Pdf.Images
-  -> Broiler.Documents.Pdf, Broiler.Media.Image.Managed, Broiler.Graphics
 Broiler.Documents.Xls / Doc
   -> Broiler.Documents, Broiler.Documents.Model, Broiler.Documents.LegacyOffice
 Broiler.Documents.LegacyOffice

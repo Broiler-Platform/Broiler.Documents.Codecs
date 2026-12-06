@@ -1,4 +1,4 @@
-# Pack and verify every shipping library, including the PDF codec and providers.
+# Pack and verify the eleven remaining shipping library packages.
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string] $Configuration = 'Release',
@@ -29,6 +29,10 @@ try {
         }
     )
     if (!$packages.Count) { throw 'No packable projects found.' }
+    $migrated = @('Broiler.Documents.Pdf', 'Broiler.Documents.Pdf.Fonts', 'Broiler.Documents.Pdf.Images')
+    $unexpected = @($packages.Metadata.PackageId | Where-Object { $_ -in $migrated })
+    if ($unexpected.Count) { throw "Migrated PDF packages must not be packed here: $($unexpected -join ', ')" }
+    if ($packages.Count -ne 11) { throw "Expected 11 library packages; found $($packages.Count)." }
     if (@($packages.Metadata.PackageVersion | Select-Object -Unique).Count -ne 1) { throw 'Package versions must agree.' }
     if (@($packages.Metadata.PackageId | Select-Object -Unique).Count -ne $packages.Count) { throw 'Duplicate package IDs.' }
     $outputPath = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $Output))

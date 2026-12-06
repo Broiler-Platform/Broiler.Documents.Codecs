@@ -40,8 +40,6 @@
     composed. The font-program provider is not referenced.
   -->
   <ItemGroup>
-    <ProjectReference Include="..\Broiler.Documents.Pdf\Broiler.Documents.Pdf.csproj" />
-    <ProjectReference Include="..\Broiler.Documents.Pdf.Images\Broiler.Documents.Pdf.Images.csproj" />
     <ProjectReference Include="..\Broiler.Documents.Rtf\Broiler.Documents.Rtf.csproj" />
     <ProjectReference Include="..\Broiler.Documents.Docx\Broiler.Documents.Docx.csproj" />
     <ProjectReference Include="..\Broiler.Documents.Doc\Broiler.Documents.Doc.csproj" />
@@ -61,6 +59,8 @@
     core carries no default codec catalog.
   -->
   <ItemGroup>
+    <PackageReference Include="Broiler.Documents.Pdf" />
+    <PackageReference Include="Broiler.Documents.Pdf.Images" />
     <PackageReference Include="Broiler.Graphics" />
     <PackageReference Include="Broiler.Media.Image.Managed" />
     <PackageReference Include="Broiler.Documents" />

@@ -41,9 +41,9 @@ public sealed partial class CliArchitectureTests
         string[] referenced = [.. MyRegex().Matches(project)
             .Select(match => match.Groups["path"].Value)
             .Where(path => path.Contains("Broiler.Documents.Pdf", StringComparison.OrdinalIgnoreCase))
-            .Select(path => Path.GetFileName(path.Replace('\\', '/')))];
+            .OrderBy(path => path, StringComparer.Ordinal)];
 
-        Assert.Equal(["Broiler.Documents.Pdf.csproj", "Broiler.Documents.Pdf.Images.csproj"], referenced);
+        Assert.Equal(["Broiler.Documents.Pdf", "Broiler.Documents.Pdf.Images"], referenced);
     }
 
     [Fact]
@@ -101,6 +101,8 @@ public sealed partial class CliArchitectureTests
             "Broiler.Documents.FormatCodes",
             "Broiler.Documents.Model",
             "Broiler.Documents.Pagination",
+            "Broiler.Documents.Pdf",
+            "Broiler.Documents.Pdf.Images",
             "Broiler.Graphics",
             "Broiler.Media.Image.Managed"],
             RepositoryFiles.PackageReferences(project));

@@ -709,8 +709,15 @@ The standard of review and the state of every register are summarized in
 
 ## PDF
 
-The PDF codec is a separately gated initiative. What exists is in
-[notes/pdf/](notes/pdf/README.md). Phases follow the original plan: 0 governance,
+The [PDF repository extraction plan](pdf-repository-extraction-plan.md) moved the
+three PDF libraries and their release infrastructure to
+[Broiler.Documents.Codecs.Pdf](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf)
+while preserving package identities and delivery gates.
+
+The PDF codec is a separately gated initiative. Its canonical notes and
+roadmap now live in
+[Broiler.Documents.Codecs.Pdf](https://github.com/Broiler-Platform/Broiler.Documents.Codecs.Pdf/blob/main/docs/notes/pdf/README.md).
+Phases follow the original plan: 0 governance,
 1 shared contracts, 2 syntax, 3 structure and filters, 4 logical import,
 5 read preview, 6 export foundation, 7 writer, 8 hardening. A later phase cannot
 waive an earlier gate.

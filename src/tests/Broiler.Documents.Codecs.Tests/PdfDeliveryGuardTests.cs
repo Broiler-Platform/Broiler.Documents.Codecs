@@ -61,37 +61,6 @@ public sealed class PdfDeliveryGuardTests
         "src/Broiler.Writer.WebAssembly",
     ];
 
-    private static string PdfProjectPath => Path.Combine(
-        PdfGuardRoots.Component, "src", "Broiler.Documents.Pdf", "Broiler.Documents.Pdf.csproj");
-
-    [Theory]
-    [InlineData("Broiler.Documents.Pdf")]
-    [InlineData("Broiler.Documents.Pdf.Fonts")]
-    [InlineData("Broiler.Documents.Pdf.Images")]
-    public void The_Pdf_Libraries_Are_Packable(string packageId)
-    {
-        string project = File.ReadAllText(Path.Combine(
-            PdfGuardRoots.Component, "src", packageId, packageId + ".csproj"));
-
-        Assert.Contains("<IsPackable>true</IsPackable>", project);
-        Assert.Contains($"<PackageId>{packageId}</PackageId>", project);
-    }
-
-    [Fact]
-    public void The_Pdf_Codec_References_No_Third_Party_Runtime_Dependency()
-    {
-        XDocument project = XDocument.Load(PdfProjectPath);
-
-        // The base build is deliberately dependency-free beyond Documents Core:
-        // everything it decodes, maps, or measures is implemented in this repository
-        // or in the runtime.
-        string[] packages = [.. project.Descendants("PackageReference")
-            .Select(reference => (string?)reference.Attribute("Include") ?? string.Empty)
-            .OrderBy(name => name, StringComparer.Ordinal)];
-        Assert.Equal(["Broiler.Documents", "Broiler.Documents.Model"], packages);
-        Assert.Empty(project.Descendants("ProjectReference"));
-    }
-
     [Fact]
     public void Only_The_Enabled_Heads_Name_The_Pdf_Codec()
     {

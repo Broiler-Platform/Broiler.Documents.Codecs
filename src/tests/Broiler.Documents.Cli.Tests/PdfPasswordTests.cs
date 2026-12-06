@@ -1,5 +1,5 @@
+using System.Security.Cryptography;
 using System.Text;
-using Broiler.Documents.Pdf.Tests;
 
 namespace Broiler.Documents.Cli.Tests;
 
@@ -90,7 +90,7 @@ public sealed class PdfPasswordTests : IDisposable
     /// </summary>
     private string Locked()
     {
-        PdfTestEncryption encryption = PdfTestEncryption.Rc4(3, 128, Password, "owner-" + Password);
+        CliPdfTestEncryption encryption = CliPdfTestEncryption.Rc4_128(Password, "owner-" + Password);
         byte[] content = encryption.EncryptStream(Encoding.Latin1.GetBytes($"BT /F1 12 Tf 72 720 Td ({Text}) Tj ET"), 5, 0);
 
         var output = new MemoryStream();
@@ -120,11 +120,15 @@ public sealed class PdfPasswordTests : IDisposable
         foreach (long offset in offsets)
             Write($"{offset:D10} 00000 n \n");
 
-        string id = PdfTestEncryption.Hex(encryption.FileIdentifier);
+        string id = CliPdfTestEncryption.Hex(encryption.FileIdentifier);
         Write($"trailer\n<< /Size {offsets.Count + 1} /Root 1 0 R /Encrypt 6 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n");
 
+        byte[] bytes = output.ToArray();
+        // Verify deterministic fixture bytes against the extracted PdfTestEncryption output.
+        Assert.Equal("B9EA5944505B5A9C81C0C5196F188DE0", Convert.ToHexString(MD5.HashData(bytes)));
+
         string path = _cli.Path(Guid.NewGuid().ToString("N") + ".pdf");
-        File.WriteAllBytes(path, output.ToArray());
+        File.WriteAllBytes(path, bytes);
         return path;
     }
 }
