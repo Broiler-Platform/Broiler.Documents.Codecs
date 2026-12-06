@@ -119,4 +119,34 @@ public sealed class OdtListStructureTests
         Assert.Equal(0, document.Paragraphs[1].Style.FirstLineIndent);
         Assert.Equal(ListKind.None, document.Paragraphs[1].Style.ListKind);
     }
+
+    [Fact]
+    public void Roundtrip_Preserves_Explicit_List_Level_Indents()
+    {
+        var codec = new OdtDocumentCodec();
+        var def = ListDefinition.PlainBullets;
+        var doc = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Create(
+                "one",
+                InlineStyle.Default,
+                ParagraphStyle.Default with
+                {
+                    List = new ListReference(def, 0),
+                    ListKind = ListKind.Bullet,
+                    IndentLevel = 1,
+                    LeftIndent = 62.05f,
+                    FirstLineIndent = -14.145f,
+                })
+        ]);
+
+        using var stream = new MemoryStream();
+        DocumentWriteResult write = codec.Write(doc, stream);
+        Assert.DoesNotContain(write.Diagnostics, d => d.Code == "odt.list.indent");
+        stream.Position = 0;
+        RichTextDocument roundtripped = codec.Read(stream).Document;
+
+        RichTextParagraph p = Assert.Single(roundtripped.Paragraphs);
+        Assert.Equal(62.05f, p.Style.LeftIndent!.Value, 2);
+        Assert.Equal(-14.145f, p.Style.FirstLineIndent!.Value, 2);
+    }
 }

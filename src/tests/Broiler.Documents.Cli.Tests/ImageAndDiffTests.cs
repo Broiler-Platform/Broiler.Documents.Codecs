@@ -246,6 +246,28 @@ public sealed class ImageAndDiffTests : IDisposable
     }
 
     [Fact]
+    public void Compare_Treats_Tab_Stops_Within_Unit_Rounding_Tolerance_As_Equal()
+    {
+        var left = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Create(
+                "a\tb",
+                InlineStyle.Default,
+                ParagraphStyle.Default with { TabStops = new ParagraphTabStops([new ParagraphTabStop(481.8614, TabAlignment.Right, Leader: ".")]) })
+        ]);
+        var right = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Create(
+                "a\tb",
+                InlineStyle.Default,
+                ParagraphStyle.Default with { TabStops = new ParagraphTabStops([new ParagraphTabStop(481.861, TabAlignment.Right, Leader: ".")]) })
+        ]);
+
+        var result = Broiler.Documents.Cli.Comparison.DocumentComparison.Compare(
+            left, right, new Broiler.Documents.Cli.Comparison.ComparisonOptions());
+        Assert.True(result.Equal);
+        Assert.Empty(result.Differences);
+    }
+
+    [Fact]
     public void Roundtrip_Through_Rtf_Preserves_The_Inline_Image()
     {
         string image = WriteCheckerboard("dot.png", 32);

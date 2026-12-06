@@ -219,13 +219,32 @@ internal static class ReSaveConformance
             double ratio = (double)differing / compared;
             double similarity = 100 * (1 - ratio);
             if (similarity < minimum) { minimum = similarity; worst = page.GetProperty("page").GetInt32(); }
-            sizeMismatch |= page.GetProperty("sizeDiffers").GetBoolean();
-            equal &= !page.GetProperty("sizeDiffers").GetBoolean() && ratio <= (100 - threshold) / 100;
+            bool pageSizeDiffers = HasDistinctPageSize(page);
+            sizeMismatch |= pageSizeDiffers;
+            equal &= !pageSizeDiffers && ratio <= (100 - threshold) / 100;
         }
         return (equal, minimum, $"worst page {worst}: {minimum.ToString("F2", CultureInfo.InvariantCulture)}% matching pixels; " +
             $"required {threshold.ToString(CultureInfo.InvariantCulture)}%; pages {before} vs {after}" +
             (sizeMismatch ? "; page image dimensions differ" : string.Empty) +
             (truncated ? "; rendering truncated (increase --max-pages)." : "."));
+    }
+
+    private static bool HasDistinctPageSize(JsonElement page)
+    {
+        if (page.TryGetProperty("left", out JsonElement left) &&
+            page.TryGetProperty("right", out JsonElement right) &&
+            left.TryGetProperty("width", out JsonElement lw) &&
+            left.TryGetProperty("height", out JsonElement lh) &&
+            right.TryGetProperty("width", out JsonElement rw) &&
+            right.TryGetProperty("height", out JsonElement rh))
+        {
+            // Rasterizers (e.g. pdftoppm at 144 DPI) can round equivalent physical sizes
+            // such as 215.9mm vs 612pt by 1 pixel (1225 vs 1224).
+            return Math.Abs(lw.GetInt32() - rw.GetInt32()) > 1 ||
+                   Math.Abs(lh.GetInt32() - rh.GetInt32()) > 1;
+        }
+
+        return page.GetProperty("sizeDiffers").GetBoolean();
     }
 
     internal static string Markdown(IReadOnlyList<ReSaveReading> readings, bool render = true, double threshold = 80)

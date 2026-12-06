@@ -617,8 +617,31 @@ public sealed class DocumentComparison
             yield return "spacing before " + Number(left.SpacingBefore) + " vs " + Number(right.SpacingBefore);
         if (!Near(left.SpacingAfter, right.SpacingAfter))
             yield return "spacing after " + Number(left.SpacingAfter) + " vs " + Number(right.SpacingAfter);
-        if (((left.TabStops?.Count ?? 0) > 0 || (right.TabStops?.Count ?? 0) > 0) && !Equals(left.TabStops, right.TabStops))
+        if (((left.TabStops?.Count ?? 0) > 0 || (right.TabStops?.Count ?? 0) > 0) && !TabStopsEqual(left.TabStops, right.TabStops))
             yield return "tab stops differ";
+    }
+
+    private static bool TabStopsEqual(ParagraphTabStops? left, ParagraphTabStops? right)
+    {
+        int leftCount = left?.Count ?? 0;
+        int rightCount = right?.Count ?? 0;
+        if (leftCount != rightCount)
+            return false;
+
+        for (int i = 0; i < leftCount; i++)
+        {
+            var a = left![i];
+            var b = right![i];
+            if (!Near(a.Position, b.Position) ||
+                a.Alignment != b.Alignment ||
+                a.DecimalCharacter != b.DecimalCharacter ||
+                !string.Equals(a.Leader, b.Leader, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

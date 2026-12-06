@@ -264,6 +264,15 @@ internal sealed class RtfTableBuilder
         _cellEnd = paragraphIndex + 1;
     }
 
+    /// <summary>
+    /// True when the cell currently being read is a <c>\clmrg</c> horizontal-merge
+    /// continuation that has accumulated no prior paragraphs.
+    /// </summary>
+    public bool IsEmptyMergedContinuation =>
+        _cellStart < 0 &&
+        _definitions.Count > _cells.Count &&
+        _definitions[_cells.Count].HorizontalMerge == MergeKind.Merged;
+
     /// <summary>Closes the cell whose paragraphs end at <paramref name="paragraphEnd"/>.</summary>
     public void EndCell(int paragraphEnd)
     {

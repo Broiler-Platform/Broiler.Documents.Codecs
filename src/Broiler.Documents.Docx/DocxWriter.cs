@@ -516,11 +516,36 @@ public static class DocxWriter
 
             XElement paragraph = BuildBodyParagraph(document, index, context);
             if (ReferenceEquals(tables, document.Tables) && EndsSection(document, index))
+            {
+                if (IsBareEmptyParagraph(document, index))
+                {
+                    yield return paragraph;
+                    yield return new XElement(
+                        DocxNamespaces.Wordprocessing + "p",
+                        new XElement(DocxNamespaces.Wordprocessing + "pPr", SectionBreak(document, index, context)));
+                    index++;
+                    continue;
+                }
+
                 PropertiesOf(paragraph).Add(SectionBreak(document, index, context));
+            }
 
             yield return paragraph;
             index++;
         }
+    }
+
+    private static bool IsBareEmptyParagraph(RichTextDocument document, int index)
+    {
+        if (document.Paragraphs[index].Length > 0)
+            return false;
+
+        if (document.Shapes.Any(shape => !shape.IsPageAnchored && shape.ParagraphIndex == index))
+            return false;
+
+        return index > 0 && ReferenceEquals(
+            DocumentSection.Containing(document.Sections, index - 1),
+            DocumentSection.Containing(document.Sections, index));
     }
 
     /// <summary>

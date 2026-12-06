@@ -404,4 +404,32 @@ public sealed class RtfTableTests
         string rtfOut = Encoding.ASCII.GetString(outStream.ToArray());
         Assert.Contains("\\brdrdash\\brdrw75", rtfOut);
     }
+
+    [Fact]
+    public void Roundtrip_Horizontally_Merged_Cell_Does_Not_Add_Extra_Empty_Paragraph()
+    {
+        var table = new DocumentTable(
+            0,
+            3,
+            [
+                new TableRow([new TableCell(0, 1, 0, columnSpan: 2)]),
+                new TableRow([new TableCell(1, 1, 0), new TableCell(2, 1, 1)]),
+            ],
+            [100, 100]);
+        var doc = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Plain("Merged"),
+            RichTextParagraph.Plain("Left"),
+            RichTextParagraph.Plain("Right"),
+        ]).WithTables([table]);
+
+        var codec = new RtfDocumentCodec();
+        using var stream = new MemoryStream();
+        codec.Write(doc, stream);
+        stream.Position = 0;
+        RichTextDocument roundtripped = codec.Read(stream).Document;
+
+        Assert.Equal(3, roundtripped.Paragraphs.Count);
+        Assert.Equal("Merged", roundtripped.Paragraphs[0].Text);
+        Assert.Equal(1, Assert.Single(roundtripped.Tables).Rows[0].Cells[0].ParagraphCount);
+    }
 }

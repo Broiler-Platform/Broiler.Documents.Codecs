@@ -3469,6 +3469,15 @@ public static class RtfReader
         private void EndCell()
         {
             FlushPending();
+            if (InBody && _table.IsEmptyMergedContinuation && !Active.HasPendingText)
+            {
+                _firstTextList = null;
+                if (_state.Para.List is { RestartAt: not null } list)
+                    _state.Para = _state.Para with { List = list with { RestartAt = null } };
+                _table.EndCell(_builder.ParagraphCount);
+                return;
+            }
+
             _table.NoteParagraph(_builder.ParagraphCount);
             CloseParagraph();
             _table.EndCell(_builder.ParagraphCount);

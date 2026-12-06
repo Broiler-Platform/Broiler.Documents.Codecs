@@ -91,4 +91,28 @@ public sealed class DocxSectionShapePlacementTests
         DocumentShape shape = Assert.Single(result.Document.Shapes);
         Assert.Equal(20 - 100, shape.OffsetX, 3);
     }
+
+    [Fact]
+    public void Roundtrip_Preserves_Empty_Paragraph_Before_Section_Break()
+    {
+        var doc = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Plain("first"),
+            RichTextParagraph.Plain(string.Empty),
+            RichTextParagraph.Plain("second"),
+        ]).WithSections([
+            new DocumentSection(0, 2, 1, 0, page: new PageGeometry(612, 792, 72, 72, 72, 72)),
+            new DocumentSection(2, 1, 1, 0, page: new PageGeometry(792, 612, 72, 72, 72, 72)),
+        ]);
+
+        var codec = new DocxDocumentCodec();
+        using var stream = new MemoryStream();
+        codec.Write(doc, stream);
+        stream.Position = 0;
+        RichTextDocument roundtripped = codec.Read(stream).Document;
+
+        Assert.Equal(3, roundtripped.Paragraphs.Count);
+        Assert.Equal("first", roundtripped.Paragraphs[0].Text);
+        Assert.Equal(string.Empty, roundtripped.Paragraphs[1].Text);
+        Assert.Equal("second", roundtripped.Paragraphs[2].Text);
+    }
 }

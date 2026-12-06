@@ -984,7 +984,10 @@ public static class OdtWriter
                 open.Add(nested);
             }
 
-            XElement text = BuildParagraph(paragraph, context, inList: true, bodyFlow);
+            if (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue)
+                context.RecordListLevelIndent(styleName, level, paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent);
+
+            XElement text = BuildParagraph(paragraph, context, inList: true, bodyFlow, styleName);
             if (bodyFlow)
                 AddSoftPageBreak(text, paragraph, context, allowLeading: softTableStart is null || i == softTableStart);
             var item = new XElement(
@@ -1003,7 +1006,8 @@ public static class OdtWriter
         RichTextParagraph paragraph,
         OdtWriteContext context,
         bool inList,
-        bool bodyFlow = false)
+        bool bodyFlow = false,
+        string? listStyleName = null)
     {
         NamedParagraphStyle? previous = context.ActiveParagraphStyle;
         context.ActiveParagraphStyle = context.FindNamedParagraphStyle(paragraph.Style.StyleName);
@@ -1013,9 +1017,15 @@ public static class OdtWriter
             : new XElement(OdtNamespaces.Text + "p");
         int listLevel = Math.Clamp(paragraph.Style.List is ListReference reference ? reference.Level + 1 :
             Math.Max(1, paragraph.Style.IndentLevel), 1, MaxListLevels);
+        bool matchesListIndent = listStyleName is not null &&
+            context.TryGetListLevelIndent(listStyleName, listLevel, out (float? Left, float? First) recorded) &&
+            NullableClose(paragraph.Style.LeftIndent, recorded.Left) &&
+            NullableClose(paragraph.Style.FirstLineIndent, recorded.First);
+        static bool NullableClose(float? a, float? b) =>
+            (a is null && b is null) || (a is float av && b is float bv && Math.Abs(av - bv) < 0.001f);
         bool defaultListPosition = Math.Abs(paragraph.Style.LeftIndentIn() - listLevel * OdtUnits.PointsPerIndentLevel) < 0.001 &&
             paragraph.Style.FirstLineIndentIn == 0;
-        if (inList && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
+        if (inList && !matchesListIndent && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
             context.AddDiagnosticOnce("odt.list.indent", "Exact list offsets were written using the list level's default positioning; non-list paragraph indents are preserved.");
         string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName);
         if (styleName is not null)
@@ -1917,13 +1927,31 @@ public static class OdtWriter
             levelStyle.Add(new XAttribute(
                 OdtNamespaces.Text + "level",
                 level.ToString(CultureInfo.InvariantCulture)));
-            levelStyle.Add(new XElement(
-                OdtNamespaces.Style + "list-level-properties",
-                new XAttribute(
-                    OdtNamespaces.Text + "space-before",
-                    OdtUnits.FormatInches(level * OdtUnits.PointsPerIndentLevel)),
-                new XAttribute(OdtNamespaces.Text + "min-label-width", "0pt"),
-                new XAttribute(OdtNamespaces.Text + "min-label-distance", "6pt")));
+            if (context.TryGetListLevelIndent(name, level, out (float? Left, float? First) indent) &&
+                (indent.Left.HasValue || indent.First.HasValue))
+            {
+                var alignment = new XElement(
+                    OdtNamespaces.Style + "list-level-label-alignment",
+                    new XAttribute(OdtNamespaces.Text + "label-followed-by", "listtab"));
+                if (indent.Left is float left)
+                    alignment.Add(new XAttribute(OdtNamespaces.Fo + "margin-left", OdtUnits.FormatPoints(left)));
+                if (indent.First is float first)
+                    alignment.Add(new XAttribute(OdtNamespaces.Fo + "text-indent", OdtUnits.FormatPoints(first)));
+                levelStyle.Add(new XElement(
+                    OdtNamespaces.Style + "list-level-properties",
+                    new XAttribute(OdtNamespaces.Text + "list-level-position-and-space-mode", "label-alignment"),
+                    alignment));
+            }
+            else
+            {
+                levelStyle.Add(new XElement(
+                    OdtNamespaces.Style + "list-level-properties",
+                    new XAttribute(
+                        OdtNamespaces.Text + "space-before",
+                        OdtUnits.FormatInches(level * OdtUnits.PointsPerIndentLevel)),
+                    new XAttribute(OdtNamespaces.Text + "min-label-width", "0pt"),
+                    new XAttribute(OdtNamespaces.Text + "min-label-distance", "6pt")));
+            }
             listStyle.Add(levelStyle);
         }
 
@@ -3216,6 +3244,17 @@ public static class OdtWriter
 
         private readonly Dictionary<ListDefinition, string> _definedListStyles = new(ReferenceEqualityComparer.Instance);
         private readonly List<(ListDefinition Definition, string Name)> _definedListOrder = [];
+        private readonly Dictionary<(string StyleName, int Level), (float? Left, float? First)> _listLevelIndents = [];
+
+        public void RecordListLevelIndent(string styleName, int level, float? leftIndent, float? firstLineIndent)
+        {
+            var key = (styleName, level);
+            if (!_listLevelIndents.ContainsKey(key))
+                _listLevelIndents[key] = (leftIndent, firstLineIndent);
+        }
+
+        public bool TryGetListLevelIndent(string styleName, int level, out (float? Left, float? First) indent) =>
+            _listLevelIndents.TryGetValue((styleName, level), out indent);
 
         /// <summary>The list styles written for list definitions, in the order first used.</summary>
         public IReadOnlyList<(ListDefinition Definition, string Name)> DefinedListStyles => _definedListOrder;

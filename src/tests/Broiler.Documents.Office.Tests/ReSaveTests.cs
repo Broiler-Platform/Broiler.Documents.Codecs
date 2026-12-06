@@ -274,6 +274,26 @@ public sealed class ReSaveTests : IDisposable
         Assert.Equal(100 - different, result.Similarity!.Value, 6);
     }
 
+    [Theory]
+    [InlineData(1225, 1584, 1224, 1584, true)]
+    [InlineData(840, 595, 840, 596, true)]
+    [InlineData(1191, 1684, 1224, 1584, false)]
+    [InlineData(1684, 1191, 1191, 1684, false)]
+    public void Images_Tolerate_One_Pixel_Rasterizer_Rounding_In_Page_Dimensions(
+        int leftWidth, int leftHeight, int rightWidth, int rightHeight, bool passes)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new {
+            beforePageCount = 1, afterPageCount = 1, beforeTruncated = false, afterTruncated = false,
+            pages = new[] { new {
+                page = 1, comparedPixels = 100, differingPixels = 0, sizeDiffers = true,
+                left = new { width = leftWidth, height = leftHeight },
+                right = new { width = rightWidth, height = rightHeight }
+            } }
+        }));
+        var result = ReSaveConformance.EvaluateRender(json.RootElement, 80);
+        Assert.Equal(passes, result.Equal);
+    }
+
     [Fact]
     public void Image_Threshold_Applies_To_Each_Page_Rather_Than_The_Average()
     {
