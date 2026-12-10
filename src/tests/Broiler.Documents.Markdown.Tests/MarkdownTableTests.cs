@@ -1,4 +1,7 @@
 using System.Text;
+using Broiler.Documents.Model.Spreadsheets;
+using Broiler.Documents.Ods;
+using Broiler.Documents.Xlsx;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.RenderList;
 using Broiler.UI;
@@ -86,6 +89,57 @@ public sealed class MarkdownTableTests
         Assert.Equal(2, table.ParagraphCount);
         Assert.Equal(2, result.Document.ParagraphCount);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "markdown.limit.paragraphs");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Preserves_Prose_Before_Between_And_After_Tables_In_Spreadsheet_Export(bool xlsx)
+    {
+        const string input = """
+            Before
+
+            | Item | Count |
+            | --- | ---: |
+            | Apples | 3 |
+
+            001
+
+            | Item | Count |
+            | --- | ---: |
+            | Pears | 5 |
+
+            After
+            """;
+
+        DocumentCodec codec = xlsx ? new XlsxDocumentCodec() : new OdsDocumentCodec();
+        using var output = new MemoryStream();
+        var written = codec.Write(Read(input).Document, output);
+        Assert.Equal(DocumentResultStatus.Success, written.Status);
+        output.Position = 0;
+        var reopened = codec.Read(output);
+        Assert.True(reopened.IsUsable);
+        SpreadsheetWorkbook workbook = reopened switch
+        {
+            XlsxReadResult result => result.Workbook,
+            OdsReadResult result => result.Workbook,
+            _ => throw new InvalidOperationException("Expected a workbook."),
+        };
+
+        Assert.Collection(workbook.Sheets,
+            sheet => Assert.Equal("Before", sheet[0, 0]!.Value.Text),
+            sheet =>
+            {
+                Assert.Equal("Apples", sheet[1, 0]!.Value.Text);
+                Assert.Equal(3, sheet[1, 1]!.Value.Number);
+            },
+            sheet => Assert.Equal("001", sheet[0, 0]!.Value.Text),
+            sheet =>
+            {
+                Assert.Equal("Pears", sheet[1, 0]!.Value.Text);
+                Assert.Equal(5, sheet[1, 1]!.Value.Number);
+            },
+            sheet => Assert.Equal("After", sheet[0, 0]!.Value.Text));
     }
 
     private static DocumentReadResult Read(string markdown, DocumentReadOptions? options = null)

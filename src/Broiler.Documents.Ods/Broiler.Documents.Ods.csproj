@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\Packaging\OdfPackage.cs" Link="Packaging\OdfPackage.cs" />
     <Compile Include="..\Shared\Packaging\OdfZipPrefixScanner.cs" Link="Packaging\OdfZipPrefixScanner.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SpreadsheetDocumentProjection.cs" Link="Spreadsheets\SpreadsheetDocumentProjection.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetHyperlinks.cs" Link="Spreadsheets\SpreadsheetHyperlinks.cs" />
   </ItemGroup>
 </Project>

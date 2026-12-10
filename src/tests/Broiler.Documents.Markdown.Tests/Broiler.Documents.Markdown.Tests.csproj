@@ -24,6 +24,10 @@
     <ProjectReference Include="..\..\Broiler.Documents.Rtf\Broiler.Documents.Rtf.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\Broiler.Documents.Ods\Broiler.Documents.Ods.csproj" />
+    <ProjectReference Include="..\..\Broiler.Documents.Xlsx\Broiler.Documents.Xlsx.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Broiler.Documents" />
     <Using Include="Broiler.Documents.Markdown" />

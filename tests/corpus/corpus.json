@@ -389,11 +389,11 @@
     },
     {
       "id": "markdown-blocks",
-      "title": "Markdown block and inline forms, including two outside the subset",
+      "title": "Markdown block and inline forms with a pipe table",
       "format": "markdown",
       "kind": "text",
       "content": "# ATX heading\n\n###### Deepest ATX heading\n\nSetext heading\n==============\n\n> A blockquote line\n> continued on the next\n>> nested deeper\n\n```text\nfenced code, which is monospace\n  and keeps its own second line\n```\n\n1) Ordered with a paren\n2) And a second\n\n1. Ordered with a dot\n2. And a second\n\n- bullet with a dash\n  - nested bullet\n\n* bullet with a star\n\n+ bullet with a plus\n\nA hard break by two spaces  \nand the line after it.\n\nA hard break by backslash\\\nand the line after that.\n\n**strong** __also strong__ *em* _also em_ `code` ~~strike~~ [label](https://example.org/) [mail](mailto:someone@example.org) [refused](javascript:alert(1))\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nTrailing paragraph.\n",
-      "notes": "Both spellings of most constructs the reader accepts, plus two it does not: a setext heading and a GFM table. Those two are here on purpose. docs/notes/markdown.md maps ATX headings and says nothing about setext, and a corpus containing only what the subset covers could never show what the reader does with what it does not - which, for a reader meant to degrade predictably, is the more interesting half."
+      "notes": "Exercises both spellings of common Markdown constructs, the unsupported setext heading, and a pipe table surrounded by prose. It also checks how conversions handle the prose and structured table together."
     },
     {
       "id": "docx-package",

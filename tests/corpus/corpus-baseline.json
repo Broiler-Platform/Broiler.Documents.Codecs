@@ -1,7 +1,7 @@
 {
   "$schema": "corpus-baseline.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-10",
   "policy": {
     "records": "Only the round trips that lose something or warn about something. Everything this corpus can do that is absent from the list below is asserted to round trip clean, so a new loss fails by not being listed.",
     "reproduce": "A row that stops reproducing fails too. That is deliberate: a fix should arrive with this file updated, so the shrinking of the suspected-defect list is a thing somebody can point at.",
@@ -1674,10 +1674,10 @@
       "source": "csv",
       "via": "docx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "docx.text.control"
@@ -1728,11 +1728,11 @@
       "source": "csv",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "table.cell-layout@p0: column width count 0 vs 1",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "ods.text.control"
@@ -1748,11 +1748,11 @@
       "source": "csv",
       "via": "odt",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator and start of heading here.\"",
         "table.cell-layout@p0: column width count 0 vs 1",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell and vertical tab here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator and start of heading here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell and vertical tab here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator and start of heading here.\""
       ],
       "diagnostics": [
         "odt.text.control"
@@ -1782,7 +1782,7 @@
       "source": "csv",
       "via": "tsv",
       "differences": [
-        "table.cell-value@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\""
+        "table.cell-value@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
@@ -1796,11 +1796,11 @@
       "source": "csv",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "xlsx.text.control"
@@ -1862,7 +1862,7 @@
       "source": "docx",
       "via": "tsv",
       "differences": [
-        "text@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\"",
+        "text@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -1912,8 +1912,8 @@
       "source": "html",
       "via": "docx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
@@ -1930,8 +1930,8 @@
       "source": "html",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -1949,8 +1949,8 @@
       "source": "html",
       "via": "odt",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator and start of heading here.\""
       ],
       "diagnostics": [
@@ -1967,7 +1967,7 @@
       "source": "html",
       "via": "tsv",
       "differences": [
-        "text@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\"",
+        "text@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -1984,8 +1984,8 @@
       "source": "html",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -2020,8 +2020,8 @@
       "source": "markdown",
       "via": "docx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
@@ -2038,8 +2038,8 @@
       "source": "markdown",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -2057,8 +2057,8 @@
       "source": "markdown",
       "via": "odt",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator and start of heading here.\""
       ],
       "diagnostics": [
@@ -2075,7 +2075,7 @@
       "source": "markdown",
       "via": "tsv",
       "differences": [
-        "text@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\"",
+        "text@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -2092,8 +2092,8 @@
       "source": "markdown",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -2181,7 +2181,7 @@
       "via": "tsv",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
-        "table.cell-value@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\""
+        "table.cell-value@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\""
       ],
       "diagnostics": [
         "csv.table.layout"
@@ -2243,7 +2243,7 @@
       "source": "odt",
       "via": "tsv",
       "differences": [
-        "text@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\"",
+        "text@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -2293,8 +2293,8 @@
       "source": "rtf",
       "via": "docx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
@@ -2311,8 +2311,8 @@
       "source": "rtf",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -2330,8 +2330,8 @@
       "source": "rtf",
       "via": "odt",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell and vertical tab here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator and start of heading here.\""
       ],
       "diagnostics": [
@@ -2348,7 +2348,7 @@
       "source": "rtf",
       "via": "tsv",
       "differences": [
-        "text@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\"",
+        "text@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -2365,8 +2365,8 @@
       "source": "rtf",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
-        "text@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
+        "text@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Bell  and vertical tab  here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -2385,10 +2385,10 @@
       "source": "tsv",
       "via": "docx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "docx.text.control"
@@ -2439,11 +2439,11 @@
       "source": "tsv",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "table.cell-layout@p0: column width count 0 vs 1",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "ods.text.control"
@@ -2459,11 +2459,11 @@
       "source": "tsv",
       "via": "odt",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator and start of heading here.\"",
         "table.cell-layout@p0: column width count 0 vs 1",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell and vertical tab here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator and start of heading here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell and vertical tab here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator and start of heading here.\""
       ],
       "diagnostics": [
         "odt.text.control"
@@ -2493,11 +2493,11 @@
       "source": "tsv",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000b here.\"",
+        "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
         "extra@p?: paragraph only in the right document: \"Unit separator  and start of heading  here.\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000b here.\" vs \"Bell  and vertical tab  here.\"",
-        "table.cell-value@p1: text differs: \"Unit separator \u001f and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
+        "table.cell-value@p0: text differs: \"Bell \u0007 and vertical tab \u000B here.\" vs \"Bell  and vertical tab  here.\"",
+        "table.cell-value@p1: text differs: \"Unit separator \u001F and start of heading \u0001 here.\" vs \"Unit separator  and start of heading  here.\""
       ],
       "diagnostics": [
         "xlsx.text.control"
@@ -2614,7 +2614,7 @@
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
         "inline-style@p1: formatting differs from character 0: font family \"Calibri\" vs default",
-        "table.cell-value@p2: text differs: \"Astral 😀 and a tab survive.\" vs \"Astral 😀 and a tab survive.\""
+        "table.cell-value@p2: text differs: \"Astral \uD83D\uDE00 and a tab survive.\" vs \"Astral \uD83D\uDE00 and a tab survive.\""
       ],
       "diagnostics": [
         "csv.inline-style"
@@ -2751,7 +2751,7 @@
         "paragraph-style@p1: indent level 2 vs 0",
         "paragraph-style@p1: left indent 36 vs 0",
         "extra@p?: paragraph only in the right document: \"\"",
-        "text@p6: text differs: \"every run property at once  after a tab after a break\" vs \"every run property at once  after a tab\"",
+        "text@p6: text differs: \"every run property at once  after a tab\u2028after a break\" vs \"every run property at once  after a tab\"",
         "extra@p?: paragraph only in the right document: \"after a break\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "extra@p?: paragraph only in the right document: \"\"",
@@ -2842,18 +2842,23 @@
       "source": "docx",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Authored heading\"",
-        "missing@p1: paragraph only in the left document: \"A numbered item with no numbering part\"",
-        "missing@p6: paragraph only in the left document: \"every run property at once  after a tab after a break\"",
-        "missing@p7: paragraph only in the left document: \"  leading and trailing spaces preserved  \"",
-        "missing@p8: paragraph only in the left document: \"\"",
-        "missing@p9: paragraph only in the left document: \"After an empty paragraph.\"",
-        "table.cell-layout@p2: column width count 0 vs 2"
+        "paragraph-style@p0: line spacing 1.5 vs 1",
+        "paragraph-style@p0: spacing before 12 vs 0",
+        "paragraph-style@p0: spacing after 12 vs 0",
+        "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 2 vs 0",
+        "paragraph-style@p1: left indent 36 vs 0",
+        "inline-style@p6: formatting differs from character 0: italic True vs False",
+        "table.grid-mismatch@p?: table count differs: 1 vs 3",
+        "table.grid-mismatch@p2: grid dimensions differ: 2x2 vs 2x1",
+        "table.cell-layout@p2: column width count 0 vs 1",
+        "table.cell-value@p2: text differs: \"cell a\" vs \"Authored heading\"",
+        "table.cell-value@p4: text differs: \"cell c\" vs \"A numbered item with no numbering part\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -2908,7 +2913,7 @@
         "paragraph-style@p1: indent level 2 vs 0",
         "paragraph-style@p1: left indent 36 vs 0",
         "extra@p?: paragraph only in the right document: \"\"",
-        "text@p6: text differs: \"every run property at once  after a tab after a break\" vs \"every run property at once  after a tab after a break\"",
+        "text@p6: text differs: \"every run property at once  after a tab\u2028after a break\" vs \"every run property at once  after a tab after a break\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "table.grid-mismatch@p2: grid dimensions differ: 2x2 vs 7x2",
@@ -2934,21 +2939,29 @@
       "source": "docx",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"Authored heading\"",
-        "missing@p1: paragraph only in the left document: \"A numbered item with no numbering part\"",
+        "paragraph-style@p0: line spacing 1.5 vs 1",
+        "paragraph-style@p0: spacing before 12 vs 0",
+        "paragraph-style@p0: spacing after 12 vs 0",
+        "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 2 vs 0",
+        "paragraph-style@p1: left indent 36 vs 0",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
-        "missing@p6: paragraph only in the left document: \"every run property at once  after a tab after a break\"",
-        "missing@p7: paragraph only in the left document: \"  leading and trailing spaces preserved  \"",
-        "missing@p8: paragraph only in the left document: \"\"",
-        "missing@p9: paragraph only in the left document: \"After an empty paragraph.\""
+        "inline-style@p6: formatting differs from character 0: italic True vs False",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p9: formatting differs from character 0: font family default vs \"Calibri\"",
+        "table.grid-mismatch@p?: table count differs: 1 vs 3",
+        "table.grid-mismatch@p2: grid dimensions differ: 2x2 vs 2x1",
+        "table.cell-value@p2: text differs: \"cell a\" vs \"Authored heading\"",
+        "table.cell-value@p4: text differs: \"cell c\" vs \"A numbered item with no numbering part\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -4594,8 +4607,8 @@
         "inline-style@p9: formatting differs from character 0: bold True vs False",
         "extra@p?: paragraph only in the right document: \"\"",
         "inline-style@p10: formatting differs from character 0: font family \"Courier\" vs default",
-        "text@p11: text differs: \"Entities: & < > \" é   and a hard break\" vs \"\"",
-        "extra@p?: paragraph only in the right document: \"Entities: & < > \" é   and a\"",
+        "text@p11: text differs: \"Entities: & < > \" é \u00A0 and a\u2028hard break\" vs \"\"",
+        "extra@p?: paragraph only in the right document: \"Entities: & < > \" é \u00A0 and a\"",
         "extra@p?: paragraph only in the right document: \"hard break\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p12: indent level 1 vs 0",
@@ -4707,35 +4720,43 @@
       "source": "html",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"A heading level the writer never emits\"",
-        "missing@p1: paragraph only in the left document: \"And a deeper one\"",
-        "missing@p2: paragraph only in the left document: \"first\"",
-        "missing@p3: paragraph only in the left document: \"second\"",
-        "missing@p4: paragraph only in the left document: \"nested deeper\"",
-        "missing@p5: paragraph only in the left document: \"ordered one\"",
-        "missing@p6: paragraph only in the left document: \"ordered two\"",
-        "missing@p7: paragraph only in the left document: \"Centred by CSS, coloured by a class.\"",
-        "missing@p8: paragraph only in the left document: \"Right, stretched and indented by CSS.\"",
-        "missing@p9: paragraph only in the left document: \"b strong i em u s del numeric weight transformed\"",
-        "missing@p10: paragraph only in the left document: \"A legacy font element and CSS type\"",
-        "missing@p11: paragraph only in the left document: \"Entities: & < > \" é   and a hard break\"",
-        "missing@p12: paragraph only in the left document: \"A quoted paragraph.\"",
-        "missing@p13: paragraph only in the left document: \"Direct text in a div.\"",
-        "missing@p18: paragraph only in the left document: \"absolute mail relative refused\"",
-        "table.cell-layout@p14: column width count 0 vs 2",
+        "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
+        "paragraph-style@p2: left indent 18 vs 0",
+        "paragraph-style@p3: list Bullet vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
+        "paragraph-style@p3: left indent 18 vs 0",
+        "paragraph-style@p4: list Bullet vs None",
+        "paragraph-style@p4: indent level 2 vs 0",
+        "paragraph-style@p4: left indent 36 vs 0",
+        "paragraph-style@p5: list Numbered vs None",
+        "paragraph-style@p5: indent level 1 vs 0",
+        "paragraph-style@p5: left indent 18 vs 0",
+        "paragraph-style@p6: list Numbered vs None",
+        "paragraph-style@p6: indent level 1 vs 0",
+        "paragraph-style@p6: left indent 18 vs 0",
+        "paragraph-style@p8: indent level 2 vs 0",
+        "paragraph-style@p8: left indent 30 vs 0",
+        "paragraph-style@p8: line spacing 1.5 vs 1",
+        "inline-style@p9: formatting differs from character 0: bold True vs False",
+        "inline-style@p10: formatting differs from character 0: font family \"Courier\" vs default",
+        "paragraph-style@p12: indent level 1 vs 0",
+        "paragraph-style@p12: left indent 18 vs 0",
+        "inline-style@p18: formatting differs from character 0: link \"https://example.org/\" vs default",
+        "table.grid-mismatch@p?: table count differs: 1 vs 3",
+        "table.grid-mismatch@p14: grid dimensions differ: 2x2 vs 14x1",
+        "table.cell-layout@p14: column width count 0 vs 1",
         "table.cell-layout@p14: borders differ",
         "table.cell-layout@p14: cell padding differs",
-        "table.cell-layout@p15: borders differ",
-        "table.cell-layout@p15: cell padding differs",
+        "table.cell-value@p14: text differs: \"cell a\" vs \"A heading level the writer never emits\"",
         "table.cell-layout@p16: borders differ",
         "table.cell-layout@p16: cell padding differs",
-        "table.cell-layout@p17: borders differ",
-        "table.cell-layout@p17: cell padding differs"
+        "table.cell-value@p16: text differs: \"cell c\" vs \"And a deeper one\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -4814,8 +4835,8 @@
         "inline-style@p9: formatting differs from character 0: bold True vs False",
         "extra@p?: paragraph only in the right document: \"\"",
         "inline-style@p10: formatting differs from character 0: font family \"Courier\" vs default",
-        "text@p11: text differs: \"Entities: & < > \" é   and a hard break\" vs \"\"",
-        "extra@p?: paragraph only in the right document: \"Entities: & < > \" é   and a hard break\"",
+        "text@p11: text differs: \"Entities: & < > \" é \u00A0 and a\u2028hard break\" vs \"\"",
+        "extra@p?: paragraph only in the right document: \"Entities: & < > \" é \u00A0 and a hard break\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p12: indent level 1 vs 0",
         "paragraph-style@p12: left indent 18 vs 0",
@@ -4848,38 +4869,58 @@
       "source": "html",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"A heading level the writer never emits\"",
-        "missing@p1: paragraph only in the left document: \"And a deeper one\"",
-        "missing@p2: paragraph only in the left document: \"first\"",
-        "missing@p3: paragraph only in the left document: \"second\"",
-        "missing@p4: paragraph only in the left document: \"nested deeper\"",
-        "missing@p5: paragraph only in the left document: \"ordered one\"",
-        "missing@p6: paragraph only in the left document: \"ordered two\"",
-        "missing@p7: paragraph only in the left document: \"Centred by CSS, coloured by a class.\"",
-        "missing@p8: paragraph only in the left document: \"Right, stretched and indented by CSS.\"",
-        "missing@p9: paragraph only in the left document: \"b strong i em u s del numeric weight transformed\"",
-        "missing@p10: paragraph only in the left document: \"A legacy font element and CSS type\"",
-        "missing@p11: paragraph only in the left document: \"Entities: & < > \" é   and a hard break\"",
-        "missing@p12: paragraph only in the left document: \"A quoted paragraph.\"",
-        "missing@p13: paragraph only in the left document: \"Direct text in a div.\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
+        "paragraph-style@p2: left indent 18 vs 0",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p3: list Bullet vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
+        "paragraph-style@p3: left indent 18 vs 0",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p4: list Bullet vs None",
+        "paragraph-style@p4: indent level 2 vs 0",
+        "paragraph-style@p4: left indent 36 vs 0",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p5: list Numbered vs None",
+        "paragraph-style@p5: indent level 1 vs 0",
+        "paragraph-style@p5: left indent 18 vs 0",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p6: list Numbered vs None",
+        "paragraph-style@p6: indent level 1 vs 0",
+        "paragraph-style@p6: left indent 18 vs 0",
+        "inline-style@p6: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p8: indent level 2 vs 0",
+        "paragraph-style@p8: left indent 30 vs 0",
+        "paragraph-style@p8: line spacing 1.5 vs 1",
+        "inline-style@p8: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p9: formatting differs from character 0: bold True vs False",
+        "inline-style@p10: formatting differs from character 0: font family \"Courier\" vs \"Calibri\"",
+        "inline-style@p11: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p12: indent level 1 vs 0",
+        "paragraph-style@p12: left indent 18 vs 0",
+        "inline-style@p12: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p13: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p14: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p15: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p16: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p17: formatting differs from character 0: font family default vs \"Calibri\"",
-        "missing@p18: paragraph only in the left document: \"absolute mail relative refused\"",
+        "inline-style@p18: formatting differs from character 0: font family default vs \"Calibri\"",
+        "table.grid-mismatch@p?: table count differs: 1 vs 3",
+        "table.grid-mismatch@p14: grid dimensions differ: 2x2 vs 14x1",
         "table.cell-layout@p14: borders differ",
         "table.cell-layout@p14: cell padding differs",
-        "table.cell-layout@p15: borders differ",
-        "table.cell-layout@p15: cell padding differs",
+        "table.cell-value@p14: text differs: \"cell a\" vs \"A heading level the writer never emits\"",
         "table.cell-layout@p16: borders differ",
         "table.cell-layout@p16: cell padding differs",
-        "table.cell-layout@p17: borders differ",
-        "table.cell-layout@p17: cell padding differs"
+        "table.cell-value@p16: text differs: \"cell c\" vs \"And a deeper one\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -9182,25 +9223,6 @@
     {
       "sample": "lists",
       "source": "docx",
-      "via": "odt",
-      "differences": [
-        "paragraph-style@p1: first line indent -18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0"
-      ],
-      "diagnostics": [
-        "odt.list.indent"
-      ],
-      "state": "suspected-defect",
-      "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. List geometry, indent precision, or the odt.list.indent diagnostic needs codec-level review.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -11156,55 +11178,65 @@
       "via": "csv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: bold True vs False",
+        "extra@p?: paragraph only in the right document: \"\"",
         "inline-style@p1: formatting differs from character 0: bold True vs False",
+        "extra@p?: paragraph only in the right document: \"\"",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p3: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p4: indent level 1 vs 0",
         "paragraph-style@p4: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p5: indent level 2 vs 0",
         "paragraph-style@p5: left indent 36 vs 0",
-        "text@p6: text differs: \"fenced code, which is monospace   and keeps its own secon...\" vs \"fenced code, which is monospace\"",
+        "text@p6: text differs: \"fenced code, which is monospace\u2028  and keeps its own secon...\" vs \"\"",
+        "extra@p?: paragraph only in the right document: \"fenced code, which is monospace\"",
         "extra@p?: paragraph only in the right document: \"  and keeps its own second line\"",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p7: list Numbered vs None",
         "paragraph-style@p7: indent level 1 vs 0",
         "paragraph-style@p7: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p8: list Numbered vs None",
         "paragraph-style@p8: indent level 1 vs 0",
         "paragraph-style@p8: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p9: list Numbered vs None",
         "paragraph-style@p9: indent level 1 vs 0",
         "paragraph-style@p9: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p10: list Numbered vs None",
         "paragraph-style@p10: indent level 1 vs 0",
         "paragraph-style@p10: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p11: list Bullet vs None",
         "paragraph-style@p11: indent level 1 vs 0",
         "paragraph-style@p11: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p12: list Bullet vs None",
         "paragraph-style@p12: indent level 2 vs 0",
         "paragraph-style@p12: left indent 36 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p13: list Bullet vs None",
         "paragraph-style@p13: indent level 1 vs 0",
         "paragraph-style@p13: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p14: list Bullet vs None",
         "paragraph-style@p14: indent level 1 vs 0",
         "paragraph-style@p14: left indent 18 vs 0",
-        "missing@p15: paragraph only in the left document: \"A hard break by two spaces and the line after it.\"",
-        "text@p16: text differs: \"A hard break by backslash and the line after that.\" vs \"A hard break by two spaces\"",
-        "extra@p?: paragraph only in the right document: \"and the line after it.\"",
-        "extra@p?: paragraph only in the right document: \"A hard break by backslash\"",
-        "extra@p?: paragraph only in the right document: \"and the line after that.\"",
-        "inline-style@p17: formatting differs from character 0: bold True vs False",
-        "table.grid-mismatch@p?: table count differs: 0 vs 1"
+        "missing@p15: paragraph only in the left document: \"A hard break by two spaces\u2028and the line after it.\"",
+        "text@p16: text differs: \"A hard break by backslash\u2028and the line after that.\" vs \"\""
       ],
       "diagnostics": [
         "csv.inline-style",
         "csv.paragraph-style",
+        "csv.row.ragged",
         "csv.text.outside-table"
       ],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "CSV retains the imported table alongside prose in a single delimited stream. Short prose records trigger ragged-row diagnostics. Style and hard-break layout still differ.",
       "reviewer": null,
       "decided": null
     },
@@ -11257,12 +11289,22 @@
         "paragraph-style@p13: indent level 1 vs 2",
         "paragraph-style@p13: left indent 18 vs 36",
         "paragraph-style@p14: indent level 1 vs 2",
-        "paragraph-style@p14: left indent 18 vs 36"
+        "paragraph-style@p14: left indent 18 vs 36",
+        "paragraph-style@p18: alignment Left vs Center",
+        "paragraph-style@p19: alignment Left vs Center",
+        "table.cell-layout@p18: borders differ",
+        "table.cell-layout@p18: cell padding differs",
+        "table.cell-layout@p19: borders differ",
+        "table.cell-layout@p19: cell padding differs",
+        "table.cell-layout@p20: borders differ",
+        "table.cell-layout@p20: cell padding differs",
+        "table.cell-layout@p21: borders differ",
+        "table.cell-layout@p21: cell padding differs"
       ],
       "diagnostics": [],
       "state": "documented",
       "reference": "docs/notes/html.md",
-      "why": "The RTF reader does not set ListKind in this release, and the HTML writer emits no list markup; each conformance document says so, and the HTML writer reports html.list.",
+      "why": "The table reopens with HTML header alignment and default borders and padding. Existing paragraph and list style differences remain.",
       "reviewer": "Claude Opus 5, on the writer-losses pass",
       "decided": "2026-09-05"
     },
@@ -11279,14 +11321,16 @@
         "paragraph-style@p4: left indent 18 vs 0",
         "paragraph-style@p5: indent level 2 vs 0",
         "paragraph-style@p5: left indent 36 vs 0",
-        "text@p6: text differs: \"fenced code, which is monospace   and keeps its own secon...\" vs \"fenced code, which is monospace and keeps its own second ...\""
+        "text@p6: text differs: \"fenced code, which is monospace\u2028  and keeps its own secon...\" vs \"fenced code, which is monospace\u2028and keeps its own second ...\"",
+        "table.grid-mismatch@p?: table count differs: 1 vs 0"
       ],
       "diagnostics": [
-        "markdown.inline-style"
+        "markdown.inline-style",
+        "markdown.table.flattened"
       ],
       "state": "suspected-defect",
       "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. Previous classification rationale (does not cover all newly observed differences): Markdown has no way to express this and says so. docs/notes/markdown.md maps the writer property by property, and it reports markdown.paragraph-style or markdown.inline-style rather than dropping it silently. Leading and repeated spaces are structural in Markdown - indentation and code blocks are spelled with them - so a paragraph that begins with them cannot be written as ordinary text. The writer reports what it dropped from the style; the text itself is the format speaking.",
+      "why": "Markdown export still flattens table cells to paragraphs and reports markdown.table.flattened. Existing inline and paragraph style differences remain.",
       "reviewer": null,
       "decided": null
     },
@@ -11326,12 +11370,44 @@
         "paragraph-style@p14: indent level 1 vs 0",
         "paragraph-style@p14: left indent 18 vs 0",
         "inline-style@p17: formatting differs from character 0: bold True vs False",
-        "table.grid-mismatch@p?: table count differs: 0 vs 1"
+        "table.grid-mismatch@p?: table count differs: 1 vs 3",
+        "table.grid-mismatch@p18: grid dimensions differ: 2x2 vs 18x1",
+        "table.cell-layout@p18: column width count 0 vs 1",
+        "table.cell-value@p18: text differs: \"a\" vs \"ATX heading\"",
+        "table.cell-value@p20: text differs: \"1\" vs \"Deepest ATX heading\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "markdown-blocks",
+      "source": "markdown",
+      "via": "odt",
+      "differences": [
+        "table.cell-layout@p18: column width count 0 vs 2"
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "ODT preserves the table and supplies column widths where the Markdown source has none.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "markdown-blocks",
+      "source": "markdown",
+      "via": "rtf",
+      "differences": [
+        "table.cell-layout@p18: column width count 0 vs 2"
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "RTF preserves the table and supplies column widths where the Markdown source has none.",
       "reviewer": null,
       "decided": null
     },
@@ -11341,52 +11417,65 @@
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: bold True vs False",
+        "extra@p?: paragraph only in the right document: \"\"",
         "inline-style@p1: formatting differs from character 0: bold True vs False",
+        "extra@p?: paragraph only in the right document: \"\"",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p3: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p4: indent level 1 vs 0",
         "paragraph-style@p4: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p5: indent level 2 vs 0",
         "paragraph-style@p5: left indent 36 vs 0",
-        "text@p6: text differs: \"fenced code, which is monospace   and keeps its own secon...\" vs \"fenced code, which is monospace   and keeps its own secon...\"",
+        "text@p6: text differs: \"fenced code, which is monospace\u2028  and keeps its own secon...\" vs \"\"",
+        "extra@p?: paragraph only in the right document: \"fenced code, which is monospace   and keeps its own secon...\"",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p7: list Numbered vs None",
         "paragraph-style@p7: indent level 1 vs 0",
         "paragraph-style@p7: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p8: list Numbered vs None",
         "paragraph-style@p8: indent level 1 vs 0",
         "paragraph-style@p8: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p9: list Numbered vs None",
         "paragraph-style@p9: indent level 1 vs 0",
         "paragraph-style@p9: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p10: list Numbered vs None",
         "paragraph-style@p10: indent level 1 vs 0",
         "paragraph-style@p10: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p11: list Bullet vs None",
         "paragraph-style@p11: indent level 1 vs 0",
         "paragraph-style@p11: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p12: list Bullet vs None",
         "paragraph-style@p12: indent level 2 vs 0",
         "paragraph-style@p12: left indent 36 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p13: list Bullet vs None",
         "paragraph-style@p13: indent level 1 vs 0",
         "paragraph-style@p13: left indent 18 vs 0",
+        "extra@p?: paragraph only in the right document: \"\"",
         "paragraph-style@p14: list Bullet vs None",
         "paragraph-style@p14: indent level 1 vs 0",
         "paragraph-style@p14: left indent 18 vs 0",
-        "missing@p15: paragraph only in the left document: \"A hard break by two spaces and the line after it.\"",
-        "text@p16: text differs: \"A hard break by backslash and the line after that.\" vs \"A hard break by two spaces and the line after it.\"",
-        "extra@p?: paragraph only in the right document: \"A hard break by backslash and the line after that.\"",
-        "inline-style@p17: formatting differs from character 0: bold True vs False",
-        "table.grid-mismatch@p?: table count differs: 0 vs 1"
+        "missing@p15: paragraph only in the left document: \"A hard break by two spaces\u2028and the line after it.\"",
+        "text@p16: text differs: \"A hard break by backslash\u2028and the line after that.\" vs \"\"",
+        "extra@p?: paragraph only in the right document: \"A hard break by two spaces and the line after it.\""
       ],
       "diagnostics": [
         "csv.inline-style",
         "csv.paragraph-style",
+        "csv.row.ragged",
         "csv.text.outside-table"
       ],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "TSV retains the imported table alongside prose in a single delimited stream. Short prose records trigger ragged-row diagnostics. Style and hard-break layout still differ.",
       "reviewer": null,
       "decided": null
     },
@@ -11449,7 +11538,7 @@
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -12365,7 +12454,7 @@
         "paragraph-style@p4: indent level 2 vs 0",
         "paragraph-style@p4: left indent 54 vs 0",
         "paragraph-style@p4: first line indent -18 vs 0",
-        "text@p5: text differs: \"spaces   then a tab after a break\" vs \"\"",
+        "text@p5: text differs: \"spaces   then a tab\u2028after a break\" vs \"\"",
         "extra@p?: paragraph only in the right document: \"spaces   then a tab\"",
         "extra@p?: paragraph only in the right document: \"after a break\"",
         "extra@p?: paragraph only in the right document: \"\"",
@@ -12474,23 +12563,38 @@
       "source": "odt",
       "via": "ods",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"An ODF heading element\"",
-        "missing@p1: paragraph only in the left document: \"Centred, coloured and sized\"",
-        "missing@p2: paragraph only in the left document: \"list item one\"",
-        "missing@p3: paragraph only in the left document: \"list item two\"",
-        "missing@p4: paragraph only in the left document: \"nested item\"",
-        "missing@p5: paragraph only in the left document: \"spaces   then a tab after a break\"",
-        "missing@p6: paragraph only in the left document: \"italic underlined and plain\"",
-        "missing@p7: paragraph only in the left document: \"absolute and refused\"",
+        "paragraph-style@p0: keep with next True vs False",
+        "paragraph-style@p0: spacing before 12 vs 0",
+        "paragraph-style@p0: spacing after 6 vs 0",
+        "paragraph-style@p1: indent level 2 vs 0",
+        "paragraph-style@p1: left indent 28.346 vs 0",
+        "paragraph-style@p1: line spacing 1.5 vs 1",
+        "paragraph-style@p1: spacing before 5.669 vs 0",
+        "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
+        "paragraph-style@p2: left indent 36 vs 0",
+        "paragraph-style@p2: first line indent -18 vs 0",
+        "paragraph-style@p3: list Bullet vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
+        "paragraph-style@p3: left indent 36 vs 0",
+        "paragraph-style@p3: first line indent -18 vs 0",
+        "paragraph-style@p4: list Bullet vs None",
+        "paragraph-style@p4: indent level 2 vs 0",
+        "paragraph-style@p4: left indent 54 vs 0",
+        "paragraph-style@p4: first line indent -18 vs 0",
+        "inline-style@p6: formatting differs from character 0: italic True vs False",
+        "inline-style@p7: formatting differs from character 0: link \"https://example.org/\" vs default",
+        "table.grid-mismatch@p?: table count differs: 1 vs 2",
+        "table.grid-mismatch@p8: grid dimensions differ: 1x2 vs 8x1",
         "table.cell-layout@p8: padding 0 vs 5.4",
-        "table.cell-layout@p8: column width count 0 vs 2",
+        "table.cell-layout@p8: column width count 0 vs 1",
         "table.cell-layout@p8: cell padding differs",
-        "table.cell-layout@p9: cell padding differs"
+        "table.cell-value@p8: text differs: \"cell a\" vs \"An ODF heading element\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -12500,20 +12604,12 @@
       "via": "odt",
       "differences": [
         "paragraph-style@p1: left indent 28.346 vs 28.347",
-        "paragraph-style@p2: left indent 36 vs 18",
-        "paragraph-style@p2: first line indent -18 vs 0",
-        "paragraph-style@p3: left indent 36 vs 18",
-        "paragraph-style@p3: first line indent -18 vs 0",
-        "paragraph-style@p4: left indent 54 vs 36",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "table.cell-layout@p8: column width count 0 vs 2"
       ],
-      "diagnostics": [
-        "odt.list.indent"
-      ],
+      "diagnostics": [],
       "state": "suspected-defect",
       "reference": "docs/guides/corpus-suite.md",
-      "why": "The ODT writer reports odt.list.indent and loses the imported hanging indents and exact list offsets. Paragraph indent precision and table column widths also differ.",
+      "why": "ODT now preserves the imported list offsets and hanging indents. Paragraph indent precision and table column widths still differ.",
       "reviewer": null,
       "decided": null
     },
@@ -12572,7 +12668,7 @@
         "paragraph-style@p4: indent level 2 vs 0",
         "paragraph-style@p4: left indent 54 vs 0",
         "paragraph-style@p4: first line indent -18 vs 0",
-        "text@p5: text differs: \"spaces   then a tab after a break\" vs \"\"",
+        "text@p5: text differs: \"spaces   then a tab\u2028after a break\" vs \"\"",
         "extra@p?: paragraph only in the right document: \"spaces   then a tab after a break\"",
         "extra@p?: paragraph only in the right document: \"\"",
         "inline-style@p6: formatting differs from character 0: italic True vs False",
@@ -12604,24 +12700,44 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "missing@p0: paragraph only in the left document: \"An ODF heading element\"",
-        "missing@p1: paragraph only in the left document: \"Centred, coloured and sized\"",
-        "missing@p2: paragraph only in the left document: \"list item one\"",
-        "missing@p3: paragraph only in the left document: \"list item two\"",
-        "missing@p4: paragraph only in the left document: \"nested item\"",
-        "missing@p5: paragraph only in the left document: \"spaces   then a tab after a break\"",
-        "missing@p6: paragraph only in the left document: \"italic underlined and plain\"",
-        "missing@p7: paragraph only in the left document: \"absolute and refused\"",
+        "paragraph-style@p0: keep with next True vs False",
+        "paragraph-style@p0: spacing before 12 vs 0",
+        "paragraph-style@p0: spacing after 6 vs 0",
+        "paragraph-style@p1: indent level 2 vs 0",
+        "paragraph-style@p1: left indent 28.346 vs 0",
+        "paragraph-style@p1: line spacing 1.5 vs 1",
+        "paragraph-style@p1: spacing before 5.669 vs 0",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
+        "paragraph-style@p2: left indent 36 vs 0",
+        "paragraph-style@p2: first line indent -18 vs 0",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p3: list Bullet vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
+        "paragraph-style@p3: left indent 36 vs 0",
+        "paragraph-style@p3: first line indent -18 vs 0",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "paragraph-style@p4: list Bullet vs None",
+        "paragraph-style@p4: indent level 2 vs 0",
+        "paragraph-style@p4: left indent 54 vs 0",
+        "paragraph-style@p4: first line indent -18 vs 0",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p6: formatting differs from character 0: italic True vs False",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p8: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p9: formatting differs from character 0: font family default vs \"Calibri\"",
+        "table.grid-mismatch@p?: table count differs: 1 vs 2",
+        "table.grid-mismatch@p8: grid dimensions differ: 1x2 vs 8x1",
         "table.cell-layout@p8: padding 0 vs 5.4",
         "table.cell-layout@p8: cell padding differs",
-        "table.cell-layout@p9: cell padding differs"
+        "table.cell-value@p8: text differs: \"cell a\" vs \"An ODF heading element\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The spreadsheet stores prose in text-only worksheets interleaved with the original tables. Table comparisons pair worksheets by position and therefore report extra grids and changed table correspondence. Paragraph layout and unsupported inline styles can differ.",
       "reviewer": null,
       "decided": null
     },
@@ -14170,7 +14286,7 @@
         "inline-style@p1: formatting differs from character 0: bold True vs False",
         "inline-style@p2: formatting differs from character 0: foreground #B71C1CFF vs default",
         "inline-style@p3: formatting differs from character 0: font family \"Helvetica\" vs default",
-        "text@p4: text differs: \"A tab: and a line break: on the next line\" vs \"A tab: and a line break:\"",
+        "text@p4: text differs: \"A tab: and a line break:\u2028on the next line\" vs \"A tab: and a line break:\"",
         "extra@p?: paragraph only in the right document: \"on the next line\"",
         "inline-style@p5: formatting differs from character 0: font family \"Helvetica\" vs default",
         "missing@p6: paragraph only in the left document: \"\"",
@@ -14249,7 +14365,7 @@
         "inline-style@p1: formatting differs from character 0: bold True vs False",
         "inline-style@p2: formatting differs from character 0: foreground #B71C1CFF vs default",
         "inline-style@p3: formatting differs from character 0: font family \"Helvetica\" vs default",
-        "text@p4: text differs: \"A tab: and a line break: on the next line\" vs \"A tab: and a line break: on the next line\"",
+        "text@p4: text differs: \"A tab: and a line break:\u2028on the next line\" vs \"A tab: and a line break: on the next line\"",
         "inline-style@p5: formatting differs from character 0: font family \"Helvetica\" vs default",
         "missing@p6: paragraph only in the left document: \"\"",
         "inline-style@p7: formatting differs from character 0: font family \"Helvetica\" vs default",
@@ -16098,7 +16214,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft\"",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -16155,7 +16271,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -16195,7 +16311,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft\"",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -16234,7 +16350,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -16274,7 +16390,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft\"",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -16313,7 +16429,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -16353,7 +16469,7 @@
       "differences": [
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "table.cell-layout@p0: column width count 1 vs 0",
-        "table.cell-value@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\""
+        "table.cell-value@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\""
       ],
       "diagnostics": [
         "csv.table.layout"
@@ -16428,7 +16544,7 @@
       "via": "tsv",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
-        "table.cell-value@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\""
+        "table.cell-value@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\""
       ],
       "diagnostics": [
         "csv.table.layout"
@@ -16464,7 +16580,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft\"",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -16503,7 +16619,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -16543,7 +16659,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft\"",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -16582,7 +16698,7 @@
       "differences": [
         "inline-style@p1: formatting differs from character 11: italic True vs False",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "text@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\"",
+        "text@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\"",
         "inline-style@p4: formatting differs from character 6: bold True vs False",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
@@ -16724,7 +16840,7 @@
         "inline-style@p2: formatting differs from character 0: font family \"Calibri\" vs default",
         "extra@p?: paragraph only in the right document: \"break and tab here.\"",
         "inline-style@p4: formatting differs from character 0: font family \"Calibri\" vs default",
-        "table.cell-value@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\""
+        "table.cell-value@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\""
       ],
       "diagnostics": [
         "csv.inline-style"
@@ -16831,7 +16947,7 @@
         "inline-style@p1: formatting differs from character 0: font family \"Calibri\" vs default",
         "inline-style@p2: formatting differs from character 0: font family \"Calibri\" vs default",
         "inline-style@p4: formatting differs from character 0: font family \"Calibri\" vs default",
-        "table.cell-value@p3: text differs: \"Soft break and tab here.\" vs \"Soft break and tab here.\""
+        "table.cell-value@p3: text differs: \"Soft\u2028break and tab here.\" vs \"Soft break and tab here.\""
       ],
       "diagnostics": [
         "csv.inline-style"

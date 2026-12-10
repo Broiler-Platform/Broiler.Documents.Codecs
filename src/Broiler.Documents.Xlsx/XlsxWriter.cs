@@ -23,7 +23,7 @@ internal static class XlsxWriter
         CancellationToken cancellationToken = request.CancellationToken;
         cancellationToken.ThrowIfCancellationRequested();
 
-        SpreadsheetWorkbook workbook = SpreadsheetWorkbook.FromRichTextDocument(request.Document);
+        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();
