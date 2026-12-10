@@ -109,6 +109,15 @@ internal static class MarkdownReader
                 continue;
             }
 
+            if (index + 1 < lines.Length &&
+                TryParseTableHeader(line, lines[index + 1], out var header, out var alignments))
+            {
+                FlushParagraph(builder, paragraph, paragraphStyle, options.Limits, resources, footnotes);
+                paragraphStyle = ParagraphStyle.Default;
+                index = ReadTable(lines, index + 2, header, alignments, builder, footnotes, footnoteLineIndices) - 1;
+                continue;
+            }
+
             paragraph.Add(line.TrimStart());
         }
 
@@ -125,6 +134,121 @@ internal static class MarkdownReader
 
         FlushParagraph(builder, paragraph, paragraphStyle, options.Limits, resources, footnotes);
         return new DocumentReadResult(builder.Build(), diagnostics, DocumentReadResult.StatusFrom(diagnostics), resources.Build());
+    }
+
+    private static bool TryParseTableHeader(string line, string delimiter, out List<string> header, out TextAlignment[] alignments)
+    {
+        header = [];
+        alignments = [];
+        if (IsIndentedCode(line) || IsIndentedCode(delimiter) || !SplitTableRow(line, header))
+            return false;
+
+        var markers = new List<string>();
+        SplitTableRow(delimiter, markers);
+        if (markers.Count != header.Count)
+            return false;
+
+        alignments = new TextAlignment[markers.Count];
+        for (int i = 0; i < markers.Count; i++)
+        {
+            ReadOnlySpan<char> marker = markers[i].AsSpan();
+            bool left = marker.StartsWith(":");
+            bool right = marker.EndsWith(":");
+            ReadOnlySpan<char> dashes = marker.Trim(':');
+            if (dashes.Length == 0 || dashes.IndexOfAnyExcept('-') >= 0 ||
+                marker.Length != dashes.Length + (left ? 1 : 0) + (right ? 1 : 0))
+                return false;
+
+            alignments[i] = right ? (left ? TextAlignment.Center : TextAlignment.Right) : TextAlignment.Left;
+        }
+
+        return true;
+    }
+
+    private static int ReadTable(
+        string[] lines, int index, List<string> header, TextAlignment[] alignments,
+        MarkdownDocumentBuilder builder, IReadOnlyDictionary<string, DocumentNote> footnotes,
+        HashSet<int> footnoteLineIndices)
+    {
+        int start = builder.ParagraphCount;
+        var rows = new List<TableRow>();
+        AddRow(header, isHeader: true);
+        var cells = new List<string>();
+        while (index < lines.Length && !footnoteLineIndices.Contains(index))
+        {
+            string line = lines[index];
+            string trimmed = line.TrimStart();
+            if (IsIndentedCode(line) || TryGetOpeningFence(trimmed, out _) ||
+                TryParseHeading(trimmed, out _, out _) || trimmed.StartsWith('>') ||
+                TryParseListItem(line, out _, out _, out _) || !SplitTableRow(line, cells))
+                break;
+
+            AddRow(cells, isHeader: false);
+            cells.Clear();
+            index++;
+        }
+
+        if (rows.Count > 0)
+            builder.AddTable(start, rows);
+        return index;
+
+        void AddRow(List<string> values, bool isHeader)
+        {
+            // Reserve a whole row so every cell references a real paragraph.
+            if (!builder.CanAddParagraphs(alignments.Length))
+                return;
+
+            var row = new TableCell[alignments.Length];
+            var style = InlineStyle.Default with { Bold = isHeader };
+            for (int column = 0; column < row.Length; column++)
+            {
+                row[column] = new TableCell(builder.ParagraphCount, 1, column);
+                string text = column < values.Count ? values[column] : string.Empty;
+                var segments = MarkdownInlineParser.Parse(text, style, builder.Diagnostics, builder.Limits, builder.Resources, footnotes);
+                builder.AddInlineParagraph(segments, ParagraphStyle.Default with { Alignment = alignments[column] });
+            }
+            rows.Add(new TableRow(row, isHeader));
+        }
+    }
+
+    private static bool IsIndentedCode(string line) =>
+        line.StartsWith("    ", StringComparison.Ordinal) || line.StartsWith('\t');
+
+    private static bool SplitTableRow(string line, List<string> cells)
+    {
+        ReadOnlySpan<char> text = line.AsSpan().Trim();
+        if (text.IsEmpty)
+            return false;
+
+        bool leadingPipe = text[0] == '|';
+        bool foundPipe = leadingPipe;
+        var cell = new StringBuilder();
+        for (int i = leadingPipe ? 1 : 0; i < text.Length; i++)
+        {
+            char current = text[i];
+            if (current == '\\' && i + 1 < text.Length)
+            {
+                char next = text[++i];
+                if (next != '|')
+                    cell.Append(current);
+                cell.Append(next);
+            }
+            else if (current == '|')
+            {
+                foundPipe = true;
+                cells.Add(cell.ToString().Trim());
+                cell.Clear();
+                if (i == text.Length - 1)
+                    return true;
+            }
+            else
+            {
+                cell.Append(current);
+            }
+        }
+
+        cells.Add(cell.ToString().Trim());
+        return foundPipe;
     }
 
     private static void FlushParagraph(

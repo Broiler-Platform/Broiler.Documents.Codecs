@@ -100,9 +100,11 @@ than one chasing lost spacing.
 
 ## Known Limitations
 
-- No full CommonMark block parser: tables, reference links, HTML blocks, setext
-  headings, thematic breaks, task lists, and nested container edge cases are
-  outside the first subset.
+- Pipe tables import as structured tables with a header, optional column
+  alignment, and inline formatting. Body rows use pipe separators. Markdown
+  export still flattens tables into cell paragraphs.
+- Reference links, HTML blocks, setext headings, thematic breaks, task lists,
+  and nested container edge cases remain outside the supported block syntax.
 - There is no page or column break and there will not be one: Markdown has no
   page and no columns, so this is a property the format will not carry, not
   one not yet implemented. There is no syntax for it and no honest fallback,

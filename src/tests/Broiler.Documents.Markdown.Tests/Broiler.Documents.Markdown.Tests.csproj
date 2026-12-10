@@ -16,6 +16,7 @@
     </PackageReference>
     <PackageReference Include="Broiler.Documents" />
     <PackageReference Include="Broiler.Documents.Model" />
+    <PackageReference Include="Broiler.UI.RichEdit.Standard" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Broiler.Documents.Html\Broiler.Documents.Html.csproj" />

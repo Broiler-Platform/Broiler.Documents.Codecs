@@ -9,6 +9,9 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
     public DocumentLimits Limits => limits;
     public DocumentConversionContextBuilder Resources { get; } = resources ?? new DocumentConversionContextBuilder(DocumentResourcePolicy.Default);
     private readonly List<RichTextParagraph> _paragraphs = [];
+    private readonly List<DocumentTable> _tables = [];
+
+    public int ParagraphCount => _paragraphs.Count;
     private readonly HashSet<string> _diagnosticOnce = new(System.StringComparer.Ordinal);
 
     public List<DocumentDiagnostic> Diagnostics { get; } = diagnostics;
@@ -18,14 +21,23 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
 
     public void AddInlineParagraph(IReadOnlyList<MarkdownSegment> segments, ParagraphStyle paragraphStyle)
     {
-        if (_paragraphs.Count >= limits.MaxParagraphCount)
-        {
-            AddDiagnosticOnce("markdown.limit.paragraphs", "Markdown input exceeded MaxParagraphCount; remaining paragraphs were dropped.");
+        if (!CanAddParagraphs(1))
             return;
-        }
 
         _paragraphs.Add(BuildParagraph(segments, paragraphStyle));
     }
+
+    public bool CanAddParagraphs(int count)
+    {
+        if (count <= limits.MaxParagraphCount - _paragraphs.Count)
+            return true;
+
+        AddDiagnosticOnce("markdown.limit.paragraphs", "Markdown input exceeded MaxParagraphCount; remaining paragraphs were dropped.");
+        return false;
+    }
+
+    public void AddTable(int start, IReadOnlyList<TableRow> rows) =>
+        _tables.Add(new DocumentTable(start, _paragraphs.Count - start, rows));
 
     public RichTextParagraph BuildParagraph(IReadOnlyList<MarkdownSegment> segments, ParagraphStyle paragraphStyle)
     {
@@ -50,8 +62,14 @@ internal sealed class MarkdownDocumentBuilder(DocumentLimits limits, List<Docume
         return paragraph;
     }
 
-    public RichTextDocument Build() =>
-        _paragraphs.Count == 0 ? RichTextDocument.Empty : RichTextDocument.FromParagraphs(_paragraphs);
+    public RichTextDocument Build()
+    {
+        if (_paragraphs.Count == 0)
+            return RichTextDocument.Empty;
+
+        var document = RichTextDocument.FromParagraphs(_paragraphs);
+        return _tables.Count == 0 ? document : document.WithTables(_tables);
+    }
 
     private void AddDiagnosticOnce(string code, string message)
     {
