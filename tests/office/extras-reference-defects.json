@@ -1,7 +1,7 @@
 {
   "$schema": "extras-reference-defects.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-11-12",
+  "updated": "2026-12-16",
   "policy": {
     "records": "Samples of LibreOffice's sw/qa/extras corpus that the LibreOffice the references come from draws with a LibreOffice defect a later LibreOffice release fixed. The corpus is LibreOffice's master tree and the references come from the release reference-data workflow pins, which is older, so a sample added with an upstream fix tests that fix and the pinned release draws it the way the fix corrected.",
     "rule": "While the reference LibreOffice's major.minor is older than a row's fixedIn, the checks the row names (pixel, text) are not compared for its samples: each is reported as skipped with the bug and the note that shows it, and the sample is listed under Known Reference Defects. broilerdoc still reads, dumps and renders it and has to end each in a documented exit code, and every check the row does not name runs and ranks as usual. A row stops applying by itself once references come from a fixed release.",
@@ -586,6 +586,27 @@
       ],
       "evidence": "The pinned text export puts the dropdown placeholder Choose an item. into the next table cell. The import fix keeps the cell-level control in its cell. The fix is in libreoffice-26.2.0.1. LibreOffice 26.2.6.3 and broilerdoc both export only Enter Amount and 10.",
       "reference": "docs/notes/office-issue-249-docx-text.md"
+    },
+    {
+      "id": "tdf166652-empty-paragraph-proportional-spacing",
+      "bug": "tdf#166652",
+      "fixedIn": "25.2",
+      "fixCommits": [
+        "9ab2578b3a832e75ad3c71477ad1850be236cc3f",
+        "786fbd5afaa77818df1494bfbc82d7e3bb18b9dc"
+      ],
+      "upstreamTests": [
+        "sw/qa/extras/ooxmlexport/ooxmlexport12.cxx testTdf143384_tableInFoot_negativeMargins",
+        "sw/qa/extras/layout/layout5.cxx testTdf166652"
+      ],
+      "axes": [
+        "pixel"
+      ],
+      "samples": [
+        "ooxmlexport/data/tdf143384_tableInFoot_negativeMargins.docx"
+      ],
+      "evidence": "The body ends in empty paragraphs with 75% proportional line spacing. LibreOffice 24.2 lays an empty paragraph out through its FormatEmpty shortcut, which takes the font height without the spacing, so the body overflows and the pinned PDF ends in a blank second page. The fix ('do not use FormatEmpty for proportional spacing < 100%', master 2025-05-20, cherry-picked to libreoffice-25-2) changed the sample's test from asserting two pages ('Ideally this would be 1, matching Word') to asserting one. Local LibreOffice 26.8.3.1 exports one page, as broilerdoc draws it, and broilerdoc's page one matches the pinned PDF's. The text export is the same either way.",
+      "reference": "docs/notes/office-codecs-issue-54.md"
     }
   ]
 }
