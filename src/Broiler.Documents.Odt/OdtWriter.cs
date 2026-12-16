@@ -1762,10 +1762,14 @@ public static class OdtWriter
         if (note.CustomMark is not null)
             citation.Add(new XAttribute(OdtNamespaces.Text + "label", note.CustomMark));
 
+        // The note's paragraphs are blocks as the body's are, so a list in a
+        // note is a text:list there too and a table a table:table: written one
+        // paragraph at a time, a list item read back out of its list.
         context.InNote = true;
+        RichTextDocument noteText = RichTextDocument.FromParagraphs(note.Paragraphs);
         var body = new XElement(
             OdtNamespaces.Text + "note-body",
-            note.Paragraphs.Select(paragraph => BuildParagraph(paragraph, context, inList: false)).ToList());
+            BuildBlocks(noteText, note.Tables, 0, noteText.ParagraphCount, context).ToList());
         context.InNote = false;
 
         host.Add(new XElement(

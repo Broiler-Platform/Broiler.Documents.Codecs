@@ -120,6 +120,23 @@ public sealed class OdtResaveTests
         Assert.Equal(borders, resaved.Tables[0].Rows[0].Cells[0].Borders);
     }
 
+    [Fact]
+    public void A_List_In_A_Note_Stays_A_List()
+    {
+        // tdf160253_ordinary_numbering.fodt: each note paragraph was written
+        // on its own, outside the list it was in.
+        RichTextDocument document = ReadBody(
+            "<text:p>c<text:note text:id=\"ftn1\" text:note-class=\"footnote\"><text:note-citation>1</text:note-citation>" +
+            "<text:note-body><text:list text:style-name=\"L1\"><text:list-item><text:p>xyz</text:p></text:list-item></text:list>" +
+            "</text:note-body></text:note></text:p>",
+            OdtTestPackage.BulletListStyle("L1"));
+        Assert.Equal(ListKind.Bullet, NoteParagraph(document).Style.ListKind);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(ListKind.Bullet, NoteParagraph(resaved).Style.ListKind);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
