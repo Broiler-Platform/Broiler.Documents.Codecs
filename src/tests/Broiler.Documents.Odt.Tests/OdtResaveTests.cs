@@ -137,6 +137,25 @@ public sealed class OdtResaveTests
         Assert.Equal(ListKind.Bullet, NoteParagraph(resaved).Style.ListKind);
     }
 
+    [Fact]
+    public void A_Note_Paragraph_In_A_Plain_Style_Stays_Plain()
+    {
+        // tdf85610.fodt: a note paragraph that names no style is in Writer's
+        // Footnote style, 10pt and hanging. One the source set in a plain style
+        // was written naming none, and came back in Footnote's.
+        RichTextDocument document = ReadBody(
+            "<text:p>c<text:note text:id=\"ftn1\" text:note-class=\"footnote\"><text:note-citation>1</text:note-citation>" +
+            "<text:note-body><text:p text:style-name=\"P1\">Ipsum.</text:p></text:note-body></text:note></text:p>",
+            OdtTestPackage.Style("P1", "<style:paragraph-properties/>", parent: "Standard"));
+        RichTextParagraph original = NoteParagraph(document);
+
+        RichTextParagraph resaved = NoteParagraph(OdtWriterTests.RoundTrip(document));
+
+        Assert.Equal(original.Style.LeftIndentIn(), resaved.Style.LeftIndentIn());
+        Assert.Equal(original.Style.FirstLineIndentIn, resaved.Style.FirstLineIndentIn);
+        Assert.Equal(original.StyleAt(0).FontSize, resaved.StyleAt(0).FontSize);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }

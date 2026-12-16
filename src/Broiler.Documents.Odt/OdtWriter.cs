@@ -1256,7 +1256,8 @@ public static class OdtWriter
             paragraph.Style.FirstLineIndentIn == 0;
         if (inList && !matchesListIndent && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
             context.AddDiagnosticOnce("odt.list.indent", "Exact list offsets were written using the list level's default positioning; non-list paragraph indents are preserved.");
-        string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName);
+        string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName) ??
+            context.NoteDefaultStyleName;
         if (styleName is not null)
             element.Add(new XAttribute(OdtNamespaces.Text + "style-name", styleName));
         if (level is not null && !inList && context.Outline is not null)
@@ -1405,7 +1406,8 @@ public static class OdtWriter
                 : null;
             NamedParagraphStyle? previous = context.ActiveParagraphStyle;
             context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
-            string? partStyleName = context.GetParagraphStyleName(BuildParagraphProperties(style, listStyle is not null), style.StyleName);
+            string? partStyleName = context.GetParagraphStyleName(BuildParagraphProperties(style, listStyle is not null), style.StyleName) ??
+                context.NoteDefaultStyleName;
             context.ActiveParagraphStyle = previous;
 
             XElement text = heading
@@ -2975,6 +2977,14 @@ public static class OdtWriter
 
         /// <summary>True while a note's own paragraphs are being written.</summary>
         public bool InNote { get; set; }
+
+        /// <summary>
+        /// The style a note's paragraph at the defaults names, or null outside a
+        /// note. Elsewhere naming no style says "default", but a note's paragraph
+        /// that names none is in Writer's Footnote or Endnote style, 10 pt with
+        /// a hanging indent, so it has to name <c>Standard</c> to stay plain.
+        /// </summary>
+        public string? NoteDefaultStyleName => InNote ? "Standard" : null;
 
         /// <summary>True while a header's or footer's paragraphs are written, into <c>styles.xml</c>.</summary>
         public bool InRunning { get; set; }
