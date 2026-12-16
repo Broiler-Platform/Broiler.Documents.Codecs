@@ -3474,7 +3474,7 @@ public static class OdtWriter
 
             properties.Add(new XAttribute(
                 OdtNamespaces.Fo + attribute,
-                OdtUnits.FormatPoints(border.Width) + " " + styleName + " " + OdtUnits.FormatColor(border.Color)));
+                OdtUnits.FormatExactPoints(border.Width) + " " + styleName + " " + OdtUnits.FormatColor(border.Color)));
         }
 
         /// <summary>The <c>style:style</c> elements to declare, in the order they were first needed.</summary>

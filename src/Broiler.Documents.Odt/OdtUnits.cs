@@ -93,6 +93,14 @@ internal static class OdtUnits
     public static string FormatPoints(double points) =>
         Round(points).ToString("0.####", CultureInfo.InvariantCulture) + "pt";
 
+    /// <summary>
+    /// Formats a length in points to the nine decimal places a read keeps, so it
+    /// reads back as exactly the same length. A border's width is compared
+    /// exactly: 0.002cm is 0.056692913pt, which four places wrote as 0.0567pt.
+    /// </summary>
+    public static string FormatExactPoints(double points) =>
+        Math.Round(points, 9, MidpointRounding.AwayFromZero).ToString("0.#########", CultureInfo.InvariantCulture) + "pt";
+
     /// <summary>Formats a length in inches, which is how indents and frame extents read best.</summary>
     public static string FormatInches(double points) =>
         Math.Round(points / 72.0, 6, MidpointRounding.AwayFromZero).ToString("0.######", CultureInfo.InvariantCulture) + "in";

@@ -101,6 +101,25 @@ public sealed class OdtResaveTests
         Assert.Equal(document.ParagraphCount, resaved.ParagraphCount);
     }
 
+    [Fact]
+    public void A_Hairline_Border_Keeps_Its_Exact_Width()
+    {
+        // 0.002cm is 0.056692913pt, which four decimal places wrote as 0.0567pt.
+        RichTextDocument document = ReadBody(
+            "<table:table table:name=\"T\"><table:table-column/>" +
+            "<table:table-row><table:table-cell table:style-name=\"A1\"><text:p>x</text:p></table:table-cell></table:table-row>" +
+            "</table:table>",
+            OdtTestPackage.Style("A1",
+                "<style:table-cell-properties fo:border-top=\"0.002cm solid #000000\" fo:border-bottom=\"0.002cm solid #000000\"/>",
+                family: "table-cell"));
+        CellBorders borders = document.Tables[0].Rows[0].Cells[0].Borders;
+        Assert.True(borders.Top.IsVisible);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(borders, resaved.Tables[0].Rows[0].Cells[0].Borders);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
