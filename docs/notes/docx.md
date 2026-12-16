@@ -838,11 +838,16 @@ a blank one; `DocxValueReader.LimitTwips` now applies the same limit.
 
 `tdf170846_2.docx` anchors a floating table near the foot of page 1 whose first
 row's paragraphs all keep with the next and keep their lines, so the row is one
-unsplittable piece taller than the room left. Broiler carried the whole table
-to page 2 and left page 1 blank. LibreOffice neither splits nor moves the frame:
-it stays at its anchor and is cut off at the foot of the body. A first floating
-row whose first line fits but whose fused piece does not is now placed clipped
-(`RowBox.Clipped`) in the same way; a row that does not fit at all still moves.
+unsplittable piece taller than the room left. LibreOffice 24.2 neither splits
+nor moves the frame: it stays at its anchor and is cut off at the foot of the
+body. Broiler copied that for a while (`RowBox.Clipped`). It is a defect, which
+tdf#170846 fixed in 26.2: Writer now moves the frame forward with its anchor
+paragraph. So do `tdf170846_1.docx`, whose first row's text fits but whose
+minimum height does not, and Broiler.Documents' pagination after issue 57. A
+first floating row is cut short only at the top of a page or when it is taller
+than a page. Otherwise the whole table, and the text after it, goes to the next
+page. Both samples are listed as reference defects
+(`office-codecs-issue-57.md`).
 
 ## Wrap polygons
 
