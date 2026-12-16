@@ -1513,22 +1513,20 @@ public static class OdtWriter
             host = imageAnchor;
         }
 
-        // A page field holds its last value as its text, as ODF writes one.
-        if (style.PageField is PageField { Kind: not PageFieldKind.SectionPageCount } field)
+        // A page field holds its last value as its text, as ODF writes one. A
+        // count of the section's pages is LibreOffice's loext:page-count-range,
+        // and its format, as any page field's, is a list's (1st, One, First);
+        // either used to leave as a plain decimal page field or not at all.
+        if (style.PageField is PageField field)
         {
-            var element = new XElement(OdtNamespaces.Text + (field.Kind == PageFieldKind.PageCount ? "page-count" : "page-number"));
-            string? format = field.Format switch
+            var element = field.Kind switch
             {
-                ListNumberFormat.None => "",
-                ListNumberFormat.LowerRoman => "i",
-                ListNumberFormat.UpperRoman => "I",
-                ListNumberFormat.LowerLetter => "a",
-                ListNumberFormat.UpperLetter => "A",
-                ListNumberFormat.Decimal => "1",
-                _ => null,
+                PageFieldKind.SectionPageCount => new XElement(OdtNamespaces.LibreOffice + "page-count-range",
+                    new XAttribute(XNamespace.Xmlns + "loext", OdtNamespaces.LibreOffice.NamespaceName)),
+                PageFieldKind.PageCount => new XElement(OdtNamespaces.Text + "page-count"),
+                _ => new XElement(OdtNamespaces.Text + "page-number"),
             };
-            if (format is not null)
-                element.Add(new XAttribute(OdtNamespaces.Style + "num-format", format));
+            element.Add(new XAttribute(OdtNamespaces.Style + "num-format", NumberFormat(field.Format, context)));
             if (field.Kind == PageFieldKind.PageNumber)
             {
                 element.Add(new XAttribute(OdtNamespaces.Text + "select-page", "current"));
