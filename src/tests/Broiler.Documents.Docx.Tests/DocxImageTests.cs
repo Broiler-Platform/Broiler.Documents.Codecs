@@ -436,6 +436,33 @@ public sealed class DocxImageTests
     /// decision: it grants extraction into the model and nothing that puts the
     /// bytes into an output.
     /// </remarks>
+    [Fact]
+    public void A_Pictures_Shadow_Survives_A_DOCX_Re_Save()
+    {
+        // imgshadow.docx, tdf133473.docx: the writer left a picture's
+        // a:outerShdw out, so the re-saved picture was drawn without it.
+        var shadow = new ImageShadow(Broiler.Graphics.Color.BColor.FromArgb(102, 255, 0, 0), 7.07, 7.07, 1.5, 1.2, 0, 0);
+        var image = new InlineImage(DocxTestPackage.OnePixelPng, "image/png", 72, 36, "a logo",
+            presentation: new ImagePresentation { Shadow = shadow });
+        (image, DocumentWriteOptions writeOptions) = Writable(image);
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Create(InlineImage.PlaceholderText, InlineStyle.Default with { Image = image }),
+        ]);
+
+        using var stream = new MemoryStream(DocxDocumentCodec.WriteToArray(document, writeOptions), writable: false);
+        RichTextParagraph paragraph = Assert.Single(new DocxDocumentCodec().Read(stream).Document.Paragraphs);
+        ImageShadow back = Assert.IsType<ImageShadow>(Assert.IsType<InlineImage>(paragraph.Runs[0].Style.Image).Presentation.Shadow);
+
+        Assert.Equal(shadow.Color, back.Color);
+        Assert.Equal(shadow.OffsetX, back.OffsetX, 3);
+        Assert.Equal(shadow.OffsetY, back.OffsetY, 3);
+        Assert.Equal(shadow.ScaleX, back.ScaleX, 6);
+        Assert.Equal(shadow.ScaleY, back.ScaleY, 6);
+        Assert.Equal(shadow.AlignX, back.AlignX);
+        Assert.Equal(shadow.AlignY, back.AlignY);
+    }
+
     private static (InlineImage Image, DocumentWriteOptions Options) Writable(InlineImage image)
     {
         var builder = new DocumentConversionContextBuilder(DocumentResourcePolicy.AllowOwnDocuments);

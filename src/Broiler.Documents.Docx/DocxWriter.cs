@@ -1896,9 +1896,39 @@ public static class DocxWriter
                         new XElement(
                             DocxNamespaces.Drawing + "prstGeom",
                             new XAttribute("prst", PresetFor(image.Presentation.Mask)),
-                            new XElement(DocxNamespaces.Drawing + "avLst"))))));
+                            new XElement(DocxNamespaces.Drawing + "avLst")),
+                        BuildPictureShadow(image.Presentation.Shadow)))));
 
         return (graphic, frameProperties);
+    }
+
+    /// <summary>
+    /// A picture's shadow as the <c>a:outerShdw</c> it was read from: the
+    /// offset as a distance along a direction, the scale and the point it is
+    /// scaled about. Left out, a re-saved picture lost the shadow it was drawn
+    /// with (<c>imgshadow.docx</c>).
+    /// </summary>
+    private static XElement? BuildPictureShadow(ImageShadow? shadow)
+    {
+        if (shadow is null || shadow.Color.A == 0 || !(shadow.ScaleX > 0) || !(shadow.ScaleY > 0))
+            return null;
+
+        double distance = Math.Sqrt(shadow.OffsetX * shadow.OffsetX + shadow.OffsetY * shadow.OffsetY);
+        long direction = distance > 0
+            ? ((long)Math.Round(Math.Atan2(shadow.OffsetY, shadow.OffsetX) * 180 / Math.PI * 60000) % 21600000 + 21600000) % 21600000
+            : 0;
+        string vertical = shadow.AlignY < 0.25 ? "t" : shadow.AlignY > 0.75 ? "b" : "";
+        string horizontal = shadow.AlignX < 0.25 ? "l" : shadow.AlignX > 0.75 ? "r" : "";
+        string align = vertical + horizontal is { Length: > 0 } stated ? stated : "ctr";
+        return new XElement(DocxNamespaces.Drawing + "effectLst",
+            new XElement(DocxNamespaces.Drawing + "outerShdw",
+                new XAttribute("dist", Math.Min((long)Math.Round(distance * 12700), 2147483647L).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("dir", direction.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("sx", ((long)Math.Round(shadow.ScaleX * 100000)).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("sy", ((long)Math.Round(shadow.ScaleY * 100000)).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("algn", align),
+                new XAttribute("rotWithShape", "0"),
+                DrawingColor(shadow.Color)));
     }
 
     /// <summary>The preset geometry a mask is written as.</summary>
