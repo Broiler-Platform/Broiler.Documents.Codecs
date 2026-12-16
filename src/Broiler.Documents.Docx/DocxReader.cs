@@ -4192,6 +4192,26 @@ internal static class DocxReader
     private const string StatedDefaultsFontFamily = "Times New Roman";
     private const string UnstatedDefaultsFontFamily = "Calibri";
 
+    private static bool IsDocDefaults(XElement rPr) =>
+        rPr.Parent?.Name == DocxNamespaces.Wordprocessing + "rPrDefault";
+
+    /// <summary>
+    /// Whether a <c>w:position</c> of <paramref name="offset"/> in
+    /// <paramref name="rPr"/> is LibreOffice's automatic superscript or
+    /// subscript: stated in a character, table or list level's properties, or
+    /// raising in a paragraph style's. Elsewhere it is a distance.
+    /// </summary>
+    private static bool IsAutomaticStylePosition(XElement rPr, int offset)
+    {
+        XElement? parent = rPr.Parent;
+        if (offset == 0 || parent is null)
+            return false;
+        if (parent.Name == DocxNamespaces.Wordprocessing + "style")
+            return offset > 0 || !string.Equals((string?)parent.Attribute(DocxNamespaces.Wordprocessing + "type"), "paragraph", StringComparison.Ordinal);
+        return parent.Name == DocxNamespaces.Wordprocessing + "tblStylePr" ||
+            parent.Name == DocxNamespaces.Wordprocessing + "lvl";
+    }
+
     private static InlineStyle ApplyRunProperties(XElement? rPr, InlineStyle style, DocxTheme theme)
     {
         if (rPr is null)
@@ -4277,14 +4297,28 @@ internal static class DocxReader
         }
 
         XElement? position = rPr.Element(DocxNamespaces.Wordprocessing + "position");
-        if (DocxValueReader.TryReadInt(position?.Attribute(DocxNamespaces.Wordprocessing + "val"), out int offset))
+        if (DocxValueReader.TryReadInt(position?.Attribute(DocxNamespaces.Wordprocessing + "val"), out int offset) &&
+            !IsDocDefaults(rPr))
         {
-            double fontSize = style.FontSize ?? UnstatedDefaultsFontSize;
-            style = style with
+            // LibreOffice measures a raise against the size the run ends up
+            // with, which a style cannot know, so in a style (and a list
+            // level) it makes w:position the automatic superscript or
+            // subscript at 58%, as w:vertAlign would. It ignores it in
+            // w:docDefaults, and a paragraph style's lowering it keeps as a
+            // run's (writerfilter's DomainMapper, LN_EG_RPrBase_position;
+            // tdf#99602, tdf#140572, tdf#140668). A Normal style raised by a
+            // point drew a pleading's 13 point text at 7.5.
+            if (IsAutomaticStylePosition(rPr, offset))
+                style = style with { Shift = offset > 0 ? BaselineShift.Superscript() : BaselineShift.Subscript() };
+            else
             {
-                Shift = offset == 0 ? style.Shift : new BaselineShift(BaselinePosition.Offset,
-                    Math.Clamp(offset / (2 * fontSize), -10, 10), style.Shift?.Scale ?? 1),
-            };
+                double fontSize = style.FontSize ?? UnstatedDefaultsFontSize;
+                style = style with
+                {
+                    Shift = offset == 0 ? style.Shift : new BaselineShift(BaselinePosition.Offset,
+                        Math.Clamp(offset / (2 * fontSize), -10, 10), style.Shift?.Scale ?? 1),
+                };
+            }
         }
 
         XElement? color = rPr.Element(DocxNamespaces.Wordprocessing + "color");

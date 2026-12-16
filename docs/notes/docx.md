@@ -54,6 +54,14 @@ Open XML WordprocessingML package parts.
   typed and capitals are applied when drawing, so an open-and-save does not
   rewrite it. `w:val="0"` clears only the kind it names; a run declaring both
   draws all caps, as Word does.
+- `w:position` on a run raises or lowers it by that many half points, at its
+  full size. In a style it is read as LibreOffice reads it (writerfilter's
+  `DomainMapper`, tdf#99602): a character, table or list-level style's
+  position, and a paragraph style's raise, is the automatic superscript or
+  subscript at 58%, as `w:vertAlign` gives. A paragraph style's lowering is a
+  distance, as on a run (tdf#140668). In `w:docDefaults` it is ignored
+  (tdf#140572), and `0` anywhere keeps what was inherited. Word draws a
+  style's position as a distance at full size; the difference is LibreOffice's.
 - `w:vanish` is inherited and can be explicitly disabled. Hidden text remains
   editable and is written back, but is omitted from normal rendering; CLI text
   dumps retain it, as LibreOffice's plain-text export does.
