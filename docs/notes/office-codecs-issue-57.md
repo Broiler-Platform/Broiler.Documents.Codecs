@@ -20,13 +20,49 @@ rounds left them:
 | 5 | `rtfimport/data/tdf59699.rtf` | A picture LibreOffice loads from beside the RTF. Not fixed, by policy (ADR 0004; `office-issue-249-rtf-layout.md`). |
 
 So this round looked at the three ranked samples that no earlier note
-covered.
+covered. It then went back over the earlier verdicts of the other ranked
+samples for one left open without a policy reason, and fixed
+`tdf119800.docx` (rank 30; below).
 
 | Rank | Sample | Cause | Outcome |
 | --- | --- | --- | --- |
 | 25 | `layout/data/tdf170846_1.docx` (and `tdf170846_2.docx`, unranked) | A floating table hangs from a paragraph near the foot of page 1, and its first row does not fit there. LibreOffice 24.2 handles this wrongly, and tdf#170846 fixed it in 26.2 (below). broilerdoc did neither the old nor the fixed thing. | **Fixed in Broiler.Documents, and listed as a reference defect.** |
 | 9 | `ooxmlexport/data/tdf119809.docx` | An ActiveX combo box (`w:object` > `w:control`, class `{8BD21D30-…}`) with a WMF preview. broilerdoc draws the preview. LibreOffice never draws an ActiveX control's preview; it imports the control as a form control and draws that. For a combo box, its PDF draws a 0.2 pt black frame and then a white fill over the whole box, so the page rasterises blank. 24.2 and 26.8 write the same content stream. `activex_textbox.docx` passes because LibreOffice's text box looks like its preview. | **Not fixed.** Matching it means drawing each control class as LibreOffice does instead of the preview. Only one corpus sample has a combo box. |
 | 15 | `ooxmlexport/data/tdf90789.docx` | A paragraph with `w:framePr` holds a VML text box filled `#0094d3`. broilerdoc draws the blue box on page 2. LibreOffice 24.2 and 26.8 both draw nothing there. 26.8's FODT export still has the shape, as a page-relative `draw:custom-shape` with `style:run-through="background"`, beside the frame the paragraph became. | **Not fixed.** Why Writer does not draw a shape it keeps in its model was not traced. Without the rule, a fix would only fit this sample. |
+| 30 | `ooxmlexport/data/tdf119800.docx` | A text box holding a table, anchored in an empty paragraph whose mark is hidden (`w:pPr/w:rPr/w:vanish`). Writer hides the paragraph and every object anchored in it. broilerdoc collapsed the paragraph only when nothing was anchored in it, so it drew the table and wrapped "Para3" beside it. `office-issue-249-docx-pixel.md` had left it "Not fixed". | **Fixed in Broiler.Documents** (below). |
+
+## tdf119800: objects anchored in a wholly hidden paragraph
+
+The anchor paragraph has no text, and its mark is hidden. The text box's own
+run is not hidden. Writer anchors a `wp:anchor` at a character position,
+which is not a character, so the paragraph holds only hidden text and
+`SwTextFrame::IsHiddenNow` hides it. `SwTextFrame::HideAndShowObjects` then
+moves every object anchored in a hidden paragraph to the invisible layer,
+where it is neither drawn nor wrapped around. LibreOffice 24.2's reference
+and 26.8 both draw "Para1" and "Para3" one line apart (72.0 and 94.5 pt
+from the top) and nothing else. The upstream test (`ooxmlexport20.cxx`,
+`testTdf119800`) is about the model: the shape must not be exported hidden.
+It stays shown in the model, and what hides it is the paragraph it hangs
+from.
+
+broilerdoc already took no room for a paragraph whose mark and text are all
+hidden (issue 168), but kept it whenever an object was anchored in it. The
+fix is in Broiler.Documents (`DocumentLayout.HiddenWithAnchor`,
+Broiler-Platform/Broiler.Documents#265). An object anchored in such a
+paragraph, other than one set as a character or one anchored to a page, is
+left out of the layout, and the paragraph then takes no room. An object set
+as a character is a character of the paragraph in Writer, and the model
+does not mark it hidden, so a paragraph holding one keeps its objects. Cell
+layout follows the same rule.
+
+Verification: the office runner, before and after, on the 71 corpus samples
+that combine hidden text with an anchored object (36 DOCX with `w:vanish`,
+31 ODT/FODT with hidden or conditional text, 4 RTF with `\v`). "Before" is
+Codecs built against the published Broiler.Documents `0.1.0-preview.40`, the
+commit the branch starts from; "after" is a local pack of the branch. Of
+205 checks, only `tdf119800.docx`'s pixel check changed, from 33.63% to a
+pass. Codecs takes the change when its Broiler.Documents pins move to a
+release that has it.
 
 ## tdf#170846: a floating table whose first row does not fit
 

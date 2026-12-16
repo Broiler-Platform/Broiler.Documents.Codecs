@@ -38,7 +38,7 @@ page.
 | `odfimport/data/tdf76322_columnBreakInHeader.docx` | Columns in a header. | Not fixed. |
 | `ooxmlimport/data/tdf103931.docx` | Three columns ended by an empty last section: LibreOffice balances them (only the last section group is left unbalanced), the model drops the empty section, and broilerdoc does not balance at the document's end. | Not fixed (62.08 %). |
 | `ooxmlimport/data/text-copy.docx` | Header chosen for page 2 after a continuous section with `w:titlePg`. | Not fixed. |
-| `ooxmlexport/data/tdf119800.docx` | A 1.15 pt tall text frame holding a table, anchored to a hidden paragraph; LibreOffice draws none of it. | Not fixed. |
+| `ooxmlexport/data/tdf119800.docx` | A 1.15 pt tall text frame holding a table, anchored to a hidden paragraph; LibreOffice draws none of it. | Not fixed here; fixed later (`office-codecs-issue-57.md`). |
 | `ooxmlexport/data/fdo80897.docx` | WordArt warp (`prstTxWarp`). | Not fixed. |
 | `ooxmlexport/data/IndexFieldFlagF.docx` | Empty section-mark paragraphs around column sections take a line each; LibreOffice drops them. | Not fixed (as fdo53985). |
 | `layout/data/tdf164499.docx` | Page 4 opens 12 pt lower than LibreOffice's after a table-of-contents page break. | Not explained. |
