@@ -37,4 +37,20 @@ public sealed class DocxBaselineTests
         Assert.Equal("Text", back.Text);
         Assert.Equal(shift, back.StyleAt(0).Shift);
     }
+
+    [Fact]
+    public void A_Styles_Position_Is_A_Distance_Kept_Under_The_Runs_Own_Size()
+    {
+        // tdf140668.docx: a character style lowers its runs by w:position -1,
+        // half a point, and the run states 12.5 points. The offset was taken
+        // as a share of the 11 points known when the style was read, so the
+        // run was lowered by 0.56 points and read back, once saved, by 0.5.
+        DocumentReadResult result = DocxTestPackage.ReadStyled(
+            "<w:p><w:r><w:rPr><w:rStyle w:val=\"Lowered\"/><w:sz w:val=\"25\"/></w:rPr><w:t>x</w:t></w:r></w:p>",
+            DocxTestPackage.Style("Lowered", "<w:rPr><w:position w:val=\"-1\"/></w:rPr>", type: "character"));
+
+        BaselineShift shift = Assert.IsType<BaselineShift>(Assert.Single(result.Document.Paragraphs).StyleAt(0).Shift);
+        Assert.Equal(BaselinePosition.Offset, shift.Position);
+        Assert.Equal(-0.5, shift.Offset * 12.5, 6);
+    }
 }

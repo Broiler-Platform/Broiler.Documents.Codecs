@@ -4245,7 +4245,17 @@ internal static class DocxReader
 
         XElement? size = rPr.Element(DocxNamespaces.Wordprocessing + "sz");
         if (DocxValueReader.TryReadHalfPoints(size?.Attribute(DocxNamespaces.Wordprocessing + "val"), out int halfPoints) && halfPoints > 0)
+        {
+            // w:position is a distance in half points, not a share of the
+            // size: one a style stated before a size arrived keeps its distance,
+            // and is not read as a share of the size it was first measured on.
+            if (style.Shift is { Position: BaselinePosition.Offset } raised)
+                style = style with
+                {
+                    Shift = raised with { Offset = Math.Clamp(raised.Offset * (style.FontSize ?? UnstatedDefaultsFontSize) / (halfPoints / 2f), -10, 10) },
+                };
             style = style with { FontSize = halfPoints / 2f };
+        }
 
         string? verticalAlign = DocxValueReader.WordValue(rPr.Element(DocxNamespaces.Wordprocessing + "vertAlign"));
         style = verticalAlign switch
