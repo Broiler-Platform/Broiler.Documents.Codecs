@@ -4191,6 +4191,10 @@ public static class RtfReader
 
         private RichTextParagraph BuildParagraph(ParagraphStyle style, InlineStyle mark)
         {
+            // A list item is at indent level one at least, as DOCX and HTML read
+            // one; its left indent is pinned so the level does not move it.
+            if ((style.List is not null || style.ListKind != ListKind.None) && style.IndentLevel < 1)
+                style = style with { LeftIndent = (float)style.LeftIndentIn(), IndentLevel = 1 };
             if (_segments.Count == 0)
                 return RichTextParagraph.Create(string.Empty, InlineStyle.Default, style).WithMarkStyle(mark);
             if (_segments.Count == 1)
