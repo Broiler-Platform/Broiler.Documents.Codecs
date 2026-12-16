@@ -1540,6 +1540,7 @@ public static class OdtWriter
     }
 
     private const string EndnoteMasterPage = "Endnote";
+    private const string EndnotePageLayout = "pmEndnote";
     private const string RaisedNoteLabelStyle = "Raised_20_Note_20_Label";
 
     private static XElement NotesConfiguration(
@@ -2429,6 +2430,15 @@ public static class OdtWriter
             part.Descendants(OdtNamespaces.Draw + "frame")
                 .Any(frame => (string?)frame.Attribute(OdtNamespaces.Draw + "style-name") == "fr1"));
         XElement pageProperties = BuildPageLayoutProperties(geometry, background, context);
+
+        // Writer sets endnotes in the Endnote page style, whose page need not be
+        // the body's: a landscape A6 body can carry its endnotes on a page a few
+        // hundredths of an inch shorter. Pointing that master at the body's
+        // layout re-sized every endnote page on a re-save.
+        XElement? endnotePageLayout = noteNumbering.EndnotesStartOnNewPage &&
+            noteNumbering.EndnotePage is { IsUsable: true } endnotePage && endnotePage != geometry
+                ? BuildPageLayoutProperties(endnotePage, null, context)
+                : null;
         XElement? headerStyle = null;
         if (geometry is { IsUsable: true } && runningParts.Any(part =>
             part.Name == OdtNamespaces.Style + "header" || part.Name == OdtNamespaces.Style + "header-left" ||
@@ -2489,6 +2499,10 @@ public static class OdtWriter
                     OdtNamespaces.Style + "page-layout",
                     new XAttribute(OdtNamespaces.Style + "name", "pm1"),
                     pageProperties, headerStyle, footerStyle),
+                endnotePageLayout is null ? null : new XElement(
+                    OdtNamespaces.Style + "page-layout",
+                    new XAttribute(OdtNamespaces.Style + "name", EndnotePageLayout),
+                    endnotePageLayout),
                 // A header lives in this part, and a style reference only resolves
                 // within the part that carries it. Without these the footer's
                 // paragraphs name styles that exist in content.xml alone, and a
@@ -2510,7 +2524,7 @@ public static class OdtWriter
                 noteNumbering.EndnotesStartOnNewPage ? new XElement(
                     OdtNamespaces.Style + "master-page",
                     new XAttribute(OdtNamespaces.Style + "name", EndnoteMasterPage),
-                    new XAttribute(OdtNamespaces.Style + "page-layout-name", "pm1")) : null));
+                    new XAttribute(OdtNamespaces.Style + "page-layout-name", endnotePageLayout is null ? "pm1" : EndnotePageLayout)) : null));
 
         return new XDocument(new XDeclaration("1.0", "UTF-8", null), root);
     }
