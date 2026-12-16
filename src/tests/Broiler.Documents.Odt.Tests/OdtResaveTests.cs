@@ -241,6 +241,27 @@ public sealed class OdtResaveTests
             resaved.Paragraphs.Select(paragraph => (paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent)));
     }
 
+    [Fact]
+    public void A_Deleted_List_Header_Keeps_Its_Level()
+    {
+        // tdf130680.odt: an unlabelled paragraph of a list, deleted, was
+        // written as a plain paragraph, whose margin read back as another level.
+        RichTextDocument document = ReadBody(
+            Deletion("<text:list text:style-name=\"L1\"><text:list-header><text:p>header</text:p></text:list-header></text:list><text:p>more</text:p>") +
+            "<text:p><text:change text:change-id=\"c1\"/>after</text:p>",
+            "<text:list-style style:name=\"L1\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\">" +
+            "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\">" +
+            "<style:list-level-label-alignment fo:margin-left=\"36pt\" fo:text-indent=\"0pt\"/>" +
+            "</style:list-level-properties></text:list-level-style-number></text:list-style>");
+        Assert.Equal(1, document.Paragraphs[0].Style.IndentLevel);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(
+            document.Paragraphs.Select(paragraph => (paragraph.Style.IndentLevel, paragraph.Style.LeftIndent)),
+            resaved.Paragraphs.Select(paragraph => (paragraph.Style.IndentLevel, paragraph.Style.LeftIndent)));
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }

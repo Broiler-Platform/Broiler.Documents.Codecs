@@ -1413,8 +1413,13 @@ public static class OdtWriter
                 : style.List is ListReference reference ? context.UseListStyle(reference.Definition)
                 : style.ListKind != ListKind.None ? context.UseListStyle(style.ListKind)
                 : null;
+            // An unlabelled paragraph nested in a list goes in one again, as a
+            // header, as it does in the body: its margin alone read back as
+            // another level.
+            string? headerStyle = heading || listStyle is not null ? null : ListHeaderStyle(style, context);
             context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
-            string? partStyleName = context.GetParagraphStyleName(BuildParagraphProperties(style, listStyle is not null), style.StyleName) ??
+            string? partStyleName = context.GetParagraphStyleName(
+                BuildParagraphProperties(style, listStyle is not null || headerStyle is not null), style.StyleName) ??
                 context.NoteDefaultStyleName;
 
             XElement text = heading
@@ -1424,6 +1429,11 @@ public static class OdtWriter
                 text.Add(new XAttribute(OdtNamespaces.Text + "style-name", partStyleName));
             if (heading && context.Outline is not null)
                 AddOutlineNumbering(text, style, context);
+            if (headerStyle is not null)
+            {
+                written.Add(BuildListHeader(text, headerStyle, style.IndentLevel));
+                return text;
+            }
             if (listStyle is null)
             {
                 written.Add(text);
