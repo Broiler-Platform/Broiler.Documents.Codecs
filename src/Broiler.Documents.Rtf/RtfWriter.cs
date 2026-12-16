@@ -792,10 +792,60 @@ public static class RtfWriter
 
         if (style.LeftIndent.HasValue || style.IndentLevel > 0)
             sb.Append("\\li").Append(Twips((float)style.LeftIndentIn()));
+
+        // The rest of the indents and the keep flags. The writer names no
+        // stylesheet, so whatever the source's paragraph style supplied - a
+        // list style's hanging indent, a heading's keep-with-next - has to be
+        // spelled on the paragraph itself or \pard's defaults replace it.
+        if (style.FirstLineIndent is float firstLine && Twips(firstLine) != 0)
+            sb.Append("\\fi").Append(Twips(firstLine));
+        if (style.RightIndent is float right && Twips(right) != 0)
+            sb.Append("\\ri").Append(Twips(right));
+        if (style.KeepWithNext)
+            sb.Append("\\keepn");
+        if (style.KeepTogether)
+            sb.Append("\\keep");
+        WriteTabStops(sb, style.TabStops);
+
         if (style.SpacingBefore != 0f)
             sb.Append("\\sb").Append(Twips(style.SpacingBefore));
         if (style.SpacingAfter != 0f)
             sb.Append("\\sa").Append(Twips(style.SpacingAfter));
+    }
+
+    /// <summary>
+    /// Writes a paragraph's tab stops, each as its kind and leader words closed
+    /// by <c>\tx</c> at its position from the left margin.
+    /// </summary>
+    private static void WriteTabStops(StringBuilder sb, ParagraphTabStops? stops)
+    {
+        if (stops is null)
+            return;
+
+        for (int i = 0; i < stops.Count; i++)
+        {
+            ParagraphTabStop stop = stops[i];
+            int position = (int)Math.Round(stop.Position * 20d);
+            if (position is <= 0 or > 400000)
+                continue;
+
+            switch (stop.Alignment)
+            {
+                case TabAlignment.Right: sb.Append("\\tqr"); break;
+                case TabAlignment.Center: sb.Append("\\tqc"); break;
+                case TabAlignment.Decimal: sb.Append("\\tqdec"); break;
+            }
+
+            switch (stop.Leader)
+            {
+                case ".": sb.Append("\\tldot"); break;
+                case "-": sb.Append("\\tlhyph"); break;
+                case "_": sb.Append("\\tlul"); break;
+                case "·": sb.Append("\\tlmdot"); break;
+            }
+
+            sb.Append("\\tx").Append(position);
+        }
     }
 
     /// <summary>
