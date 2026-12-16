@@ -174,6 +174,26 @@ public sealed class OdtResaveTests
         Assert.Equal(revision, resaved.Paragraphs[0].StyleAt(0).Revision);
     }
 
+    [Fact]
+    public void An_Object_Without_A_Replacement_Keeps_Its_Icon()
+    {
+        // linked_ole.fodt: the icon drawn for an object with no replacement
+        // picture was held as decoded samples, which the writer has no bytes
+        // for, so the re-save dropped it and the object's character with it.
+        DocumentReadResult read = Read(
+            "<text:p><draw:frame draw:name=\"Object1\" svg:width=\"5cm\" svg:height=\"5cm\" text:anchor-type=\"as-char\">" +
+            "<draw:object xlink:href=\"linked.odt\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>" +
+            "</draw:frame></text:p>", string.Empty, string.Empty);
+        RichTextDocument document = read.Document;
+        Assert.Equal(InlineImage.PlaceholderText, document.Paragraphs[0].Text);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document, new DocumentWriteOptions(resources: read.Resources));
+
+        Assert.Equal(InlineImage.PlaceholderText, resaved.Paragraphs[0].Text);
+        InlineImage icon = Assert.IsType<InlineImage>(resaved.Paragraphs[0].StyleAt(0).Image);
+        Assert.Equal(document.Paragraphs[0].StyleAt(0).Image!.Width!.Value, icon.Width!.Value, 3);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
