@@ -55,15 +55,6 @@ public static class RtfWriter
         if (document.PageBackground?.HasExtendedPaint == true || System.Linq.Enumerable.Any(document.Shapes, shape => shape.Fill?.HasExtendedPaint == true))
             AddOnce(diagnostics, reported, "rtf.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
 
-        // RTF can state a change (\revised, \deleted, \revtbl), and this
-        // reader reads them; writing them is not done yet, and until it is the
-        // text reads as the changes accepted would leave it.
-        if (RevisionDisplay.HasRevisions(document))
-        {
-            AddOnce(diagnostics, reported, "rtf.revision", "Tracked changes were written accepted: the deleted text was left out and the inserted text written as plain text; this writer states no changes.");
-            document = RevisionDisplay.WithoutDeletions(document);
-        }
-
         var lists = new RtfWriteLists(document, () => AddOnce(diagnostics, reported, "rtf.list.export",
             "Some list formatting was approximated or omitted."));
         CollectResources(document, fonts, colors);
@@ -169,13 +160,22 @@ public static class RtfWriter
             }
 
             WriteRuns(sb, paragraph, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
-            sb.Append("\\par\n");
+            // A paragraph mark takes the formatting in effect at its \par, so
+            // an inserted or deleted one is a \par in a group stating the change.
+            string markRevision = paragraph.MarkStyle.Revision is TextRevision mark
+                ? RevisionWords(mark, lists, diagnostics, reported)
+                : string.Empty;
+            if (markRevision.Length > 0)
+                sb.Append('{').Append(markRevision).Append("\\par}\n");
+            else
+                sb.Append("\\par\n");
         }
 
         sb.Append('}');
         var listTables = new StringBuilder();
         lists.WriteCharacterStyles(listTables, (output, name) => AppendEscaped(output, name, fontName: true));
         lists.WriteTables(listTables);
+        lists.WriteRevisionTable(listTables, (output, name) => AppendEscaped(output, name, fontName: true));
         sb.Insert(listTablePosition, listTables.ToString());
 
         byte[] bytes = Encoding.ASCII.GetBytes(sb.ToString());
@@ -963,52 +963,93 @@ public static class RtfWriter
             if (defaults.FontSizePoints != DocumentStyleDefaults.FallbackFontSizePoints &&
                 (style.FontSize is not float size || !float.IsFinite(size) || size <= 0))
                 style = style with { FontSize = defaults.FontSizeOf(style) };
-            if (style.Note is DocumentNote note)
+            if (style.Note is not null && inNote)
             {
-                if (inNote)
-                {
-                    AddOnce(diagnostics, reported, "rtf.note.nested", "A note inside a note was dropped: RTF cannot nest them.");
-                    continue;
-                }
-
-                // The citation's character style wraps the note, which takes
-                // the citation's formatting from the group it stands in.
-                int noteStyleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
-                for (int i = 0; i < text.Length; i++)
-                {
-                    if (noteStyleId != 0)
-                        sb.Append("{\\cs").Append(noteStyleId).Append(' ');
-                    WriteNote(sb, note, style, lists, defaults, fonts, colors, resources, diagnostics, reported);
-                    if (noteStyleId != 0)
-                        sb.Append('}');
-                }
+                AddOnce(diagnostics, reported, "rtf.note.nested", "A note inside a note was dropped: RTF cannot nest them.");
                 continue;
             }
 
-            int styleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
-            if (styleId != 0)
-                sb.Append("{\\cs").Append(styleId).Append(' ');
-            if (style.StyleReference is { ParagraphStyle: false } reference && CanWriteCharacterStyle(reference.StyleName))
-            {
-                lists.CharacterStyle(reference.StyleName);
-                sb.Append("{\\field{\\*\\fldinst STYLEREF \"");
-                AppendEscaped(sb, reference.StyleName);
-                sb.Append('"');
-                if (reference.FromBottom)
-                    sb.Append(" \\\\l");
-                sb.Append("}{\\fldrslt ");
-                WriteRun(sb, text, style with { StyleReference = null }, fonts, colors, resources, diagnostics, reported);
-                sb.Append("}}");
-            }
-            else
-            {
-                if (style.StyleReference is not null)
-                    AddOnce(diagnostics, reported, "rtf.style-reference", "A style reference with an unsupported style name was written as saved text.");
-                WriteRun(sb, text, style, fonts, colors, resources, diagnostics, reported);
-            }
-            if (styleId != 0)
+            // A tracked change is a group around the changed text stating it.
+            string revision = style.Revision is TextRevision change
+                ? RevisionWords(change, lists, diagnostics, reported)
+                : string.Empty;
+            if (revision.Length > 0)
+                sb.Append('{').Append(revision).Append(' ');
+            WriteRunText(sb, text, style, lists, defaults, fonts, colors, resources, diagnostics, reported);
+            if (revision.Length > 0)
                 sb.Append('}');
         }
+    }
+
+    /// <summary>
+    /// The control words stating a tracked change. RTF has no word for a move
+    /// or a formatting change: a move is written as the deletion or insertion it
+    /// is made of, and a formatting change as accepted.
+    /// </summary>
+    private static string RevisionWords(
+        TextRevision revision,
+        RtfWriteLists lists,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> reported)
+    {
+        if (revision.Kind == RevisionKind.Format)
+            AddOnce(diagnostics, reported, "rtf.revision.format", "Tracked formatting changes were written accepted: RTF states only insertions and deletions.");
+        else if (revision.Moved)
+            AddOnce(diagnostics, reported, "rtf.revision.move", "Tracked moves were written as deletions and insertions: RTF has no word for a move.");
+        return lists.RevisionWords(revision);
+    }
+
+    private static void WriteRunText(
+        StringBuilder sb,
+        string text,
+        InlineStyle style,
+        RtfWriteLists lists,
+        DocumentStyleDefaults defaults,
+        ResourceTable<string> fonts,
+        ResourceTable<BColor> colors,
+        DocumentConversionContext resources,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> reported)
+    {
+        if (style.Note is DocumentNote note)
+        {
+            // The citation's character style wraps the note, which takes
+            // the citation's formatting from the group it stands in.
+            int noteStyleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (noteStyleId != 0)
+                    sb.Append("{\\cs").Append(noteStyleId).Append(' ');
+                WriteNote(sb, note, style, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                if (noteStyleId != 0)
+                    sb.Append('}');
+            }
+            return;
+        }
+
+        int styleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
+        if (styleId != 0)
+            sb.Append("{\\cs").Append(styleId).Append(' ');
+        if (style.StyleReference is { ParagraphStyle: false } reference && CanWriteCharacterStyle(reference.StyleName))
+        {
+            lists.CharacterStyle(reference.StyleName);
+            sb.Append("{\\field{\\*\\fldinst STYLEREF \"");
+            AppendEscaped(sb, reference.StyleName);
+            sb.Append('"');
+            if (reference.FromBottom)
+                sb.Append(" \\\\l");
+            sb.Append("}{\\fldrslt ");
+            WriteRun(sb, text, style with { StyleReference = null }, fonts, colors, resources, diagnostics, reported);
+            sb.Append("}}");
+        }
+        else
+        {
+            if (style.StyleReference is not null)
+                AddOnce(diagnostics, reported, "rtf.style-reference", "A style reference with an unsupported style name was written as saved text.");
+            WriteRun(sb, text, style, fonts, colors, resources, diagnostics, reported);
+        }
+        if (styleId != 0)
+            sb.Append('}');
     }
 
     private static bool CanWriteCharacterStyle(string? name) =>
