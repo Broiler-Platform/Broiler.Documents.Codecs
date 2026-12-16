@@ -163,7 +163,6 @@ ooxmlexport/data/all_gaps_word.docx
 ooxmlexport/data/charborder.odt
 ooxmlexport/data/controlshape.fodt
 ooxmlexport/data/croppedAndRotated.odt
-ooxmlexport/data/dml-groupshape-childposition.docx
 ooxmlexport/data/dml-shape-relsize.docx
 ooxmlexport/data/fdo53985.docx
 ooxmlexport/data/fdo61343.docx
