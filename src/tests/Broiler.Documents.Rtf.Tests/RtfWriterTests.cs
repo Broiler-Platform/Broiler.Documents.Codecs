@@ -203,4 +203,63 @@ public sealed class RtfWriterTests
             "#chapter",
             RtfReader.Read(Encoding.ASCII.GetBytes(written)).Document.Paragraphs[0].StyleAt(0).LinkHref);
     }
+
+    private static readonly byte[] OnePixelPng =
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    private static InlineStyle ReSavedPicture(string rtf)
+    {
+        DocumentReadResult read = RtfReader.Read(Encoding.ASCII.GetBytes(rtf), RoundTripReadOptions);
+        using var stream = new MemoryStream();
+        new RtfDocumentCodec().Write(read.Document, stream, new DocumentWriteOptions(resources: read.Resources));
+        RichTextDocument round = RtfReader.Read(stream.ToArray(), RoundTripReadOptions).Document;
+        return round.Paragraphs[0].StyleAt(0);
+    }
+
+    private static string Picture(string words) =>
+        "{\\pict\\pngblip" + words + " " + Convert.ToHexString(OnePixelPng) + "}";
+
+    [Fact]
+    public void A_Picture_Without_A_Stated_Size_Is_Written_Without_One()
+    {
+        // No goal is RTF's "the picture's own size"; writing the resolved size
+        // fixed an automatically sized picture at that size.
+        InlineImage image = ReSavedPicture("{\\rtf1 " + Picture("\\picw1\\pich1") + "\\par}").Image!;
+
+        Assert.Null(image.Width);
+        Assert.Null(image.Height);
+    }
+
+    [Fact]
+    public void A_Scaled_Picture_Size_Survives_A_ReSave_Exactly()
+    {
+        // 22012 twips at 43 % is 473.258 points, which no whole number of
+        // twips is.
+        InlineImage image = ReSavedPicture(
+            "{\\rtf1 " + Picture("\\picwgoal22012\\picscalex43\\pichgoal1000") + "\\par}").Image!;
+
+        Assert.Equal(473.258, image.Width!.Value, 6);
+        Assert.Equal(50, image.Height!.Value, 6);
+    }
+
+    [Fact]
+    public void A_Picture_Keeps_The_Formatting_It_Stands_In()
+    {
+        InlineStyle style = ReSavedPicture(
+            "{\\rtf1{\\fonttbl{\\f0 Calibri;}}{\\f0\\dn2 " + Picture("\\picwgoal200\\pichgoal200") + "}\\par}");
+
+        Assert.NotNull(style.Image);
+        Assert.Equal("Calibri", style.FontFamily);
+        Assert.NotNull(style.Shift);
+    }
 }

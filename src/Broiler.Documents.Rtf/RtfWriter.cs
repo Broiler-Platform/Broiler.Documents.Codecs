@@ -1185,7 +1185,14 @@ public static class RtfWriter
             }
             else
             {
+                // The picture's run keeps the formatting it stands in - its
+                // font, its raise - which a reader takes from the group around it.
+                string format = FormatControlWords(style with { Image = null }, fonts, colors);
+                if (format.Length > 0)
+                    sb.Append('{').Append(format).Append(' ');
                 WritePicture(sb, image, data, blip);
+                if (format.Length > 0)
+                    sb.Append('}');
             }
 
             start = i + 1;
@@ -1259,14 +1266,14 @@ public static class RtfWriter
             sb.Append("\\pich").Append(pixelHeight);
         }
 
-        // A resolved size covers the auto cases too: a picture that states only
-        // one dimension, or neither, still has a size once its intrinsic pixels
-        // are known, and RTF has nowhere to say "work it out yourself".
-        if (image.TryGetDisplaySize(out double width, out double height))
-        {
-            sb.Append("\\picwgoal").Append(Twips((float)width));
-            sb.Append("\\pichgoal").Append(Twips((float)height));
-        }
+        // Only the dimensions the picture states. A missing goal is RTF's way
+        // of saying "the picture's own size" (\picw and \pich, which are just
+        // above), and it is how a picture sized automatically came in: writing
+        // the resolved size instead fixed it at that size on the way back.
+        if (image.Width is double width && double.IsFinite(width) && width > 0)
+            AppendGoal(sb, "\\picwgoal", "\\picscalex", width);
+        if (image.Height is double height && double.IsFinite(height) && height > 0)
+            AppendGoal(sb, "\\pichgoal", "\\picscaley", height);
 
         sb.Append(' ');
         ReadOnlySpan<byte> data = payload.Span;
@@ -1274,6 +1281,38 @@ public static class RtfWriter
             sb.Append(HexDigits[value >> 4]).Append(HexDigits[value & 0x0F]);
 
         sb.Append('}');
+    }
+
+    /// <summary>
+    /// Writes a picture dimension as a goal in twips and, where whole twips
+    /// cannot say it, a scale in percent beside it.
+    /// </summary>
+    /// <remarks>
+    /// A reader draws a picture at goal × scale / 100 twips, so a size a source
+    /// gave through a scale (473.258 points: 22012 twips at 43 %) is no whole
+    /// number of twips, and a re-save moved it. The pair nearest the size is kept,
+    /// preferring the plain goal at 100 % whenever that is already exact.
+    /// </remarks>
+    private static void AppendGoal(StringBuilder sb, string goalWord, string scaleWord, double points)
+    {
+        // The size in units of goal × scale: twentieths of a point, hundredths.
+        double target = points * 2000d;
+        int bestGoal = (int)Math.Clamp(Math.Round(points * 20d), 1, 31680);
+        int bestScale = 100;
+        double bestError = Math.Abs(bestGoal * 100d - target);
+        for (int scale = 1; scale <= 1000 && bestError > 0.5; scale++)
+        {
+            double goal = Math.Round(target / scale);
+            if (goal is < 1 or > 31680)
+                continue;
+            double error = Math.Abs(goal * scale - target);
+            if (error < bestError - 1e-9)
+                (bestGoal, bestScale, bestError) = ((int)goal, scale, error);
+        }
+
+        sb.Append(goalWord).Append(bestGoal);
+        if (bestScale != 100)
+            sb.Append(scaleWord).Append(bestScale);
     }
 
     private static string? PictureControlWord(string contentType) =>
