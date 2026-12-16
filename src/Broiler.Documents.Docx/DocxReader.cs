@@ -1011,7 +1011,7 @@ internal static class DocxReader
         // LibreOffice, which keeps no such paragraph, gives it no number; counted,
         // it would take "1" from the heading after it.
         if (paragraphStyle.List is not null && IsBareSectionBreak(paragraph, pPr))
-            paragraphStyle = paragraphStyle with { List = null, ListKind = ListKind.None };
+            paragraphStyle = WithDerivedIndentLevel(paragraphStyle with { List = null, ListKind = ListKind.None });
 
         // A change of the paragraph's own properties is drawn on its text, as
         // LibreOffice draws its ParagraphFormat change: as a change of
@@ -3691,7 +3691,7 @@ internal static class DocxReader
 
         style = ApplyParagraphProperties(pPr, context.Numbering, style, context.Styles.Theme);
         style = style with { Border = ReadParagraphBorder(chain, pPr, context.Styles.Theme) };
-        style = ApplyList(style, chain, pPr, paragraphStyleId, context.Numbering);
+        style = WithDerivedIndentLevel(ApplyList(style, chain, pPr, paragraphStyleId, context.Numbering));
         style = ApplyAutoSpacing(style, chain, pPr, paragraph, context.Styles.HtmlParagraphAutoSpacing);
         style = style with { StyleName = context.Styles.ParagraphStyleName(paragraphStyleId) };
         return context.Styles.HtmlParagraphAutoSpacing && style.ListKind != ListKind.None && paragraph is not null
@@ -3864,6 +3864,31 @@ internal static class DocxReader
             LeftIndent = Math.Clamp(left / 20f, -20000, 20000),
             FirstLineIndent = Math.Clamp(-hanging / 20f, -20000, 20000),
         };
+    }
+
+    /// <summary>
+    /// The indent level a paragraph with an exact left indent is at, derived
+    /// from that indent alone: where a list item's label starts, in 18-point
+    /// steps and one at least, or where any other paragraph's text starts.
+    /// </summary>
+    /// <remarks>
+    /// The level is otherwise a by-product of the order properties arrive in:
+    /// a heading style's list raises it to one and a <c>w:numId</c> of nought
+    /// that takes the list away again leaves it there, and a list level that
+    /// states no indent leaves the level the paragraph's own <c>w:ind</c> gave
+    /// a plain paragraph. DOCX has nowhere to keep the level but the indent, so
+    /// anything else reads back differently once the document is saved.
+    /// </remarks>
+    internal static ParagraphStyle WithDerivedIndentLevel(ParagraphStyle style)
+    {
+        if (style.LeftIndent is not float left)
+            return style;
+
+        int leftTwips = (int)Math.Round(left * 20);
+        int level = style.List is not null || style.ListKind != ListKind.None
+            ? Math.Max(1, (int)Math.Round((leftTwips + (int)Math.Round((style.FirstLineIndent ?? 0f) * 20)) / 360f))
+            : Math.Max(0, (int)Math.Round(leftTwips / 360f));
+        return style.IndentLevel == level ? style : style with { IndentLevel = level };
     }
 
     /// <summary>The first of <paramref name="names"/> a <c>w:ind</c> states, in twips.</summary>

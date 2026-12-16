@@ -1261,24 +1261,21 @@ public static class DocxWriter
         // A numbered paragraph's indent is where its label starts, and DOCX
         // states where the text starts and how far the label hangs back from
         // it, so it is written as both.
-        if (style.LeftIndent.HasValue || style.RightIndent.HasValue || style.FirstLineIndent.HasValue ||
+        // A list paragraph always states both, even where the model leaves
+        // them to its indent level: the level written to numbering.xml has an
+        // indent of its own, which would otherwise stand in for them.
+        bool inList = style.List is not null || style.ListKind != ListKind.None;
+        if (inList || style.LeftIndent.HasValue || style.RightIndent.HasValue || style.FirstLineIndent.HasValue ||
             inherited.LeftIndent.HasValue || inherited.RightIndent.HasValue || inherited.FirstLineIndent.HasValue)
         {
             var indentation = new XElement(DocxNamespaces.Wordprocessing + "ind",
                 WordAttribute("left", ((int)Math.Round(style.LeftIndentIn() * 20)).ToString(CultureInfo.InvariantCulture)));
             if (style.RightIndent.HasValue || inherited.RightIndent.HasValue)
                 indentation.Add(WordAttribute("right", ((int)Math.Round(style.RightIndentIn * 20)).ToString(CultureInfo.InvariantCulture)));
-            if (style.FirstLineIndent.HasValue || inherited.FirstLineIndent.HasValue)
+            if (inList || style.FirstLineIndent.HasValue || inherited.FirstLineIndent.HasValue)
                 indentation.Add(WordAttribute(style.FirstLineIndentIn < 0 ? "hanging" : "firstLine",
                     ((int)Math.Round(Math.Abs(style.FirstLineIndentIn) * 20)).ToString(CultureInfo.InvariantCulture)));
             properties.Add(indentation);
-        }
-        else if (style.List is not null || style.ListKind != ListKind.None)
-        {
-            properties.Add(new XElement(
-                DocxNamespaces.Wordprocessing + "ind",
-                WordAttribute("left", ((Math.Max(0, style.IndentLevel) + 1) * 360).ToString(CultureInfo.InvariantCulture)),
-                WordAttribute("hanging", "360")));
         }
         else if (style.IndentLevel > 0)
         {

@@ -579,7 +579,7 @@ internal sealed class DocxDocumentBuilder(
         InlineStyle mark = _markStyle;
         _paragraphStyle = original with { SpacingAfter = 0, KeepWithNext = false };
         FinishParagraph();
-        StartParagraph(original with
+        StartParagraph(DocxReader.WithDerivedIndentLevel(original with
         {
             PageBreakBefore = breaks && !column,
             ColumnBreakBefore = breaks && column,
@@ -587,7 +587,7 @@ internal sealed class DocxDocumentBuilder(
             FirstLineIndent = keepList ? original.FirstLineIndent : 0,
             ListKind = keepList ? original.ListKind : ListKind.None,
             List = keepList ? original.List : null,
-        }, mark);
+        }), mark);
         AddDiagnosticOnce("docx.pagebreak.fragment",
             "An inline page or column break was preserved as paragraph fragments; the source paragraph structure is approximated.");
     }
@@ -659,7 +659,7 @@ internal sealed class DocxDocumentBuilder(
         ParagraphStyle original = _paragraphStyle;
         InlineStyle mark = _markStyle;
         FinishParagraph();
-        StartParagraph(original with
+        StartParagraph(DocxReader.WithDerivedIndentLevel(original with
         {
             PageBreakBefore = true,
             PageBreakKeepsSpaceAbove = false,
@@ -667,7 +667,7 @@ internal sealed class DocxDocumentBuilder(
             FirstLineIndent = 0,
             ListKind = ListKind.None,
             List = null,
-        }, mark);
+        }), mark);
     }
 
     /// <summary>

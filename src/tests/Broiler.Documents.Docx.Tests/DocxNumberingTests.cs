@@ -361,6 +361,47 @@ public sealed class DocxNumberingTests
             .ToList();
     }
 
+    [Theory]
+    // tdf108496.docx: levels that state no indent; the item was written at
+    // the writer's own 36pt hanging 18pt and read back there.
+    [InlineData("")]
+    // fdo59638.docx: the paragraph's own indent with a level that states none.
+    [InlineData("<w:ind w:left=\"720\" w:hanging=\"360\"/>")]
+    // decimal-numbering-no-leveltext.docx: a left indent and no first line,
+    // which the written level's hanging indent stood in for.
+    [InlineData("<w:ind w:left=\"1080\"/>")]
+    public void A_List_Items_Indent_Survives_A_Re_Save(string indent)
+    {
+        RichTextDocument document = Read(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>" + indent + "</w:pPr><w:r><w:t>item</w:t></w:r></w:p>",
+            Abstract(0, Level(0, "decimal", "%1.")) + Num(1, 0));
+        ParagraphStyle source = document.Paragraphs[0].Style;
+
+        using var stream = new MemoryStream(DocxDocumentCodec.WriteToArray(document));
+        ParagraphStyle back = new DocxDocumentCodec().Read(stream).Document.Paragraphs[0].Style;
+
+        Assert.Equal(source.IndentLevel, back.IndentLevel);
+        Assert.Equal(source.LeftIndentIn(), back.LeftIndentIn(), 3);
+        Assert.Equal(source.FirstLineIndentIn, back.FirstLineIndentIn, 3);
+    }
+
+    [Fact]
+    public void A_Style_That_Takes_Its_Parents_List_Away_Leaves_No_List_Level()
+    {
+        // tdf164905.docx: "TOC Heading" is based on a numbered "heading 1" and
+        // says numId 0; the list's level one stayed behind, and a re-save,
+        // which keeps only the zero indent, read it back at level nought.
+        RichTextDocument document = Read(
+            "<w:p><w:pPr><w:pStyle w:val=\"TocHeading\"/></w:pPr><w:r><w:t>INHALT</w:t></w:r></w:p>",
+            Abstract(0, Level(0, "decimal", "%1.")) + Num(1, 0),
+            DocxTestPackage.Style("Heading1", "<w:pPr><w:numPr><w:numId w:val=\"1\"/></w:numPr><w:ind w:left=\"0\" w:firstLine=\"0\"/></w:pPr>") +
+            DocxTestPackage.Style("TocHeading", "<w:pPr><w:numPr><w:numId w:val=\"0\"/></w:numPr></w:pPr>", basedOn: "Heading1"));
+
+        ParagraphStyle style = document.Paragraphs[0].Style;
+        Assert.Equal(ListKind.None, style.ListKind);
+        Assert.Equal(0, style.IndentLevel);
+    }
+
     private static RichTextDocument Read(string body, string numberingInner, string? stylesInner = null)
     {
         var parts = new Dictionary<string, string>(StringComparer.Ordinal)

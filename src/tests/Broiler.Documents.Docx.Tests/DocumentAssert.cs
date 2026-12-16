@@ -5,9 +5,9 @@ internal static class DocumentAssert
 {
     private static ParagraphStyle Normalized(ParagraphStyle style) => style with
     {
-        List = null, LeftIndent = style.LeftIndent ?? (style.ListKind != ListKind.None ? (style.IndentLevel + 1) * 18 : (float)style.LeftIndentIn()),
+        List = null, LeftIndent = (float)style.LeftIndentIn(),
         RightIndent = (float)style.RightIndentIn,
-        FirstLineIndent = style.FirstLineIndent ?? (style.ListKind != ListKind.None ? -18 : 0),
+        FirstLineIndent = (float)style.FirstLineIndentIn,
     };
     /// <remarks>
     /// A list is compared by the labels its paragraphs draw rather than by the
