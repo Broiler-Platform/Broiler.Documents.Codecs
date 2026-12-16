@@ -2165,7 +2165,7 @@ internal static class DocxReader
                     "A picture-only DOCX group was approximated by its first image at the group's size.");
                 return false;
             }
-            return ReadShapeGroup(group, anchor, width, height, context);
+            return ReadShapeGroup(group, anchor, width, height, context, InlineSlot(drawing, anchor, width, height, context));
         }
 
         // An inline shape is a character of its line, as an inline picture is.
@@ -2174,14 +2174,49 @@ internal static class DocxReader
         // say of it: dml-shape-fillpattern.docx's centred rectangles were drawn
         // at the column's left edge with their captions beside them.
         double inlineLeft = 0;
-        if (anchor.Name == DocxNamespaces.WordDrawing + "inline" && !context.Builder.InTableCell &&
+        InlineShapeSlot? slot = InlineSlot(drawing, anchor, width, height, context);
+        if (slot is null && anchor.Name == DocxNamespaces.WordDrawing + "inline" && !context.Builder.InTableCell &&
             IsSoleContentOfParagraph(drawing))
         {
             inlineLeft = context.Builder.ReserveDiagramBlock(width, height, context.PlacementPage);
         }
 
-        return ReadDrawnShape(wsp!, anchor, inlineLeft, 0, width, height, context);
+        return ReadDrawnShape(wsp!, anchor, inlineLeft, 0, width, height, context, slot);
     }
+
+    /// <summary>
+    /// The place an inline shape stands in its line, where it shares the line
+    /// with text, tabs or other objects: a slot at the paragraph's text so far,
+    /// as wide and tall as the drawing's extent and the <c>wp:effectExtent</c>
+    /// round it. The shape is drawn the effect extent's left and top in from the
+    /// slot's corner.
+    /// </summary>
+    /// <remarks>
+    /// tdf149546.docx's footer holds two tabs and then a group of a triangle
+    /// and a text box. LibreOffice sets the group against the right tab stop,
+    /// its slot's right edge on the stop, and grows the footer up the page to
+    /// hold it; it was drawn at the column's left edge below the footer's line.
+    /// A shape that is all its paragraph holds keeps the line reserved for it
+    /// (<see cref="DocxDocumentBuilder.ReserveDiagramBlock"/>), and one in a
+    /// table cell or a diagram keeps its offsets.
+    /// </remarks>
+    private static InlineShapeSlot? InlineSlot(XElement drawing, XElement anchor, double width, double height, DocxReadContext context)
+    {
+        if (anchor.Name != DocxNamespaces.WordDrawing + "inline" || context.Builder.InTableCell || context.InDiagram ||
+            IsSoleContentOfParagraph(drawing))
+            return null;
+
+        XElement? effect = anchor.Element(DocxNamespaces.WordDrawing + "effectExtent");
+        double left = Math.Max(0, EmuToPoints((string?)effect?.Attribute("l")));
+        double top = Math.Max(0, EmuToPoints((string?)effect?.Attribute("t")));
+        double right = Math.Max(0, EmuToPoints((string?)effect?.Attribute("r")));
+        double bottom = Math.Max(0, EmuToPoints((string?)effect?.Attribute("b")));
+        return new InlineShapeSlot(
+            new ShapeCharacterSlot(context.Builder.CurrentParagraphLength, left + width + right, top + height + bottom), left, top);
+    }
+
+    /// <summary>A slot an inline shape stands in, and where in it the drawing's box starts.</summary>
+    private sealed record InlineShapeSlot(ShapeCharacterSlot Slot, double Left, double Top);
 
     /// <summary>
     /// Whether <paramref name="drawing"/> is the only thing its paragraph shows:
@@ -2235,7 +2270,8 @@ internal static class DocxReader
     /// Group rotation and flips are not applied.
     /// </para>
     /// </remarks>
-    private static bool ReadShapeGroup(XElement group, XElement anchor, double width, double height, DocxReadContext context)
+    private static bool ReadShapeGroup(XElement group, XElement anchor, double width, double height, DocxReadContext context,
+        InlineShapeSlot? slot = null)
     {
         // A group of one shape is that shape in the group's box: LibreOffice
         // imports the child over the whole group, wherever its own a:xfrm puts
@@ -2246,7 +2282,7 @@ internal static class DocxReader
         // here, is not imported that way.
         if (!context.InDiagram && group.Elements().Where(IsGroupMember).ToList() is [XElement only] &&
             only.Name == DocxNamespaces.WordShape + "wsp")
-            return ReadDrawnShape(only, anchor, 0, 0, width, height, context);
+            return ReadDrawnShape(only, anchor, 0, 0, width, height, context, slot);
 
         XElement? transform = group.Element(DocxNamespaces.WordGroup + "grpSpPr")?.Element(DocxNamespaces.Drawing + "xfrm");
         (double childX, double childY, double childWidth, double childHeight) = ChildSpace(transform);
@@ -2260,7 +2296,7 @@ internal static class DocxReader
 
         int read = 0;
         ReadGroupChildren(group, frame, anchor, context.GroupNumber > 0 ? context : context with { GroupNumber = context.Builder.NextGroupNumber() },
-            ref read, depth: 0);
+            ref read, depth: 0, slot);
         return read > 0;
     }
 
@@ -2270,7 +2306,8 @@ internal static class DocxReader
         child.Name == DocxNamespaces.WordGroup + "grpSp" || child.Name == DocxNamespaces.WordGroup + "graphicFrame";
 
     private static void ReadGroupChildren(
-        XElement group, GroupFrame frame, XElement anchor, DocxReadContext context, ref int read, int depth)
+        XElement group, GroupFrame frame, XElement anchor, DocxReadContext context, ref int read, int depth,
+        InlineShapeSlot? slot = null)
     {
         foreach (XElement child in group.Elements())
         {
@@ -2278,7 +2315,7 @@ internal static class DocxReader
             {
                 XElement? transform = child.Element(DocxNamespaces.WordShape + "spPr")?.Element(DocxNamespaces.Drawing + "xfrm");
                 (double x, double y, double w, double h) = frame.Map(transform);
-                if (ReadDrawnShape(child, anchor, x, y, w, h, context))
+                if (ReadDrawnShape(child, anchor, x, y, w, h, context, slot))
                     read++;
             }
             else if (child.Name == DocxNamespaces.Picture + "pic")
@@ -2299,9 +2336,9 @@ internal static class DocxReader
                 if (image is null)
                     continue;
                 (ShapeWrap Wrap, WrapSide Side, TableCellPadding Margins) = ReadWrap(anchor);
-                (double offsetY, bool fromPage) = VerticalOffset(anchor, context);
+                (double offsetY, bool fromPage) = slot is null ? VerticalOffset(anchor, context) : (slot.Top, false);
                 context.Builder.AddShape(new DocumentShape(context.Builder.CurrentParagraphIndex,
-                    HorizontalOffset(anchor, context) + x, offsetY + y, w, h,
+                    (slot is null ? HorizontalOffset(anchor, context) : slot.Left) + x, offsetY + y, w, h,
                     fill: null, outline: default, paragraphs: null, image: image,
                     behindText: BehindDoc(anchor), wrap: Wrap, wrapSide: Side,
                     wrapDistance: Math.Max(Margins.Left, Margins.Right),
@@ -2315,6 +2352,7 @@ internal static class DocxReader
                     // A group's pictures are members of the drawing as its
                     // drawn shapes are (DumpFirstFrameTextTests).
                     GroupNumber = context.GroupNumber,
+                    CharacterSlot = slot?.Slot,
                 });
             }
             else if (child.Name == DocxNamespaces.WordGroup + "grpSp" && depth < DrawingGroupDepthLimit &&
@@ -2330,7 +2368,7 @@ internal static class DocxReader
                     childHeight > 0 ? h / childHeight : frame.ScaleY,
                     childX,
                     childY);
-                ReadGroupChildren(child, nested, anchor, context.ForNestedGroup(), ref read, depth + 1);
+                ReadGroupChildren(child, nested, anchor, context.ForNestedGroup(), ref read, depth + 1, slot);
             }
             else if (child.Name == DocxNamespaces.WordGroup + "grpSp")
             {
@@ -2390,7 +2428,8 @@ internal static class DocxReader
     /// box inside a group.
     /// </summary>
     private static bool ReadDrawnShape(
-        XElement wsp, XElement anchor, double left, double top, double width, double height, DocxReadContext context)
+        XElement wsp, XElement anchor, double left, double top, double width, double height, DocxReadContext context,
+        InlineShapeSlot? slot = null)
     {
         if (width < 0 || height < 0 || (width == 0 && height == 0))
             return false;
@@ -2422,10 +2461,11 @@ internal static class DocxReader
             return false;
 
         (ShapeWrap Wrap, WrapSide Side, TableCellPadding Margins) = ReadWrap(anchor);
-        (double offsetY, bool fromPage) = VerticalOffset(anchor, context);
+        // A shape in a slot is placed from the slot's corner, where its line puts it.
+        (double offsetY, bool fromPage) = slot is null ? VerticalOffset(anchor, context) : (slot.Top, false);
         context.Builder.AddShape(new DocumentShape(
             context.Builder.CurrentParagraphIndex,
-            HorizontalOffset(anchor, context) + left,
+            (slot is null ? HorizontalOffset(anchor, context) : slot.Left) + left,
             offsetY + top,
             width,
             height,
@@ -2460,6 +2500,7 @@ internal static class DocxReader
             IsCustomShape = context.InDiagram ||
                 (wsp.Element(DocxNamespaces.WordShape + "txbx") is null && wsp.Element(DocxNamespaces.WordShape + "linkedTxbx") is null),
             InlineInSource = anchor.Name == DocxNamespaces.WordDrawing + "inline",
+            CharacterSlot = slot?.Slot,
             GroupNumber = context.GroupNumber,
             TextFlow = ReadShapeTextFlow(wsp.Element(DocxNamespaces.WordShape + "bodyPr")),
             OutlinePaths = image is null && geometry == ShapeGeometry.Rectangle
