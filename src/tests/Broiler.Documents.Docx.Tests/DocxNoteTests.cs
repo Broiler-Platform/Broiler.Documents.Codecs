@@ -114,6 +114,25 @@ public sealed class DocxNoteTests
     }
 
     [Fact]
+    public void A_Custom_Mark_Set_On_The_Line_Is_Written_On_The_Line()
+    {
+        // tdf129912.docx: a custom mark is text the author typed, set as its run
+        // is formatted. The writer raised it as it raises a numbered citation,
+        // and it read back as superscript.
+        DocumentReadResult result = Read(
+            "<w:p><w:r><w:t>x</w:t></w:r><w:r><w:footnoteReference w:customMarkFollows=\"1\" w:id=\"1\"/><w:t>*</w:t></w:r></w:p>",
+            Note("footnote", 1, "Starred."));
+        Assert.Null(result.Document.Paragraphs[0].StyleAt(1).Shift);
+
+        byte[] bytes = DocxDocumentCodec.WriteToArray(result.Document);
+        using var stream = new MemoryStream(bytes, writable: false);
+        DocumentReadResult read = new DocxDocumentCodec().Read(stream);
+
+        Assert.Equal("*", Assert.Single(read.Document.Notes).CustomMark);
+        Assert.Null(read.Document.Paragraphs[0].StyleAt(1).Shift);
+    }
+
+    [Fact]
     public void A_Reference_To_A_Note_The_Part_Lacks_Is_Reported_And_Dropped()
     {
         DocumentReadResult result = Read("<w:p><w:r><w:t>x</w:t></w:r>" + Reference("footnote", 9) + "</w:p>");

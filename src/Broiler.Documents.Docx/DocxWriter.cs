@@ -1500,8 +1500,10 @@ public static class DocxWriter
         }
 
         // A citation is raised, as Word's own FootnoteReference style raises
-        // it; w:vertAlign is 32nd, after w:shd.
-        if (style.IsNote || style.Shift is { Position: BaselinePosition.AutoSuperscript })
+        // it; w:vertAlign is 32nd, after w:shd. A custom mark is text the
+        // author typed (w:customMarkFollows), which Word sets as its run is
+        // formatted: raised only where the model says it is.
+        if ((style.IsNote && style.Note?.CustomMark is null) || style.Shift is { Position: BaselinePosition.AutoSuperscript })
             properties.Add(SuperscriptElement());
         else if (style.Shift is { Position: BaselinePosition.AutoSubscript })
             properties.Add(new XElement(DocxNamespaces.Wordprocessing + "vertAlign", WordAttribute("val", "subscript")));
