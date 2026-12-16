@@ -106,6 +106,11 @@ public static class RtfWriter
         }
 
         DocumentSection? currentSection = null;
+        // Whether the \sect last written breaks the page before the next body
+        // paragraph. A section that opens with a table has its break read onto
+        // the paragraph after the table, as a page break of that paragraph, and
+        // writing it again there broke the page twice.
+        bool sectionBreakPending = false;
         for (int i = 0; i < document.Paragraphs.Count; i++)
         {
             DocumentSection? section = DocumentSection.Containing(document.Sections, i);
@@ -136,6 +141,7 @@ public static class RtfWriter
                 WriteRunningContent(sb, section?.RunningContent ?? document.RunningContent, lists,
                     document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
                 currentSection = section;
+                sectionBreakPending = i > 0 && section?.BreakType != SectionBreakType.Continuous;
             }
 
             if (DocumentTable.StartingAt(document.Tables, i) is DocumentTable table)
@@ -150,8 +156,9 @@ public static class RtfWriter
             WriteParagraphProperties(sb, paragraph.Style, colors, diagnostics, reported);
             lists.WriteReference(sb, i);
             ParagraphStyle breaks = paragraph.Style;
-            if (sectionBoundary && i > 0 && section?.BreakType != SectionBreakType.Continuous)
+            if (sectionBreakPending)
                 breaks = breaks with { PageBreakBefore = false, ColumnBreakBefore = false };
+            sectionBreakPending = false;
             WritePageBreak(sb, breaks, first: i == 0);
             sb.Append(' ');
             if (shapesByParagraph is not null && shapesByParagraph.TryGetValue(i, out List<DocumentShape>? anchoredShapes))

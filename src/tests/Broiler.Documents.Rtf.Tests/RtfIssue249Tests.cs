@@ -134,6 +134,23 @@ public sealed class RtfIssue249Tests
     }
 
     [Theory]
+    // tdf59454 and tdf160553: a section that opens with a table has its page
+    // break read onto the paragraph after the table. Written as \sect and again
+    // as \page, it came back as two breaks around an empty paragraph.
+    [InlineData(@"foo\par\sect\sectd\trowd\cellx1000\pard\intbl A\cell\row\pard bar\par")]
+    [InlineData(@"\trowd\cellx1000\intbl 1\cell\row\pard HELLO\par\sect\sectd\trowd\cellx1000\intbl 1\cell\row\pard\par")]
+    public void A_Section_Opening_With_A_Table_Survives_A_Resave(string body)
+    {
+        RichTextDocument document = Read(@"{\rtf1\ansi " + body + "}");
+        RichTextDocument resaved = RtfReader.Read(RtfWriter.WriteToArray(document)).Document;
+
+        Assert.Equal(document.Paragraphs.Count, resaved.Paragraphs.Count);
+        Assert.Equal(
+            document.Paragraphs.Select(paragraph => paragraph.Style.PageBreakBefore),
+            resaved.Paragraphs.Select(paragraph => paragraph.Style.PageBreakBefore));
+    }
+
+    [Theory]
     // tdf130817 and tdf122430: the mark is written once, as the text in front of
     // the note, and comes back as both the text and the mark. Written again as
     // the label, the text came back doubled ("$$"), and the note's text too.
