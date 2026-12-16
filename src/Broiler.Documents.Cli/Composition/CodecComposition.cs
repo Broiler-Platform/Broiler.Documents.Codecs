@@ -65,6 +65,10 @@ public static class CodecComposition
     public static DocumentCodecCatalog CreateCatalog(string? pdfPassword = null,
         CsvReadOptions? csvReadOptions = null, CsvWriteOptions? csvWriteOptions = null)
     {
+        // A writer that converts a picture to a format its target carries (RTF
+        // writes a GIF as a PNG) decodes it through these.
+        RegisterImageCodecs();
+
         DocumentCodec pdf = new ReadOnlyCodec(new PdfDocumentCodec(CreatePdfServices()));
         if (pdfPassword is not null)
             pdf = new PasswordedPdfCodec(pdf, PdfDecryptionCredentials.FromPassword(pdfPassword));

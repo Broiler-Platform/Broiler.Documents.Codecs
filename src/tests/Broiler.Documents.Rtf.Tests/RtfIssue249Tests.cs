@@ -134,6 +134,24 @@ public sealed class RtfIssue249Tests
     }
 
     [Theory]
+    // tdf130817 and tdf122430: the mark is written once, as the text in front of
+    // the note, and comes back as both the text and the mark. Written again as
+    // the label, the text came back doubled ("$$"), and the note's text too.
+    [InlineData(@"{\super ${\*\footnote\ftnalt $\pard note}}Body")]
+    [InlineData(@"{\super 1{\*\footnote 1\pard\tab A}}A")]
+    public void A_Custom_Mark_In_The_Text_Survives_A_Resave(string body)
+    {
+        RichTextDocument document = Read(@"{\rtf1\ansi " + body + @"\par}");
+        RichTextDocument resaved = RtfReader.Read(RtfWriter.WriteToArray(document)).Document;
+
+        Assert.Equal(document.PlainText, resaved.PlainText);
+        DocumentNote before = Assert.Single(DocumentNote.CitedIn(document.Paragraphs));
+        DocumentNote after = Assert.Single(DocumentNote.CitedIn(resaved.Paragraphs));
+        Assert.Equal(before.CustomMark, after.CustomMark);
+        Assert.Equal(before.Paragraphs[0].Text, after.Paragraphs[0].Text);
+    }
+
+    [Theory]
     // tdf169298: LibreOffice gathers a text field's result into one string and
     // puts it in where the field ends, after the paragraph marks in it.
     [InlineData("DOCVARIABLE  foobar  \\\\* MERGEFORMAT", "A\n\nfoobar")]
