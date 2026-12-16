@@ -162,4 +162,37 @@ public sealed class OdtRevisionTests
         Assert.Null(read.Paragraphs[1].StyleAt(5).Revision);
         Assert.False(read.ShowsRevisions);
     }
+
+    [Fact]
+    public void Deleted_List_Items_Keep_Their_List_And_The_Paragraph_After_Them_Its_Own()
+    {
+        // tdf126340.odt: two list items deleted in front of an item that stays.
+        // The writer joins paragraphs across a deleted break, and the joined
+        // one kept only the first's properties: the deleted items came back out
+        // of their list, and the item after them in the first one's style.
+        string styles = "<office:styles>" +
+            "<text:list-style style:name=\"L1\"><text:list-level-style-bullet text:level=\"1\" text:bullet-char=\"•\"/></text:list-style>" +
+            "<style:style style:name=\"Body\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"end\"/></style:style>" +
+            "</office:styles>";
+        string body = Regions(Region("c1", "deletion", "Ben",
+            "<text:list text:style-name=\"L1\">" +
+            "<text:list-item><text:p>one</text:p></text:list-item>" +
+            "<text:list-item><text:p>two</text:p></text:list-item>" +
+            "</text:list>")) +
+            "<text:p>before</text:p>" +
+            "<text:p text:style-name=\"Body\"><text:change text:change-id=\"c1\"/>after</text:p>";
+
+        RichTextDocument document = OdtTestPackage.ReadStyled(body, styles).Document;
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(["before", "one", "twoafter"], document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.Equal(document.Paragraphs.Select(paragraph => paragraph.Text), read.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.Equal(ListKind.Bullet, read.Paragraphs[1].Style.ListKind);
+        for (int i = 0; i < document.ParagraphCount; i++)
+        {
+            Assert.Equal(document.Paragraphs[i].Style.ListKind, read.Paragraphs[i].Style.ListKind);
+            Assert.Equal(document.Paragraphs[i].Style.Alignment, read.Paragraphs[i].Style.Alignment);
+            Assert.Equal(document.Paragraphs[i].MarkStyle.IsDeleted, read.Paragraphs[i].MarkStyle.IsDeleted);
+        }
+    }
 }

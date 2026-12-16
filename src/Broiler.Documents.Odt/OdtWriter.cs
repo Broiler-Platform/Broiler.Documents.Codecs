@@ -63,12 +63,14 @@ public static class OdtWriter
         cancellationToken.ThrowIfCancellationRequested();
 
         DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
+        RichTextDocument unjoined = document;
         document = RevisionDisplay.JoinDeletedBreaks(document);
         var context = new OdtWriteContext(writeOptions.Resources)
         {
             Notes = new NoteNumberer(document.NoteNumbering),
             CancellationToken = cancellationToken,
         };
+        document = RecordJoinedParts(unjoined, document, context);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
         context.Outline = OutlineDefinition(document.Paragraphs);
@@ -479,6 +481,87 @@ public static class OdtWriter
     /// <see cref="RevisionDisplay.JoinDeletedBreaks"/>.
     /// </summary>
     private const char DeletedBreak = RevisionDisplay.DeletedBreak;
+
+    /// <summary>
+    /// Records the paragraph styles of the paragraphs each joined paragraph was
+    /// made of, one per part between its <see cref="DeletedBreak"/>s, and
+    /// returns <paramref name="joined"/> with each paragraph whose text before
+    /// its first deleted break was all deleted in its last part's style.
+    /// </summary>
+    /// <remarks>
+    /// The join keeps only the first paragraph's properties, so a deleted list
+    /// item written in them came back out of its list. And the body paragraph
+    /// holding the deletion's mark is the paragraph the text after the mark
+    /// goes on in: where nothing is kept before the mark, a reader gives the
+    /// first deleted paragraph its own style and the rest the body's
+    /// (<see cref="OdtReader"/>'s ReadDeletion), so the body's is the last's.
+    /// </remarks>
+    private static RichTextDocument RecordJoinedParts(RichTextDocument unjoined, RichTextDocument joined, OdtWriteContext context)
+    {
+        if (joined.ParagraphCount == unjoined.ParagraphCount)
+            return joined;
+
+        // A paragraph separator the text itself held would put the parts out of
+        // step with the paragraphs; then nothing is recorded.
+        var recorded = new List<(int Index, ParagraphStyle[] Styles)>();
+        int original = 0;
+        for (int index = 0; index < joined.ParagraphCount; index++)
+        {
+            RichTextParagraph paragraph = joined.Paragraphs[index];
+            int parts = 1 + paragraph.Text.AsSpan().Count(DeletedBreak);
+            if (original + parts > unjoined.ParagraphCount)
+                return joined;
+            if (parts > 1)
+            {
+                var styles = new ParagraphStyle[parts];
+                for (int i = 0; i < parts; i++)
+                    styles[i] = unjoined.Paragraphs[original + i].Style;
+                recorded.Add((index, styles));
+            }
+            original += parts;
+        }
+
+        if (original != unjoined.ParagraphCount)
+            return joined;
+        RichTextParagraph[] paragraphs = [.. joined.Paragraphs];
+        bool restyled = false;
+        foreach (var (index, styles) in recorded)
+        {
+            if (DeletedBeforeFirstBreak(paragraphs[index]))
+            {
+                paragraphs[index] = paragraphs[index].WithParagraphStyle(styles[^1]);
+                restyled = true;
+            }
+            context.JoinedParts[paragraphs[index]] = styles;
+        }
+
+        return !restyled ? joined : RichTextDocument.FromParagraphs(paragraphs)
+            .WithRunningContent(joined.RunningContent)
+            .WithShapes(joined.Shapes)
+            .WithPageGeometry(joined.PageGeometry)
+            .WithTables(joined.Tables)
+            .WithStyleDefaults(joined.StyleDefaults)
+            .WithSections(joined.Sections)
+            .WithPageBackground(joined.PageBackground)
+            .WithNoteNumbering(joined.NoteNumbering)
+            .WithShowsRevisions(joined.ShowsRevisions);
+    }
+
+    /// <summary>True when every character before the paragraph's first deleted break was deleted.</summary>
+    private static bool DeletedBeforeFirstBreak(RichTextParagraph paragraph)
+    {
+        int breakAt = paragraph.Text.IndexOf(DeletedBreak);
+        int offset = 0;
+        foreach (StyleRun run in paragraph.Runs)
+        {
+            if (offset >= breakAt)
+                break;
+            if (run.Length > 0 && run.Style.Revision?.IsDeletion != true)
+                return false;
+            offset += run.Length;
+        }
+        return true;
+    }
 
     /// <summary>
     /// The settings part, written only to say what LibreOffice keeps there:
@@ -1277,15 +1360,62 @@ public static class OdtWriter
 
         string[] parts = paragraph.Text.Substring(offset, length).Split(DeletedBreak);
         var written = new List<XElement>(parts.Length);
-        XElement NewParagraph() => styleName is null
-            ? new XElement(OdtNamespaces.Text + "p")
-            : new XElement(OdtNamespaces.Text + "p", new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+        context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? partStyles);
+        int firstPart = paragraph.Text.AsSpan(0, offset).Count(DeletedBreak);
+
+        // Each part is written as the paragraph it was, in its list where it
+        // was in one: the joined paragraph has only the first one's properties.
+        XElement NewParagraph()
+        {
+            int index = firstPart + written.Count;
+            if (partStyles is null || index >= partStyles.Length)
+            {
+                XElement plain = styleName is null
+                    ? new XElement(OdtNamespaces.Text + "p")
+                    : new XElement(OdtNamespaces.Text + "p", new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+                written.Add(plain);
+                return plain;
+            }
+
+            ParagraphStyle style = partStyles[index];
+            bool heading = style.HeadingLevel is >= 1 and <= 9;
+            string? listStyle = heading ? null
+                : style.List is ListReference reference ? context.UseListStyle(reference.Definition)
+                : style.ListKind != ListKind.None ? context.UseListStyle(style.ListKind)
+                : null;
+            NamedParagraphStyle? previous = context.ActiveParagraphStyle;
+            context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
+            string? partStyleName = context.GetParagraphStyleName(BuildParagraphProperties(style, listStyle is not null), style.StyleName);
+            context.ActiveParagraphStyle = previous;
+
+            XElement text = heading
+                ? new XElement(OdtNamespaces.Text + "h", new XAttribute(OdtNamespaces.Text + "outline-level", style.HeadingLevel!.Value))
+                : new XElement(OdtNamespaces.Text + "p");
+            if (partStyleName is not null)
+                text.Add(new XAttribute(OdtNamespaces.Text + "style-name", partStyleName));
+            if (listStyle is null)
+            {
+                written.Add(text);
+                return text;
+            }
+
+            int level = Math.Clamp(style.List is ListReference item ? item.Level + 1 : Math.Max(1, style.IndentLevel), 1, MaxListLevels);
+            if (style.LeftIndent.HasValue || style.FirstLineIndent.HasValue)
+                context.RecordListLevelIndent(listStyle, level, style.LeftIndent, style.FirstLineIndent);
+            XElement block = new XElement(OdtNamespaces.Text + "list-item", text);
+            for (int nesting = level; nesting > 1; nesting--)
+                block = new XElement(OdtNamespaces.Text + "list-item", new XElement(OdtNamespaces.Text + "list", block));
+            written.Add(new XElement(
+                OdtNamespaces.Text + "list",
+                new XAttribute(OdtNamespaces.Text + "style-name", listStyle),
+                block));
+            return text;
+        }
 
         int part = 0;
         XElement current = NewParagraph();
         var state = new ParagraphState(parts[0]);
         int partOffset = 0;
-        written.Add(current);
         for (int k = first; k < end; k++)
         {
             string text = paragraph.Text.Substring(offset, runs[k].Length);
@@ -1300,7 +1430,6 @@ public static class OdtWriter
                     current = NewParagraph();
                     state = new ParagraphState(parts[part]);
                     partOffset = 0;
-                    written.Add(current);
                 }
 
                 if (pieces[p].Length > 0)
@@ -2830,6 +2959,12 @@ public static class OdtWriter
         public bool HasSettings { get; set; }
 
         private readonly List<XElement> _regions = [];
+
+        /// <summary>
+        /// The paragraph styles of the paragraphs a deleted break joined, by the
+        /// joined paragraph (see <see cref="RecordJoinedParts"/>).
+        /// </summary>
+        public Dictionary<RichTextParagraph, ParagraphStyle[]> JoinedParts { get; } = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>The <c>text:changed-region</c> of every change written so far.</summary>
         public IReadOnlyList<XElement> Regions => _regions;
