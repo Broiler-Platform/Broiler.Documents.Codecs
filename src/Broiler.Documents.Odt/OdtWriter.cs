@@ -71,6 +71,7 @@ public static class OdtWriter
         };
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
+        context.Outline = OutlineDefinition(document.Paragraphs);
 
         // The caller's metadata, never the source document's.
         DocumentMetadata metadata = writeOptions.Metadata;
@@ -647,7 +648,7 @@ public static class OdtWriter
                 continue;
             }
 
-            if (paragraphs[index].Style.List is ListReference defined)
+            if (paragraphs[index].Style.List is ListReference defined && !context.IsOutlineHeading(paragraphs[index]))
             {
                 // One text:list per run of paragraphs in the same list; a later
                 // run of it carries its count on.
@@ -655,6 +656,7 @@ public static class OdtWriter
                 while (definedEnd < end &&
                     paragraphs[definedEnd].Style.List is ListReference next &&
                     ReferenceEquals(next.Definition, defined.Definition) &&
+                    !context.IsOutlineHeading(paragraphs[definedEnd]) &&
                     DocumentTable.StartingAt(tables, definedEnd) is null)
                 {
                     definedEnd++;
@@ -666,9 +668,10 @@ public static class OdtWriter
             }
 
             ListKind kind = paragraphs[index].Style.ListKind;
-            if (kind == ListKind.None)
+            if (kind == ListKind.None || context.IsOutlineHeading(paragraphs[index]))
             {
-                XElement element = BuildParagraph(paragraphs[index], context, inList: false, bodyFlow);
+                string? headerStyle = ListHeaderStyle(paragraphs[index].Style, context);
+                XElement element = BuildParagraph(paragraphs[index], context, inList: headerStyle is not null, bodyFlow, headerStyle);
                 // ODF anchors a shape to a paragraph by putting it inside one, so
                 // it goes first and the text follows it.
                 foreach (DocumentShape shape in ShapesAnchoredTo(document, index).Reverse())
@@ -678,7 +681,7 @@ public static class OdtWriter
                     AddSoftPageBreak(element, paragraphs[index], context,
                         allowLeading: softTableStart is null || index == softTableStart,
                         hasFollowingBlock: index + 1 < end || index == softTableStart);
-                yield return element;
+                yield return headerStyle is null ? element : BuildListHeader(element, headerStyle, paragraphs[index].Style.IndentLevel);
                 index++;
                 continue;
             }
@@ -686,7 +689,8 @@ public static class OdtWriter
             // One text:list per maximal run of same-kind list paragraphs. Starting
             // a fresh list for every item would restart the numbering at each one.
             int listEnd = index;
-            while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null)
+            while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null &&
+                !context.IsOutlineHeading(paragraphs[listEnd]))
                 listEnd++;
 
             yield return BuildList(paragraphs, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart);
@@ -1002,6 +1006,128 @@ public static class OdtWriter
         return root;
     }
 
+    /// <summary>
+    /// The list style an unlabelled paragraph is written in as a list header,
+    /// or null to write it as a plain paragraph. A paragraph without a label
+    /// inside a list - a list header, or an item's second paragraph - keeps the
+    /// list's nesting as its indent level and the list level's position as its
+    /// indent, and those two need not agree: a level nested once can sit at
+    /// 36 pt. A plain paragraph's margin would read back as the level its
+    /// width suggests, so such a paragraph goes in a list again, as a
+    /// <c>text:list-header</c> nested as deep as it was, in a list style whose
+    /// level is placed where the paragraph is.
+    /// </summary>
+    private static string? ListHeaderStyle(ParagraphStyle style, OdtWriteContext context)
+    {
+        if (style is not { ListKind: ListKind.None, List: null, IndentLevel: >= 1 and <= MaxListLevels, LeftIndent: float left } ||
+            !float.IsFinite(left) || style.FirstLineIndent is float first && first != 0)
+        {
+            return null;
+        }
+
+        return IndentAgreesWithMargin(style) ? null : context.UseListHeaderStyle(style.IndentLevel, left, style.FirstLineIndent);
+    }
+
+    /// <summary>
+    /// True when a paragraph written outside any list reads back at its own
+    /// indent level: a reader takes that level from the left margin, a quarter
+    /// inch a level, so a paragraph whose level came from a list's nesting
+    /// rather than its margin does not.
+    /// </summary>
+    private static bool IndentAgreesWithMargin(ParagraphStyle style) =>
+        style.LeftIndent is not float left || !float.IsFinite(left) ||
+        Math.Max(0, (int)Math.Round(left / OdtUnits.PointsPerIndentLevel, MidpointRounding.AwayFromZero)) == style.IndentLevel;
+
+    /// <summary>
+    /// A <c>text:list</c> holding <paramref name="paragraph"/> as a list header
+    /// at <paramref name="level"/>, each level above it an empty header the next
+    /// list nests in.
+    /// </summary>
+    private static XElement BuildListHeader(XElement paragraph, string styleName, int level)
+    {
+        XElement content = paragraph;
+        for (int depth = level; depth >= 1; depth--)
+        {
+            var list = new XElement(OdtNamespaces.Text + "list", new XElement(OdtNamespaces.Text + "list-header", content));
+            if (depth == 1)
+                list.SetAttributeValue(OdtNamespaces.Text + "style-name", styleName);
+            content = list;
+        }
+
+        return content;
+    }
+
+    /// <summary>
+    /// The list definition the document's headings are numbered in by their
+    /// outline level, written as its <c>text:outline-style</c>: the one most
+    /// headings are numbered in at the level of their heading. ODF numbers a
+    /// heading outside any list by that style (ODF 1.3 section 5.1.2), so
+    /// writing such headings as list items would nest them a level deeper than
+    /// they are. Null when no heading is numbered so, or the definition cannot
+    /// be an outline style (it has a bullet level, or numbers nothing).
+    /// </summary>
+    private static ListDefinition? OutlineDefinition(IReadOnlyList<RichTextParagraph> paragraphs)
+    {
+        var counts = new Dictionary<ListDefinition, int>(ReferenceEqualityComparer.Instance);
+        foreach (RichTextParagraph paragraph in paragraphs)
+        {
+            if (paragraph.Style is { HeadingLevel: int heading, List: ListReference reference } &&
+                heading is >= 1 and <= ListDefinition.MaxLevels && reference.Level == heading - 1 &&
+                IndentAgreesWithMargin(paragraph.Style))
+            {
+                counts[reference.Definition] = counts.GetValueOrDefault(reference.Definition) + 1;
+            }
+        }
+
+        ListDefinition? best = null;
+        int bestCount = 0;
+        foreach ((ListDefinition definition, int count) in counts)
+        {
+            if (count > bestCount && CanBeOutline(definition))
+            {
+                best = definition;
+                bestCount = count;
+            }
+        }
+
+        return best;
+
+        static bool CanBeOutline(ListDefinition definition)
+        {
+            bool numbers = false;
+            for (int level = 0; level < ListDefinition.MaxLevels; level++)
+            {
+                ListNumberFormat format = definition.LevelAt(level).Format;
+                if (format == ListNumberFormat.Bullet)
+                    return false;
+                numbers |= format != ListNumberFormat.None;
+            }
+
+            return numbers;
+        }
+    }
+
+    /// <summary>
+    /// How a heading written outside a list stands in the outline numbering: a
+    /// heading numbered by it restates a restart, and one that is not says it is
+    /// a list header, which ODF leaves unnumbered.
+    /// </summary>
+    private static void AddOutlineNumbering(XElement heading, RichTextParagraph paragraph, OdtWriteContext context)
+    {
+        if (!context.IsOutlineHeading(paragraph))
+        {
+            heading.Add(new XAttribute(OdtNamespaces.Text + "is-list-header", "true"));
+            return;
+        }
+
+        if (paragraph.Style.List is { RestartAt: int restart })
+        {
+            heading.Add(
+                new XAttribute(OdtNamespaces.Text + "restart-numbering", "true"),
+                new XAttribute(OdtNamespaces.Text + "start-value", restart.ToString(CultureInfo.InvariantCulture)));
+        }
+    }
+
     private static XElement BuildParagraph(
         RichTextParagraph paragraph,
         OdtWriteContext context,
@@ -1030,6 +1156,8 @@ public static class OdtWriter
         string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName);
         if (styleName is not null)
             element.Add(new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+        if (level is not null && !inList && context.Outline is not null)
+            AddOutlineNumbering(element, paragraph, context);
 
         // The body holds the paragraph as it reads with its deletions taken out;
         // each deletion is a mark there and its text is in its region.
@@ -1875,6 +2003,9 @@ public static class OdtWriter
 
         foreach ((ListDefinition definition, string name) in context.DefinedListStyles)
             yield return BuildListStyle(name, definition, context);
+
+        foreach (string name in context.ListHeaderStyles)
+            yield return BuildListStyle(name, ListDefinition.PlainBullets, context);
     }
 
     /// <summary>
@@ -1957,6 +2088,20 @@ public static class OdtWriter
         }
 
         return listStyle;
+    }
+
+    /// <summary>
+    /// The document's <c>text:outline-style</c> (ODF 1.3 section 16.34): the
+    /// levels of <paramref name="definition"/> as a list style states them,
+    /// each an outline level style.
+    /// </summary>
+    private static XElement BuildOutlineStyle(ListDefinition definition, OdtWriteContext context)
+    {
+        XElement outline = BuildListStyle("Outline", definition, context);
+        outline.Name = OdtNamespaces.Text + "outline-style";
+        foreach (XElement level in outline.Elements())
+            level.Name = OdtNamespaces.Text + "outline-level-style";
+        return outline;
     }
 
     /// <summary>ODF's <c>text:bullet-char</c> is one character.</summary>
@@ -2487,6 +2632,7 @@ public static class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
                 BuildPageGradient(background),
                 context.NamedParagraphStyleElements,
+                context.Outline is ListDefinition outline ? BuildOutlineStyle(outline, context) : null,
                 context.PatternDefinitions,
                 BuildNotesConfigurations(noteNumbering, context)),
             new XElement(
@@ -3269,6 +3415,39 @@ public static class OdtWriter
 
         public bool TryGetListLevelIndent(string styleName, int level, out (float? Left, float? First) indent) =>
             _listLevelIndents.TryGetValue((styleName, level), out indent);
+
+        private readonly Dictionary<(int Level, float Left, float? First), string> _listHeaderStyles = [];
+        private readonly List<string> _listHeaderOrder = [];
+
+        /// <summary>The list styles list headers are written in, in the order first used.</summary>
+        public IReadOnlyList<string> ListHeaderStyles => _listHeaderOrder;
+
+        /// <summary>
+        /// Names the list style a list header at <paramref name="level"/> is
+        /// written in, one whose level is placed at <paramref name="left"/>.
+        /// </summary>
+        public string UseListHeaderStyle(int level, float left, float? first)
+        {
+            var key = (level, left, first);
+            if (_listHeaderStyles.TryGetValue(key, out string? name))
+                return name;
+
+            name = "LH" + (_listHeaderOrder.Count + 1).ToString(CultureInfo.InvariantCulture);
+            _listHeaderStyles[key] = name;
+            _listHeaderOrder.Add(name);
+            RecordListLevelIndent(name, level, left, first);
+            return name;
+        }
+
+        /// <summary>The definition written as the document's outline style, if any.</summary>
+        public ListDefinition? Outline { get; set; }
+
+        /// <summary>True for a heading the outline style numbers, which is written outside any list.</summary>
+        public bool IsOutlineHeading(RichTextParagraph paragraph) =>
+            Outline is not null &&
+            paragraph.Style is { HeadingLevel: int heading, List: ListReference reference } &&
+            ReferenceEquals(reference.Definition, Outline) && reference.Level == heading - 1 &&
+            IndentAgreesWithMargin(paragraph.Style);
 
         /// <summary>The list styles written for list definitions, in the order first used.</summary>
         public IReadOnlyList<(ListDefinition Definition, string Name)> DefinedListStyles => _definedListOrder;
