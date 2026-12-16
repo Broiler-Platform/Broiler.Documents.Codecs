@@ -22,7 +22,8 @@ rounds left them:
 So this round looked at the three ranked samples that no earlier note
 covered. It then went back over the earlier verdicts of the other ranked
 samples for one left open without a policy reason, and fixed
-`tdf119800.docx` (rank 30; below). Rank 7, `tdf136929_framesOfParagraph.odt`,
+`tdf119800.docx` (rank 30; below) and `tdf149546.docx` (rank 17; below).
+Rank 7, `tdf136929_framesOfParagraph.odt`,
 passed after issue 214 and failed again here, so it was checked as a
 possible regression; it was a page-style bug in the ODT reader (below).
 
@@ -33,6 +34,53 @@ possible regression; it was a page-style bug in the ODT reader (below).
 | 15 | `ooxmlexport/data/tdf90789.docx` | A paragraph with `w:framePr` holds a VML text box filled `#0094d3`. broilerdoc draws the blue box on page 2. LibreOffice 24.2 and 26.8 both draw nothing there. 26.8's FODT export still has the shape, as a page-relative `draw:custom-shape` with `style:run-through="background"`, beside the frame the paragraph became. | **Not fixed.** Why Writer does not draw a shape it keeps in its model was not traced. Without the rule, a fix would only fit this sample. |
 | 30 | `ooxmlexport/data/tdf119800.docx` | A text box holding a table, anchored in an empty paragraph whose mark is hidden (`w:pPr/w:rPr/w:vanish`). Writer hides the paragraph and every object anchored in it. broilerdoc collapsed the paragraph only when nothing was anchored in it, so it drew the table and wrapped "Para3" beside it. `office-issue-249-docx-pixel.md` had left it "Not fixed". | **Fixed in Broiler.Documents** (below). |
 | 7 | `ooxmlexport/data/tdf136929_framesOfParagraph.odt` (and `tdf145998_unnecessaryPageStyles.odt`, unranked) | The closing empty paragraph names the "First Page" master page again, after the document opened on it. LibreOffice starts that page as a first page, which has no footer, so page 5 is blank. broilerdoc drew the "Standard" footer that follows a first page. | **Fixed in the ODT reader** (below). |
+| 17 | `ooxmlexport/data/tdf149546.docx` (and `AnchorId.docx`, `128197_compat15.docx`, unranked) | An inline drawing (`wp:inline`) that shares its line with tabs or text: the footer's two tabs and then a group of a triangle and a text box. LibreOffice sets the group against the right tab stop and grows the footer up the page to hold it. broilerdoc drew it at the column's left edge, below the footer's line and off the page. `office-issue-249-docx-headers.md` had left "inline groups placed in their line". | **Fixed in Broiler.Documents and the DOCX reader** (below). |
+
+## tdf149546: an inline drawing that shares its line
+
+`tdf149546.docx`'s footer paragraph is two tabs and then an inline group
+(`wp:inline`, 128.1 x 89.4 pt, with a `wp:effectExtent` of 1.5, 1.5, 0.9
+and 2.1 pt) of a triangle and a text box. The Footer style has a centre
+stop at 4536 twips and a right stop at 9072. LibreOffice 24.2 sets the
+group as a character after the tabs: its box, effect extent included, ends
+on the right stop (the triangle starts at 395.4 pt, the text box ends at
+523.5 pt), and the footer grows up the page to hold the line, so the group
+ends 2.1 pt above the footer's foot. broilerdoc read the group as floating
+shapes at an offset of nought, so it drew them at the column's left edge,
+hanging from the footer's one line and partly off the page.
+
+The model had no way to say where in a line a shape stands. An inline shape
+that was all its paragraph held was handled by reserving the line for it
+(`ReserveDiagramBlock`), but one beside text or tabs was not. The fix has
+two parts:
+
+- Broiler.Documents (`DocumentShape.CharacterSlot`,
+  Broiler-Platform/Broiler.Documents#266): a slot is an offset in the
+  paragraph's text and the size of the box the shape takes there. The layout
+  sets a box of that size in the line at the offset, a picture that draws
+  nothing, so tabs, alignment and line breaking move it as they move a
+  picture and the line grows to hold it. The shape is drawn from the box's
+  corner. The paragraph's text is unchanged, so writers and the text the
+  document reads as do not see the box.
+- The DOCX reader (`DocxReader.InlineSlot`, branch
+  `fix/docx-inline-shape-slot`): a `wp:inline` shape or group that shares its
+  paragraph with text, tabs or another object, outside table cells and
+  diagrams, gets a slot at the paragraph's text so far. The slot is the
+  extent plus the effect extent, and each member of a group is placed from
+  the slot's corner, the effect extent in. A shape alone in its paragraph
+  keeps the reserved line.
+
+Verification: the office runner, before and after, on the 16 corpus DOCX
+samples with an inline shape that shares its paragraph. "Before" is Codecs
+built against the published Broiler.Documents `0.1.0-preview.40`, the commit
+the Documents branch starts from; "after" is the reader change built against
+a local pack of that branch. Of 47 checks, three changed and none got worse:
+`tdf149546.docx` 21.02% to a pass, `AnchorId.docx` (a text box after "Test
+AnchorId") 58.95% to a pass, and `128197_compat15.docx` (a rule after text
+that wraps) 68.11% to 74.75%. `tdf152983-1-min.docx` and `tdf134227.docx`
+still fail for causes of their own. Broiler.Documents' 1,400 tests and the
+Codecs DOCX (1,279) and CLI (445) tests pass. The reader change waits for a
+Broiler.Documents release that has the slot.
 
 ## tdf136929: a second start on the same master page
 
