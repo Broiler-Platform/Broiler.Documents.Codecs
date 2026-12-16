@@ -282,7 +282,6 @@ ooxmlexport/data/tdf142361ShadowDirection.odt
 ooxmlexport/data/tdf142486_FrameShadow.odt
 ooxmlexport/data/tdf143269_missingEmbeddings.odt
 ooxmlexport/data/tdf143269_zeroSizeEmbeddings.docx
-ooxmlexport/data/tdf143384_tableInFoot_negativeMargins.docx
 ooxmlexport/data/tdf145998_unnecessaryPageStyles.odt
 ooxmlexport/data/tdf146491.odt
 ooxmlexport/data/tdf146515.odt
