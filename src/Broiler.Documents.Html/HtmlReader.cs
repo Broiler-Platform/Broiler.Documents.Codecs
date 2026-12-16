@@ -1268,7 +1268,7 @@ internal static class HtmlReader
                         style = style with { SpacingAfter = after };
                     break;
                 case "margin-left":
-                    if (HtmlCss.TryParsePoints(declaration.Value, out float marginLeft))
+                    if (HtmlCss.TryParseSignedPoints(declaration.Value, out float marginLeft))
                     {
                         float exact = Math.Clamp(inheritedLeft + marginLeft, -20000, 20000);
                         int indent = Math.Max(style.IndentLevel, (int)Math.Round(exact / 18f));

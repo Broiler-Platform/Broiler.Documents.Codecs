@@ -217,6 +217,17 @@ internal static class HtmlCss
     /// </remarks>
     public static bool TryParsePoints(string? value, out float points)
     {
+        bool parsed = TryParseSignedPoints(value, out points);
+        points = Math.Max(0, points);
+        return parsed;
+    }
+
+    /// <summary>
+    /// A CSS length in points that may be negative, as a margin may: a list
+    /// item written at its list's own margin takes the list's indent back.
+    /// </summary>
+    public static bool TryParseSignedPoints(string? value, out float points)
+    {
         points = 0;
         if (string.IsNullOrWhiteSpace(value))
             return false;
@@ -275,7 +286,7 @@ internal static class HtmlCss
         float converted = valueNumber * multiplier;
         if (!float.IsFinite(converted))
             return false;
-        points = Math.Max(0, converted);
+        points = converted;
         return true;
     }
 

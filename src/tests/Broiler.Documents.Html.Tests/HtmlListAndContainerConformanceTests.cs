@@ -90,6 +90,17 @@ public sealed class HtmlListAndContainerConformanceTests
         Assert.Equal(Labels(document), Labels(restored));
     }
 
+    [Fact]
+    public void A_List_Item_At_Its_Lists_Own_Margin_Reads_Back_There()
+    {
+        // The writer states an item flush with its list's margin as a negative
+        // margin-left, which a reader clamping lengths at nought put a quarter
+        // inch in again.
+        var paragraph = Assert.Single(Read("<ul><li style='margin-left:-18pt'>flush</li></ul>").Paragraphs);
+        Assert.Equal(1, paragraph.Style.IndentLevel);
+        Assert.Equal(0, paragraph.Style.LeftIndentIn(), 4);
+    }
+
     [Theory]
     [InlineData(12, 25)]
     [InlineData(18, 31)]
