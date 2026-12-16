@@ -554,6 +554,8 @@ public static class RtfWriter
                 prefixWidths[i + 1] = prefixWidths[i] + table.ColumnWidths[i];
         }
 
+        // The end of the last paragraph a cell wrote.
+        int written = 0;
         foreach (TableRow row in table.Rows)
         {
             sb.Append("\\trowd");
@@ -651,7 +653,19 @@ public static class RtfWriter
             // Cell contents
             foreach (TableCell cell in row.Cells)
             {
-                if (cell.ParagraphCount == 0 || cell.IsRowSpanContinuation)
+                // A cell under a vertical merge holds no paragraphs, but the
+                // one its \cell closed is still in the document, between the
+                // cells around it, and is written with its formatting: written
+                // bare it came back without it.
+                int cellStart = cell.ParagraphIndex;
+                int cellEnd = cell.ParagraphEnd;
+                if (cell.ParagraphCount == 0 && cell.IsRowSpanContinuation &&
+                    cellStart >= written && cellStart < table.ParagraphEnd)
+                    cellEnd = cellStart + 1;
+                if (cellEnd > cellStart)
+                    written = cellEnd;
+
+                if (cellEnd <= cellStart)
                 {
                     sb.Append("\\pard\\plain\\intbl \\cell\n");
                 }
@@ -663,7 +677,7 @@ public static class RtfWriter
                             "Nested table text was written in the outer cell. The nested table grid was not written.");
                     }
 
-                    for (int p = cell.ParagraphIndex; p < cell.ParagraphEnd; p++)
+                    for (int p = cellStart; p < cellEnd; p++)
                     {
                         RichTextParagraph paragraph = document.Paragraphs[p];
                         sb.Append("\\pard\\plain\\intbl");
@@ -676,7 +690,7 @@ public static class RtfWriter
                                 WriteShape(sb, shape, lists, defaults, fonts, colors, resources, diagnostics, reported);
                         }
                         WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
-                        if (p < cell.ParagraphEnd - 1)
+                        if (p < cellEnd - 1)
                             sb.Append("\\par\n");
                         else
                             sb.Append("\\cell\n");
