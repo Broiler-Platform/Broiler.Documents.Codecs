@@ -286,7 +286,11 @@ public static class HtmlWriter
         bool inNote = false, ListNumberer? numbering = null)
     {
         numbering ??= new ListNumberer();
-        var lists = new List<(DomElement Element, DomElement Item, ListDefinition? Definition, ListKind Kind)>();
+        // Each open list keeps the item it last added, and where a reader puts
+        // the items it holds before their own margin: CSS measures an item's
+        // margin from its list, which sits a level in from what contains it.
+        var lists = new List<(DomElement Element, DomElement Item, ListDefinition? Definition, ListKind Kind,
+            ParagraphStyle ItemStyle, (int Level, float Left) Container)>();
         foreach (RichTextParagraph paragraph in paragraphs)
         {
             ParagraphStyle style = paragraph.Style;
@@ -296,6 +300,7 @@ public static class HtmlWriter
             if (reference is ListReference item)
                 numbering.Advance(item, out ordinal);
             DomElement p;
+            (int Level, float Left)? container = null;
             if (kind == ListKind.None)
             {
                 lists.Clear();
@@ -331,16 +336,20 @@ public static class HtmlWriter
                                 "A custom numbered list marker was approximated by a native HTML marker."));
                         }
                     }
-                    lists.Add((list, p, reference?.Definition, kind));
+                    (int Level, float Left) listContainer = level == 0
+                        ? (1, ListIndentStep)
+                        : (lists[level - 1].ItemStyle.IndentLevel + 1, (float)lists[level - 1].ItemStyle.LeftIndentIn() + ListIndentStep);
+                    lists.Add((list, p, reference?.Definition, kind, style, listContainer));
                 }
 
                 var current = lists[level];
                 current.Element.AppendChild(p);
-                lists[level] = (current.Element, p, current.Definition, current.Kind);
+                lists[level] = (current.Element, p, current.Definition, current.Kind, style, current.Container);
+                container = current.Container;
                 if (kind == ListKind.Numbered && reference?.RestartAt is int restart)
                     p.SetAttribute("value", restart.ToString(CultureInfo.InvariantCulture));
             }
-            string paragraphStyle = FormatParagraphStyle(paragraph.Style, diagnostics);
+            string paragraphStyle = FormatParagraphStyle(paragraph.Style, diagnostics, container);
 
             // HTML collapses white space unless the paragraph asks it not to, so a
             // paragraph whose text would not survive that carries the declaration
@@ -637,7 +646,17 @@ public static class HtmlWriter
         return string.Join("; ", declarations);
     }
 
-    private static string FormatParagraphStyle(ParagraphStyle style, List<DocumentDiagnostic> diagnostics)
+    /// <summary>How far in a list sets its items, per level, in points: CSS's 40px a level as a reader takes it.</summary>
+    private const float ListIndentStep = 18f;
+
+    /// <summary>
+    /// The paragraph's inline style. A list item's left margin is written from
+    /// <paramref name="container"/>, the indent level and left edge its list
+    /// already gives it, as CSS adds an item's margin to its list's; written
+    /// whole, an item a level in read back two levels in.
+    /// </summary>
+    private static string FormatParagraphStyle(ParagraphStyle style, List<DocumentDiagnostic> diagnostics,
+        (int Level, float Left)? container = null)
     {
         var declarations = new List<string>();
 
@@ -673,7 +692,13 @@ public static class HtmlWriter
         }
         else if (Math.Abs(style.LineSpacing - 1f) > 0.001f)
             declarations.Add("line-height: " + style.LineSpacing.ToString("0.###", CultureInfo.InvariantCulture));
-        if (style.LeftIndent.HasValue || style.IndentLevel > 0)
+        if (container is (int listLevel, float listLeft))
+        {
+            float left = (float)style.LeftIndentIn();
+            if (Math.Abs(left - listLeft) >= 0.001f || style.IndentLevel != listLevel)
+                declarations.Add("margin-left: " + HtmlCss.FormatPoints(left - listLeft));
+        }
+        else if (style.LeftIndent.HasValue || style.IndentLevel > 0)
             declarations.Add("margin-left: " + HtmlCss.FormatPoints((float)style.LeftIndentIn()));
         if (Math.Abs(style.SpacingBefore) > 0.001f)
             declarations.Add("margin-top: " + HtmlCss.FormatPoints(style.SpacingBefore));

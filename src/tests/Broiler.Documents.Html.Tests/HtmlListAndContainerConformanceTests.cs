@@ -75,6 +75,22 @@ public sealed class HtmlListAndContainerConformanceTests
     }
 
     [Theory]
+    [InlineData("<ul><li>foo</li><li>bar</li></ul>")]
+    [InlineData("<ol><li>one<ul><li>nested</li></ul></li><li style='margin-left:9pt'>shifted</li></ol>")]
+    public void List_Items_Keep_Their_Level_And_Indent_Through_The_Writer(string html)
+    {
+        // list.html, nested-list-mixed-type.html: an item's margin was written
+        // as its whole indent, which a reader adds to its list's, so every
+        // item read back a level further in.
+        var document = Read(html);
+        using var written = new MemoryStream(HtmlDocumentCodec.WriteToArray(document));
+        var restored = new HtmlDocumentCodec().Read(written).Document;
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), restored.Paragraphs.Select(p => p.Style.IndentLevel));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.LeftIndentIn()), restored.Paragraphs.Select(p => p.Style.LeftIndentIn()));
+        Assert.Equal(Labels(document), Labels(restored));
+    }
+
+    [Theory]
     [InlineData(12, 25)]
     [InlineData(18, 31)]
     public void Child_Margins_Accumulate_Inside_The_Containing_Block_And_Do_Not_Leak_To_Siblings(int parent, int expected)
