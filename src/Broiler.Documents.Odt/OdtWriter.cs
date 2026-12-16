@@ -642,9 +642,11 @@ public static class OdtWriter
         if (page is not null && index < document.ParagraphCount)
             written.Add(new DocumentSection(index, document.ParagraphCount - index, page.ColumnCount, page.ColumnGap));
 
-        // Cell-local visibility belongs inside the cell, not around a slice of
-        // its containing table: doing the latter would write the table twice.
-        written.RemoveAll(section => section.Hidden && InsideTable(section, document.Tables));
+        // A section inside a cell belongs inside the cell, not around a slice of
+        // its containing table: doing the latter would write the cell's text a
+        // second time after the table. A hidden one is written in its cell
+        // (BuildCellBlocks); a visible one there is ordinary cell text.
+        written.RemoveAll(section => InsideTable(section, document.Tables));
         written.RemoveAll(section => !section.Hidden && section.ColumnCount <= 1 && (section.Background.IsEmpty || section.Background.A == 0) && !HasSectionMargins(section, document.PageGeometry) && !section.DontBalanceColumns);
         return written;
     }

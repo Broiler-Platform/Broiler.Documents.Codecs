@@ -60,6 +60,27 @@ public sealed class OdtResaveTests
         Assert.Equal(2, Assert.Single(Assert.Single(resaved.Tables).Rows).Cells.Count);
     }
 
+    [Fact]
+    public void A_Section_Inside_A_Cell_Is_Written_Once()
+    {
+        // tdf113445.fodt: each cell's paragraph sits in a text:section, and
+        // the writer wrote the sections' text again after the table.
+        RichTextDocument document = ReadBody(
+            "<table:table table:name=\"T\"><table:table-column/>" +
+            "<table:table-row><table:table-cell><text:p>first</text:p></table:table-cell></table:table-row>" +
+            "<table:table-row><table:table-cell>" +
+            "<text:section text:style-name=\"Sect1\" text:name=\"S1\"><text:p>inside</text:p></text:section>" +
+            "</table:table-cell></table:table-row></table:table>" +
+            "<text:p>after</text:p>",
+            OdtTestPackage.Style("Sect1",
+                "<style:section-properties fo:background-color=\"#f2f9fb\"/>",
+                family: "section"));
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(["first", "inside", "after"], resaved.Paragraphs.Select(paragraph => paragraph.Text));
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
