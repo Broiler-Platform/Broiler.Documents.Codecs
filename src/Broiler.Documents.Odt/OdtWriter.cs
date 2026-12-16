@@ -73,7 +73,10 @@ public static class OdtWriter
         document = RecordJoinedParts(unjoined, document, context);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
-        context.Outline = OutlineDefinition(document.Paragraphs);
+        // Deleted headings count: a document whose numbered headings were all
+        // deleted (fdo66304-1.odt) still has its outline, and they are written
+        // in it, from the paragraphs as they were before the join.
+        context.Outline = OutlineDefinition(unjoined.Paragraphs);
 
         // The caller's metadata, never the source document's.
         DocumentMetadata metadata = writeOptions.Metadata;
@@ -1215,15 +1218,15 @@ public static class OdtWriter
     /// heading numbered by it restates a restart, and one that is not says it is
     /// a list header, which ODF leaves unnumbered.
     /// </summary>
-    private static void AddOutlineNumbering(XElement heading, RichTextParagraph paragraph, OdtWriteContext context)
+    private static void AddOutlineNumbering(XElement heading, ParagraphStyle style, OdtWriteContext context)
     {
-        if (!context.IsOutlineHeading(paragraph))
+        if (!context.IsOutlineHeading(style))
         {
             heading.Add(new XAttribute(OdtNamespaces.Text + "is-list-header", "true"));
             return;
         }
 
-        if (paragraph.Style.List is { RestartAt: int restart })
+        if (style.List is { RestartAt: int restart })
         {
             heading.Add(
                 new XAttribute(OdtNamespaces.Text + "restart-numbering", "true"),
@@ -1261,7 +1264,7 @@ public static class OdtWriter
         if (styleName is not null)
             element.Add(new XAttribute(OdtNamespaces.Text + "style-name", styleName));
         if (level is not null && !inList && context.Outline is not null)
-            AddOutlineNumbering(element, paragraph, context);
+            AddOutlineNumbering(element, paragraph.Style, context);
 
         // The body holds the paragraph as it reads with its deletions taken out;
         // each deletion is a mark there and its text is in its region.
@@ -1384,6 +1387,11 @@ public static class OdtWriter
         context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? partStyles);
         int firstPart = paragraph.Text.AsSpan(0, offset).Count(DeletedBreak);
 
+        // A part's runs are written against its own named style, as a body
+        // paragraph's are: a run that is not bold in a bold heading's style
+        // says so, where it came back bold.
+        NamedParagraphStyle? outer = context.ActiveParagraphStyle;
+
         // Each part is written as the paragraph it was, in its list where it
         // was in one: the joined paragraph has only the first one's properties.
         XElement NewParagraph()
@@ -1391,6 +1399,7 @@ public static class OdtWriter
             int index = firstPart + written.Count;
             if (partStyles is null || index >= partStyles.Length)
             {
+                context.ActiveParagraphStyle = outer;
                 XElement plain = styleName is null
                     ? new XElement(OdtNamespaces.Text + "p")
                     : new XElement(OdtNamespaces.Text + "p", new XAttribute(OdtNamespaces.Text + "style-name", styleName));
@@ -1404,17 +1413,17 @@ public static class OdtWriter
                 : style.List is ListReference reference ? context.UseListStyle(reference.Definition)
                 : style.ListKind != ListKind.None ? context.UseListStyle(style.ListKind)
                 : null;
-            NamedParagraphStyle? previous = context.ActiveParagraphStyle;
             context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
             string? partStyleName = context.GetParagraphStyleName(BuildParagraphProperties(style, listStyle is not null), style.StyleName) ??
                 context.NoteDefaultStyleName;
-            context.ActiveParagraphStyle = previous;
 
             XElement text = heading
                 ? new XElement(OdtNamespaces.Text + "h", new XAttribute(OdtNamespaces.Text + "outline-level", style.HeadingLevel!.Value))
                 : new XElement(OdtNamespaces.Text + "p");
             if (partStyleName is not null)
                 text.Add(new XAttribute(OdtNamespaces.Text + "style-name", partStyleName));
+            if (heading && context.Outline is not null)
+                AddOutlineNumbering(text, style, context);
             if (listStyle is null)
             {
                 written.Add(text);
@@ -1460,6 +1469,7 @@ public static class OdtWriter
             }
         }
 
+        context.ActiveParagraphStyle = outer;
         return [.. written];
     }
 
@@ -3662,11 +3672,14 @@ public static class OdtWriter
         public ListDefinition? Outline { get; set; }
 
         /// <summary>True for a heading the outline style numbers, which is written outside any list.</summary>
-        public bool IsOutlineHeading(RichTextParagraph paragraph) =>
+        public bool IsOutlineHeading(RichTextParagraph paragraph) => IsOutlineHeading(paragraph.Style);
+
+        /// <summary>True for a heading in <paramref name="style"/> that the outline style numbers.</summary>
+        public bool IsOutlineHeading(ParagraphStyle style) =>
             Outline is not null &&
-            paragraph.Style is { HeadingLevel: int heading, List: ListReference reference } &&
+            style is { HeadingLevel: int heading, List: ListReference reference } &&
             ReferenceEquals(reference.Definition, Outline) && reference.Level == heading - 1 &&
-            IndentAgreesWithMargin(paragraph.Style);
+            IndentAgreesWithMargin(style);
 
         /// <summary>The list styles written for list definitions, in the order first used.</summary>
         public IReadOnlyList<(ListDefinition Definition, string Name)> DefinedListStyles => _definedListOrder;

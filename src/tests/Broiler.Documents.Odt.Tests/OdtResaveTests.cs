@@ -194,6 +194,53 @@ public sealed class OdtResaveTests
         Assert.Equal(document.Paragraphs[0].StyleAt(0).Image!.Width!.Value, icon.Width!.Value, 3);
     }
 
+    private static string Deletion(string content) =>
+        "<text:tracked-changes xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><text:changed-region text:id=\"c1\"><text:deletion>" +
+        "<office:change-info><dc:creator>A</dc:creator><dc:date>2024-03-01T10:15:00</dc:date></office:change-info>" +
+        content + "</text:deletion></text:changed-region></text:tracked-changes>";
+
+    [Fact]
+    public void A_Deleted_Heading_Stays_In_The_Outline()
+    {
+        // fdo66304-1.odt: every numbered heading is in a deletion. The outline
+        // style was chosen from the text left after them, so none was written
+        // and they came back unnumbered.
+        RichTextDocument document = ReadStyled(
+            Deletion("<text:h text:outline-level=\"1\">Intro</text:h><text:p>text</text:p>") +
+            "<text:p><text:change text:change-id=\"c1\"/>after</text:p>",
+            "<text:outline-style style:name=\"Outline\"><text:outline-level-style text:level=\"1\" style:num-format=\"1\"/></text:outline-style>");
+        Assert.Equal(ListKind.Numbered, document.Paragraphs[0].Style.ListKind);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(
+            document.Paragraphs.Select(paragraph => paragraph.Style.ListKind),
+            resaved.Paragraphs.Select(paragraph => paragraph.Style.ListKind));
+    }
+
+    [Fact]
+    public void A_Deleted_List_Item_Is_Placed_By_Its_Level()
+    {
+        // tdf157663_redlineMove.odt: a deleted item came back at the level's
+        // default place, not where its list style puts it.
+        RichTextDocument document = ReadBody(
+            Deletion("<text:list text:style-name=\"L1\"><text:list-item><text:p>gone</text:p></text:list-item>" +
+                "<text:list-item><text:p/></text:list-item></text:list>") +
+            "<text:list text:style-name=\"L1\"><text:list-item><text:p><text:change text:change-id=\"c1\"/>kept</text:p></text:list-item></text:list>",
+            "<text:list-style style:name=\"L1\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\">" +
+            "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\">" +
+            "<style:list-level-label-alignment fo:margin-left=\"36pt\" fo:text-indent=\"-18pt\"/>" +
+            "</style:list-level-properties></text:list-level-style-number></text:list-style>");
+        Assert.Equal(36f, document.Paragraphs[0].Style.LeftIndent);
+        Assert.Equal(-18f, document.Paragraphs[0].Style.FirstLineIndent);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(
+            document.Paragraphs.Select(paragraph => (paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent)),
+            resaved.Paragraphs.Select(paragraph => (paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent)));
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
