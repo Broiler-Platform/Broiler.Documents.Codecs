@@ -165,6 +165,23 @@ public sealed class OdtImageTests
     }
 
     [Fact]
+    public void An_Image_Size_Survives_A_Round_Trip_To_The_Comparison_Tolerance()
+    {
+        // 14.995pt is 0.208264in: written to four decimal places it came back as
+        // 14.998pt, outside the half-thousandth a re-save comparison allows.
+        var image = new InlineImage(OdtTestPackage.OnePixelPng, "image/png", 14.995, 150.746);
+        (image, DocumentWriteOptions writeOptions) = Writable(image);
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+            [RichTextParagraph.Create(InlineImage.PlaceholderText, new InlineStyle { Image = image })]);
+
+        InlineImage actual = Assert.IsType<InlineImage>(
+            OdtWriterTests.RoundTrip(document, writeOptions).Paragraphs[0].StyleAt(0).Image);
+
+        Assert.Equal(14.995, actual.Width!.Value, 0.0001);
+        Assert.Equal(150.746, actual.Height!.Value, 0.0001);
+    }
+
+    [Fact]
     public void A_Written_Picture_Is_A_Package_Entry_The_Manifest_Declares()
     {
         var image = new InlineImage(OdtTestPackage.OnePixelPng, "image/png", 72, 72);
@@ -294,8 +311,11 @@ public sealed class OdtImageTests
     }
 
     [Fact]
-    public void Missing_Payload_Picture_Omitted_When_Written_To_Odt()
+    public void Missing_Payload_Picture_Is_Written_As_An_Empty_Frame_Of_Its_Size()
     {
+        // tdf161979_metafile.fodt, reqif-ole-nodata.odt: a picture whose payload
+        // was missing was left out, and its character with it, so the re-saved
+        // document read back with different text.
         InlineImage placeholder = InlineImage.CreateMissingPayload(100, 50, "Placeholder");
         RichTextDocument document = RichTextDocument.FromParagraphs(
         [
@@ -305,9 +325,17 @@ public sealed class OdtImageTests
         using var output = new MemoryStream();
         DocumentWriteResult result = new OdtDocumentCodec().Write(document, output);
 
-        Assert.Contains(result.Diagnostics, d => d.Code == "odt.image.omitted");
-        using var archive = new ZipArchive(new MemoryStream(output.ToArray()), ZipArchiveMode.Read);
-        Assert.DoesNotContain(archive.Entries, e => e.FullName.StartsWith("Pictures/", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "odt.image.omitted");
+        Assert.Contains(result.Diagnostics, d => d.Code == "odt.image.missing-payload");
+        using (var archive = new ZipArchive(new MemoryStream(output.ToArray()), ZipArchiveMode.Read))
+            Assert.DoesNotContain(archive.Entries, e => e.FullName.StartsWith("Pictures/", StringComparison.OrdinalIgnoreCase));
+
+        RichTextParagraph back = Assert.Single(new OdtDocumentCodec().Read(new MemoryStream(output.ToArray())).Document.Paragraphs);
+        Assert.Equal(InlineImage.PlaceholderText, back.Text);
+        InlineImage image = Assert.IsType<InlineImage>(back.Runs[0].Style.Image);
+        Assert.True(image.IsMissingPayload);
+        Assert.Equal(100, image.Width!.Value, 2);
+        Assert.Equal(50, image.Height!.Value, 2);
     }
 
     [Fact]

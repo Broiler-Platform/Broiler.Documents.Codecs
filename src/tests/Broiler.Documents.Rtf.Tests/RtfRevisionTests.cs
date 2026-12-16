@@ -41,19 +41,57 @@ public sealed class RtfRevisionTests
     }
 
     [Fact]
-    public void The_Writer_Writes_Changes_Accepted_And_Says_So()
+    public void The_Writer_Writes_Changes_With_Their_Authors_And_Times()
+    {
+        var deletion = new TextRevision(RevisionKind.Deletion, "Ben", new DateTimeOffset(2024, 3, 1, 10, 15, 0, TimeSpan.Zero));
+        var insertion = new TextRevision(RevisionKind.Insertion, "Anna");
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("kept ")
+                .InsertText(5, "gone", InlineStyle.Default with { Revision = deletion })
+                .InsertText(9, "added", InlineStyle.Default with { Revision = insertion }),
+        ]);
+
+        RichTextParagraph paragraph = Assert.Single(RoundTrip(document).Paragraphs);
+
+        Assert.Equal("kept goneadded", paragraph.Text);
+        Assert.Null(paragraph.StyleAt(0).Revision);
+        Assert.Equal(deletion, paragraph.StyleAt(5).Revision);
+        Assert.Equal(insertion, paragraph.StyleAt(9).Revision);
+    }
+
+    [Fact]
+    public void A_Change_By_Nobody_Names_No_Author()
     {
         RichTextDocument document = RichTextDocument.FromParagraphs(
         [
             RichTextParagraph.Plain("kept ")
-                .InsertText(5, "gone", InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion) })
-                .InsertText(9, "added", InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Insertion) }),
+                .InsertText(5, "gone", InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion) }),
         ]);
 
-        using var stream = new MemoryStream();
-        DocumentWriteResult result = RtfWriter.Write(document, stream);
+        Assert.Equal(new TextRevision(RevisionKind.Deletion), Assert.Single(RoundTrip(document).Paragraphs).StyleAt(5).Revision);
+    }
 
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "rtf.revision");
-        Assert.Equal("kept added", Assert.Single(RtfReader.Read(stream.ToArray()).Document.Paragraphs).Text);
+    [Fact]
+    public void A_Deleted_Paragraph_Mark_Is_Written_Deleted()
+    {
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("one").WithMarkStyle(InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion) }),
+            RichTextParagraph.Plain("two"),
+        ]);
+
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(["one", "two"], read.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.True(read.Paragraphs[0].MarkStyle.IsDeleted);
+        Assert.Null(read.Paragraphs[1].MarkStyle.Revision);
+    }
+
+    private static RichTextDocument RoundTrip(RichTextDocument document)
+    {
+        using var stream = new MemoryStream();
+        RtfWriter.Write(document, stream);
+        return RtfReader.Read(stream.ToArray()).Document;
     }
 }

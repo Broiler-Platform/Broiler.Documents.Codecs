@@ -59,6 +59,21 @@ public sealed class OdtFlatDocumentTests
 
     private static DocumentReadResult Read(string xml) => Read(Encoding.UTF8.GetBytes(xml));
 
+    [Fact]
+    public void A_Metric_Page_Reads_As_Exactly_Its_Points()
+    {
+        // 215.9mm multiplies out to 612.0000000000001pt, and a ceiling over that
+        // rendered a letter page one pixel wider than the same page in points.
+        DocumentReadResult result = Read(Flat(
+            "<text:p>x</text:p>",
+            automaticStyles: AutomaticStylesXml.Replace("fo:page-width=\"21cm\" fo:page-height=\"29.7cm\"",
+                "fo:page-width=\"215.9mm\" fo:page-height=\"279.4mm\"")));
+
+        PageGeometry page = Assert.IsType<PageGeometry>(result.Document.PageGeometry);
+        Assert.Equal(612.0, page.Width);
+        Assert.Equal(792.0, page.Height);
+    }
+
     private static DocumentReadResult Read(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes, writable: false);

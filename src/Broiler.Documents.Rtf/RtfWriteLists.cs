@@ -122,6 +122,50 @@ internal sealed class RtfWriteLists
         output.Append('}');
     }
 
+    // \revtbl's first entry is the "Unknown" a change by nobody in particular
+    // names; a change with no author states no \revauth and so never uses it.
+    private readonly Dictionary<string, int> _revisionAuthors = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The control words stating <paramref name="revision"/>: <c>\revised</c>
+    /// or <c>\deleted</c>, its author's <c>\revtbl</c> index and its time as a
+    /// DTTM; empty for a formatting change, which RTF states otherwise.
+    /// </summary>
+    public string RevisionWords(TextRevision revision)
+    {
+        bool deletion = revision.Kind == RevisionKind.Deletion;
+        if (!deletion && revision.Kind != RevisionKind.Insertion)
+            return string.Empty;
+
+        var words = new StringBuilder(deletion ? "\\deleted" : "\\revised");
+        if (revision.Author is { Length: > 0 } author)
+        {
+            if (!_revisionAuthors.TryGetValue(author, out int id))
+            {
+                id = _revisionAuthors.Count + 1;
+                _revisionAuthors.Add(author, id);
+            }
+            words.Append(deletion ? "\\revauthdel" : "\\revauth").Append(id);
+        }
+        if (revision.Date is DateTimeOffset date && RtfDateTime.ToDttm(date) is int dttm and not 0)
+            words.Append(deletion ? "\\revdttmdel" : "\\revdttm").Append(dttm);
+        return words.ToString();
+    }
+
+    public void WriteRevisionTable(StringBuilder output, Action<StringBuilder, string> escape)
+    {
+        if (_revisionAuthors.Count == 0)
+            return;
+        output.Append("{\\*\\revtbl{Unknown;}");
+        foreach (string author in _revisionAuthors.Keys)
+        {
+            output.Append('{');
+            escape(output, author);
+            output.Append(";}");
+        }
+        output.Append('}');
+    }
+
     public void WriteTables(StringBuilder output)
     {
         if (_instances.Count == 0)

@@ -4040,14 +4040,18 @@ internal static class OdtReader
         foreach (XElement properties in context.Styles.ParagraphProperties(styleName))
             style = ApplyParagraphProperties(properties, style, context.Builder, context.Styles);
 
+        // An item is placed by its list level, as a body paragraph is: with
+        // no indents, a deleted item came back at the level's default place.
         if (list is not null)
         {
+            (float? left, float? first) = context.Styles.IndentsForList(list.StyleName, list.Level);
+            bool labelled = list.Label?.Take() != false && list.Kind != ListKind.None;
             style = style with
             {
-                ListKind = list.Label?.Take() == false ? ListKind.None : list.Kind,
+                ListKind = labelled ? list.Kind : ListKind.None,
                 IndentLevel = Math.Max(list.Level, list.Kind == ListKind.None ? 0 : 1),
-                LeftIndent = null,
-                FirstLineIndent = null,
+                LeftIndent = left,
+                FirstLineIndent = labelled ? first : left.HasValue ? 0 : null,
             };
 
             if (style.ListKind != ListKind.None && list.Definition is ListDefinition definition)

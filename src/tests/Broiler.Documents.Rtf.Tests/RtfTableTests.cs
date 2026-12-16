@@ -226,6 +226,23 @@ public sealed class RtfTableTests
     }
 
     [Fact]
+    public void A_Table_Without_Widths_Is_Written_Without_Widths()
+    {
+        DocumentTable read = Assert.Single(
+            Read("{\\rtf1\\intbl A\\cell B\\cell\\row\\pard\\par}").Tables);
+        Assert.Empty(read.ColumnWidths);
+
+        using var stream = new MemoryStream();
+        RtfWriter.Write(Read("{\\rtf1\\intbl A\\cell B\\cell\\row\\pard\\par}"), stream);
+        string rtf = Encoding.ASCII.GetString(stream.ToArray());
+        DocumentTable table = Assert.Single(RtfReader.Read(stream.ToArray()).Document.Tables);
+
+        Assert.Contains("\\cellx0\\", rtf);
+        Assert.Empty(table.ColumnWidths);
+        Assert.Equal(2, Assert.Single(table.Rows).Cells.Count);
+    }
+
+    [Fact]
     public void A_Cell_Mark_In_A_Header_Is_Still_A_Tab()
     {
         // Running content is a list of paragraphs with no tables beside it.
@@ -431,5 +448,33 @@ public sealed class RtfTableTests
         Assert.Equal(3, roundtripped.Paragraphs.Count);
         Assert.Equal("Merged", roundtripped.Paragraphs[0].Text);
         Assert.Equal(1, Assert.Single(roundtripped.Tables).Rows[0].Cells[0].ParagraphCount);
+    }
+
+    [Fact]
+    public void A_Vertically_Merged_Cells_Paragraph_Keeps_Its_Formatting_Through_A_ReSave()
+    {
+        // The cell under the merge holds no paragraphs, but the one its \cell
+        // closed is in the document; it was written bare and came back
+        // unformatted.
+        RichTextDocument document = Read(
+            @"{\rtf1\trowd\clvmgf\cellx1000\cellx2000\pard\intbl Top1\cell Top2\cell\row" +
+            @"\trowd\clvmrg\cellx1000\cellx2000\pard\intbl\qc\sb240\sl276\slmult1\cell\pard\intbl Bot2\cell\row\pard\par}");
+        TableCell merged = Assert.Single(document.Tables).Rows[1].Cells[0];
+        Assert.True(merged.IsRowSpanContinuation);
+        ParagraphStyle source = document.Paragraphs[merged.ParagraphIndex].Style;
+        Assert.Equal(TextAlignment.Center, source.Alignment);
+
+        var codec = new RtfDocumentCodec();
+        using var stream = new MemoryStream();
+        codec.Write(document, stream);
+        stream.Position = 0;
+        RichTextDocument round = codec.Read(stream).Document;
+
+        Assert.Equal(document.Paragraphs.Count, round.Paragraphs.Count);
+        ParagraphStyle written = round.Paragraphs[merged.ParagraphIndex].Style;
+        Assert.Equal(source.Alignment, written.Alignment);
+        Assert.Equal(source.SpacingBefore, written.SpacingBefore);
+        Assert.Equal(source.LineSpacing, written.LineSpacing, 3);
+        Assert.Equal(Texts(document), Texts(round));
     }
 }

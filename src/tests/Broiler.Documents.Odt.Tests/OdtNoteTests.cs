@@ -126,6 +126,26 @@ public sealed class OdtNoteTests
     }
 
     [Fact]
+    public void An_Endnote_Page_Of_Its_Own_Size_Survives_A_Round_Trip()
+    {
+        RichTextDocument document = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("body")])
+            .WithPageGeometry(new PageGeometry(419.56, 297.64, 36, 36, 36, 36))
+            .WithNoteNumbering(NoteNumbering.Default with
+            {
+                EndnotesStartOnNewPage = true,
+                EndnotePage = new PageGeometry(419.76, 297.35, 36, 36, 36, 36),
+            });
+
+        using var stream = new MemoryStream(OdtWriter.WriteToArray(document));
+        RichTextDocument read = new OdtDocumentCodec().Read(stream).Document;
+
+        Assert.Equal(297.64, read.PageGeometry!.Height, 0.0001);
+        PageGeometry endnotePage = Assert.IsType<PageGeometry>(read.NoteNumbering.EndnotePage);
+        Assert.Equal(419.76, endnotePage.Width, 0.0001);
+        Assert.Equal(297.35, endnotePage.Height, 0.0001);
+    }
+
+    [Fact]
     public void A_Document_That_States_No_Configuration_Numbers_As_LibreOffice_Does()
     {
         DocumentReadResult result = OdtTestPackage.ReadBody("<text:p>x" + Note("n") + "</text:p>");

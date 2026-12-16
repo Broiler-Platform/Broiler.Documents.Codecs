@@ -7,6 +7,7 @@ using System.Text;
 using Broiler.Documents.Model;
 using Broiler.Documents.Resources;
 using Broiler.Graphics.Color;
+using Broiler.Graphics.Imaging;
 
 namespace Broiler.Documents.Rtf;
 
@@ -54,15 +55,6 @@ public static class RtfWriter
         var reported = new HashSet<string>(StringComparer.Ordinal);
         if (document.PageBackground?.HasExtendedPaint == true || System.Linq.Enumerable.Any(document.Shapes, shape => shape.Fill?.HasExtendedPaint == true))
             AddOnce(diagnostics, reported, "rtf.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
-
-        // RTF can state a change (\revised, \deleted, \revtbl), and this
-        // reader reads them; writing them is not done yet, and until it is the
-        // text reads as the changes accepted would leave it.
-        if (RevisionDisplay.HasRevisions(document))
-        {
-            AddOnce(diagnostics, reported, "rtf.revision", "Tracked changes were written accepted: the deleted text was left out and the inserted text written as plain text; this writer states no changes.");
-            document = RevisionDisplay.WithoutDeletions(document);
-        }
 
         var lists = new RtfWriteLists(document, () => AddOnce(diagnostics, reported, "rtf.list.export",
             "Some list formatting was approximated or omitted."));
@@ -114,6 +106,11 @@ public static class RtfWriter
         }
 
         DocumentSection? currentSection = null;
+        // Whether the \sect last written breaks the page before the next body
+        // paragraph. A section that opens with a table has its break read onto
+        // the paragraph after the table, as a page break of that paragraph, and
+        // writing it again there broke the page twice.
+        bool sectionBreakPending = false;
         for (int i = 0; i < document.Paragraphs.Count; i++)
         {
             DocumentSection? section = DocumentSection.Containing(document.Sections, i);
@@ -144,6 +141,7 @@ public static class RtfWriter
                 WriteRunningContent(sb, section?.RunningContent ?? document.RunningContent, lists,
                     document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
                 currentSection = section;
+                sectionBreakPending = i > 0 && section?.BreakType != SectionBreakType.Continuous;
             }
 
             if (DocumentTable.StartingAt(document.Tables, i) is DocumentTable table)
@@ -158,8 +156,9 @@ public static class RtfWriter
             WriteParagraphProperties(sb, paragraph.Style, colors, diagnostics, reported);
             lists.WriteReference(sb, i);
             ParagraphStyle breaks = paragraph.Style;
-            if (sectionBoundary && i > 0 && section?.BreakType != SectionBreakType.Continuous)
+            if (sectionBreakPending)
                 breaks = breaks with { PageBreakBefore = false, ColumnBreakBefore = false };
+            sectionBreakPending = false;
             WritePageBreak(sb, breaks, first: i == 0);
             sb.Append(' ');
             if (shapesByParagraph is not null && shapesByParagraph.TryGetValue(i, out List<DocumentShape>? anchoredShapes))
@@ -169,13 +168,22 @@ public static class RtfWriter
             }
 
             WriteRuns(sb, paragraph, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
-            sb.Append("\\par\n");
+            // A paragraph mark takes the formatting in effect at its \par, so
+            // an inserted or deleted one is a \par in a group stating the change.
+            string markRevision = paragraph.MarkStyle.Revision is TextRevision mark
+                ? RevisionWords(mark, lists, diagnostics, reported)
+                : string.Empty;
+            if (markRevision.Length > 0)
+                sb.Append('{').Append(markRevision).Append("\\par}\n");
+            else
+                sb.Append("\\par\n");
         }
 
         sb.Append('}');
         var listTables = new StringBuilder();
         lists.WriteCharacterStyles(listTables, (output, name) => AppendEscaped(output, name, fontName: true));
         lists.WriteTables(listTables);
+        lists.WriteRevisionTable(listTables, (output, name) => AppendEscaped(output, name, fontName: true));
         sb.Insert(listTablePosition, listTables.ToString());
 
         byte[] bytes = Encoding.ASCII.GetBytes(sb.ToString());
@@ -286,10 +294,12 @@ public static class RtfWriter
                 "A cell-relative line was written from the text column; cell-relative horizontal placement is not retained.");
         if (shape.Fill?.HasExtendedPaint == true)
             AddOnce(diagnostics, reported, "rtf.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
+        string? picture = null;
         if (shape.Image is InlineImage image)
         {
-            WriteFloatingPicture(sb, shape, image, resources, diagnostics, reported);
-            return;
+            picture = FloatingPicture(shape, image, resources, diagnostics, reported);
+            if (picture is null)
+                return;
         }
 
         sb.Append("{\\shp{\\*\\shpinst");
@@ -327,7 +337,9 @@ public static class RtfWriter
         AppendShapeProperty(sb, "dxTextRight", ShapeEmu(shape.TextPadding.Right));
         AppendShapeProperty(sb, "dyTextBottom", ShapeEmu(shape.TextPadding.Bottom));
         AppendShapeProperty(sb, "anchorText", shape.TextVerticalAlignment switch { CellVerticalAlignment.Center => "1", CellVerticalAlignment.Bottom => "2", _ => "0" });
-        AppendShapeProperty(sb, "shapeType", shape.Geometry == ShapeGeometry.Ellipse ? "3" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "20" : "1");
+        AppendShapeProperty(sb, "shapeType", picture is not null ? "75" : shape.Geometry == ShapeGeometry.Ellipse ? "3" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "20" : "1");
+        if (picture is not null)
+            AppendShapeProperty(sb, "pib", picture);
         if (shape.Geometry == ShapeGeometry.LineAscending) AppendShapeProperty(sb, "fFlipV", "1");
 
         if (shape.Fill is ShapeFill fill)
@@ -550,6 +562,8 @@ public static class RtfWriter
                 prefixWidths[i + 1] = prefixWidths[i] + table.ColumnWidths[i];
         }
 
+        // The end of the last paragraph a cell wrote.
+        int written = 0;
         foreach (TableRow row in table.Rows)
         {
             sb.Append("\\trowd");
@@ -647,7 +661,19 @@ public static class RtfWriter
             // Cell contents
             foreach (TableCell cell in row.Cells)
             {
-                if (cell.ParagraphCount == 0 || cell.IsRowSpanContinuation)
+                // A cell under a vertical merge holds no paragraphs, but the
+                // one its \cell closed is still in the document, between the
+                // cells around it, and is written with its formatting: written
+                // bare it came back without it.
+                int cellStart = cell.ParagraphIndex;
+                int cellEnd = cell.ParagraphEnd;
+                if (cell.ParagraphCount == 0 && cell.IsRowSpanContinuation &&
+                    cellStart >= written && cellStart < table.ParagraphEnd)
+                    cellEnd = cellStart + 1;
+                if (cellEnd > cellStart)
+                    written = cellEnd;
+
+                if (cellEnd <= cellStart)
                 {
                     sb.Append("\\pard\\plain\\intbl \\cell\n");
                 }
@@ -659,7 +685,7 @@ public static class RtfWriter
                             "Nested table text was written in the outer cell. The nested table grid was not written.");
                     }
 
-                    for (int p = cell.ParagraphIndex; p < cell.ParagraphEnd; p++)
+                    for (int p = cellStart; p < cellEnd; p++)
                     {
                         RichTextParagraph paragraph = document.Paragraphs[p];
                         sb.Append("\\pard\\plain\\intbl");
@@ -672,7 +698,7 @@ public static class RtfWriter
                                 WriteShape(sb, shape, lists, defaults, fonts, colors, resources, diagnostics, reported);
                         }
                         WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
-                        if (p < cell.ParagraphEnd - 1)
+                        if (p < cellEnd - 1)
                             sb.Append("\\par\n");
                         else
                             sb.Append("\\cell\n");
@@ -720,15 +746,20 @@ public static class RtfWriter
             sb.Append($"\\brdrcf{colors.IndexOf(border.Color)}");
     }
 
+    /// <remarks>
+    /// A table that states no column widths ends every cell where its row
+    /// begins, the <c>\cellx0</c> tdf103956.rtf and tdf99498.rtf write, which
+    /// LibreOffice and the reader both take as a row that gives its cells no
+    /// width - as DOCX's empty grid and ODF's unstyled columns do. Boundaries
+    /// 100 points apart came back as a table of 100-point columns.
+    /// </remarks>
     private static int CalculateRightTwips(double[]? prefixWidths, int leftTwips, int columnEnd)
     {
-        if (prefixWidths is not null)
-        {
-            int idx = Math.Clamp(columnEnd, 0, prefixWidths.Length - 1);
-            return leftTwips + (int)Math.Round(prefixWidths[idx] * 20);
-        }
+        if (prefixWidths is null)
+            return leftTwips;
 
-        return leftTwips + (columnEnd * 2000);
+        int idx = Math.Clamp(columnEnd, 0, prefixWidths.Length - 1);
+        return leftTwips + (int)Math.Round(prefixWidths[idx] * 20);
     }
 
     private static void WriteFontTable(StringBuilder sb, ResourceTable<string> fonts)
@@ -792,10 +823,60 @@ public static class RtfWriter
 
         if (style.LeftIndent.HasValue || style.IndentLevel > 0)
             sb.Append("\\li").Append(Twips((float)style.LeftIndentIn()));
+
+        // The rest of the indents and the keep flags. The writer names no
+        // stylesheet, so whatever the source's paragraph style supplied - a
+        // list style's hanging indent, a heading's keep-with-next - has to be
+        // spelled on the paragraph itself or \pard's defaults replace it.
+        if (style.FirstLineIndent is float firstLine && Twips(firstLine) != 0)
+            sb.Append("\\fi").Append(Twips(firstLine));
+        if (style.RightIndent is float right && Twips(right) != 0)
+            sb.Append("\\ri").Append(Twips(right));
+        if (style.KeepWithNext)
+            sb.Append("\\keepn");
+        if (style.KeepTogether)
+            sb.Append("\\keep");
+        WriteTabStops(sb, style.TabStops);
+
         if (style.SpacingBefore != 0f)
             sb.Append("\\sb").Append(Twips(style.SpacingBefore));
         if (style.SpacingAfter != 0f)
             sb.Append("\\sa").Append(Twips(style.SpacingAfter));
+    }
+
+    /// <summary>
+    /// Writes a paragraph's tab stops, each as its kind and leader words closed
+    /// by <c>\tx</c> at its position from the left margin.
+    /// </summary>
+    private static void WriteTabStops(StringBuilder sb, ParagraphTabStops? stops)
+    {
+        if (stops is null)
+            return;
+
+        for (int i = 0; i < stops.Count; i++)
+        {
+            ParagraphTabStop stop = stops[i];
+            int position = (int)Math.Round(stop.Position * 20d);
+            if (position is <= 0 or > 400000)
+                continue;
+
+            switch (stop.Alignment)
+            {
+                case TabAlignment.Right: sb.Append("\\tqr"); break;
+                case TabAlignment.Center: sb.Append("\\tqc"); break;
+                case TabAlignment.Decimal: sb.Append("\\tqdec"); break;
+            }
+
+            switch (stop.Leader)
+            {
+                case ".": sb.Append("\\tldot"); break;
+                case "-": sb.Append("\\tlhyph"); break;
+                case "_": sb.Append("\\tlul"); break;
+                case "·": sb.Append("\\tlmdot"); break;
+            }
+
+            sb.Append("\\tx").Append(position);
+        }
     }
 
     /// <summary>
@@ -878,8 +959,11 @@ public static class RtfWriter
         bool inNote = false)
     {
         int offset = 0;
-        foreach (StyleRun run in paragraph.Runs)
+        bool markWritten = false;
+        IReadOnlyList<StyleRun> runs = paragraph.Runs;
+        for (int index = 0; index < runs.Count; index++)
         {
+            StyleRun run = runs[index];
             if (run.Style.Capitalization is TextCapitalization.Lowercase or TextCapitalization.Capitalize)
                 AddOnce(diagnostics, reported, "rtf.text.transform", "Lowercase or capitalize display formatting was omitted.");
             string text = paragraph.Text.Substring(offset, run.Length);
@@ -890,43 +974,127 @@ public static class RtfWriter
             if (defaults.FontSizePoints != DocumentStyleDefaults.FallbackFontSizePoints &&
                 (style.FontSize is not float size || !float.IsFinite(size) || size <= 0))
                 style = style with { FontSize = defaults.FontSizeOf(style) };
-            if (style.Note is DocumentNote note)
+            if (style.Note is not null && inNote)
             {
-                if (inNote)
-                {
-                    AddOnce(diagnostics, reported, "rtf.note.nested", "A note inside a note was dropped: RTF cannot nest them.");
-                    continue;
-                }
-
-                for (int i = 0; i < text.Length; i++)
-                    WriteNote(sb, note, style, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                AddOnce(diagnostics, reported, "rtf.note.nested", "A note inside a note was dropped: RTF cannot nest them.");
                 continue;
             }
 
-            int styleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
-            if (styleId != 0)
-                sb.Append("{\\cs").Append(styleId).Append(' ');
-            if (style.StyleReference is { ParagraphStyle: false } reference && CanWriteCharacterStyle(reference.StyleName))
+            // A tracked change is a group around the changed text stating it.
+            string revision = style.Revision is TextRevision change
+                ? RevisionWords(change, lists, diagnostics, reported)
+                : string.Empty;
+            bool markAsText = markWritten;
+            markWritten = false;
+            if (!inNote && index + 1 < runs.Count && EndsWithNoteMark(text, run.Style, runs[index + 1].Style) is int markLength)
             {
-                lists.CharacterStyle(reference.StyleName);
-                sb.Append("{\\field{\\*\\fldinst STYLEREF \"");
-                AppendEscaped(sb, reference.StyleName);
-                sb.Append('"');
-                if (reference.FromBottom)
-                    sb.Append(" \\\\l");
-                sb.Append("}{\\fldrslt ");
-                WriteRun(sb, text, style with { StyleReference = null }, fonts, colors, resources, diagnostics, reported);
-                sb.Append("}}");
+                text = text[..^markLength];
+                markWritten = true;
             }
-            else
-            {
-                if (style.StyleReference is not null)
-                    AddOnce(diagnostics, reported, "rtf.style-reference", "A style reference with an unsupported style name was written as saved text.");
-                WriteRun(sb, text, style, fonts, colors, resources, diagnostics, reported);
-            }
-            if (styleId != 0)
+
+            if (text.Length == 0)
+                continue;
+            if (revision.Length > 0)
+                sb.Append('{').Append(revision).Append(' ');
+            WriteRunText(sb, text, style, lists, defaults, fonts, colors, resources, diagnostics, reported, markAsText);
+            if (revision.Length > 0)
                 sb.Append('}');
         }
+    }
+
+    /// <summary>
+    /// The length of the custom mark <paramref name="text"/> ends with, when the
+    /// run after it is a note citing that mark in the same raised formatting.
+    /// </summary>
+    /// <remarks>
+    /// That is how a reader models raised text a <c>\footnote</c> follows without
+    /// <c>\chftn</c>, as LibreOffice reads it: the text stays, and is the note's
+    /// mark as well (tdf130817.rtf: "$" draws "$$"). Written as text and then
+    /// again as the label, it came back twice; written once, in the note's own
+    /// group just in front of it, it comes back as both.
+    /// </remarks>
+    private static int? EndsWithNoteMark(string text, InlineStyle style, InlineStyle next) =>
+        next.Note is { CustomMark: { Length: > 0 } mark } &&
+        text.EndsWith(mark, StringComparison.Ordinal) &&
+        style.Note is null && style.Revision is null && next.Revision is null &&
+        IsRaised(style) && style == next with { Note = null }
+            ? mark.Length
+            : null;
+
+    private static bool IsRaised(InlineStyle style) =>
+        style.Shift is { } shift && (shift.Position == BaselinePosition.AutoSuperscript ||
+            shift.Position == BaselinePosition.Offset && shift.Offset > 0);
+
+    /// <summary>
+    /// The control words stating a tracked change. RTF has no word for a move
+    /// or a formatting change: a move is written as the deletion or insertion it
+    /// is made of, and a formatting change as accepted.
+    /// </summary>
+    private static string RevisionWords(
+        TextRevision revision,
+        RtfWriteLists lists,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> reported)
+    {
+        if (revision.Kind == RevisionKind.Format)
+            AddOnce(diagnostics, reported, "rtf.revision.format", "Tracked formatting changes were written accepted: RTF states only insertions and deletions.");
+        else if (revision.Moved)
+            AddOnce(diagnostics, reported, "rtf.revision.move", "Tracked moves were written as deletions and insertions: RTF has no word for a move.");
+        return lists.RevisionWords(revision);
+    }
+
+    private static void WriteRunText(
+        StringBuilder sb,
+        string text,
+        InlineStyle style,
+        RtfWriteLists lists,
+        DocumentStyleDefaults defaults,
+        ResourceTable<string> fonts,
+        ResourceTable<BColor> colors,
+        DocumentConversionContext resources,
+        List<DocumentDiagnostic> diagnostics,
+        HashSet<string> reported,
+        bool markAsText = false)
+    {
+        if (style.Note is DocumentNote note)
+        {
+            // The citation's character style wraps the note, which takes
+            // the citation's formatting from the group it stands in.
+            int noteStyleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (noteStyleId != 0)
+                    sb.Append("{\\cs").Append(noteStyleId).Append(' ');
+                WriteNote(sb, note, style, lists, defaults, fonts, colors, resources, diagnostics, reported, markAsText && i == 0);
+                if (noteStyleId != 0)
+                    sb.Append('}');
+            }
+            return;
+        }
+
+        int styleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
+        if (styleId != 0)
+            sb.Append("{\\cs").Append(styleId).Append(' ');
+        if (style.StyleReference is { ParagraphStyle: false } reference && CanWriteCharacterStyle(reference.StyleName))
+        {
+            lists.CharacterStyle(reference.StyleName);
+            sb.Append("{\\field{\\*\\fldinst STYLEREF \"");
+            AppendEscaped(sb, reference.StyleName);
+            sb.Append('"');
+            if (reference.FromBottom)
+                sb.Append(" \\\\l");
+            sb.Append("}{\\fldrslt ");
+            WriteRun(sb, text, style with { StyleReference = null }, fonts, colors, resources, diagnostics, reported);
+            sb.Append("}}");
+        }
+        else
+        {
+            if (style.StyleReference is not null)
+                AddOnce(diagnostics, reported, "rtf.style-reference", "A style reference with an unsupported style name was written as saved text.");
+            WriteRun(sb, text, style, fonts, colors, resources, diagnostics, reported);
+        }
+        if (styleId != 0)
+            sb.Append('}');
     }
 
     private static bool CanWriteCharacterStyle(string? name) =>
@@ -954,11 +1122,25 @@ public static class RtfWriter
         ResourceTable<BColor> colors,
         DocumentConversionContext resources,
         List<DocumentDiagnostic> diagnostics,
-        HashSet<string> reported)
+        HashSet<string> reported,
+        bool markAsText = false)
     {
         string label = note.CustomMark is string mark ? EscapedText(mark) : "\\chftn";
         string format = FormatControlWords(style with { Note = null }, fonts, colors);
-        sb.Append('{').Append(format).Append("\\super ").Append(label).Append('}');
+
+        // The note's group goes inside one carrying the citation's formatting,
+        // as LibreOffice writes it: a reader takes the citation's formatting
+        // from the group the note stands in, and with the note beside the label
+        // the citation came back unraised and uncoloured. A raised citation's
+        // label is drawn in that formatting; any other is raised on its own.
+        // A custom mark that is also the text in front of the note is written
+        // once, as that text (see EndsWithNoteMark).
+        bool raisedCitation = (note.CustomMark is null || markAsText) && IsRaised(style);
+        sb.Append('{').Append(format);
+        if (raisedCitation)
+            sb.Append(' ').Append(label);
+        else
+            sb.Append("{\\super ").Append(label).Append('}');
         sb.Append("{\\footnote");
         if (note.Kind == NoteKind.Endnote)
             sb.Append("\\ftnalt");
@@ -973,12 +1155,14 @@ public static class RtfWriter
             WriteParagraphProperties(sb, paragraph.Style, colors, diagnostics, reported);
             RtfWriteLists.WriteReference(sb, references, i);
             sb.Append(' ');
-            if (i == 0)
+            // A label the author typed is the note's own text, which a reader
+            // keeps: only a numbered note's is left out on reading.
+            if (i == 0 && note.CustomMark is null)
                 sb.Append("{\\super ").Append(label).Append("} ");
             WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported, inNote: true);
         }
 
-        sb.Append('}');
+        sb.Append("}}");
     }
 
     private static string EscapedText(string text)
@@ -1093,7 +1277,7 @@ public static class RtfWriter
             return;
         }
 
-        string? blip = PictureControlWord(contentType);
+        string? blip = PictureControlWord(ref data, contentType);
         int start = 0;
         for (int i = 0; i < text.Length; i++)
         {
@@ -1113,7 +1297,14 @@ public static class RtfWriter
             }
             else
             {
+                // The picture's run keeps the formatting it stands in - its
+                // font, its raise - which a reader takes from the group around it.
+                string format = FormatControlWords(style with { Image = null }, fonts, colors);
+                if (format.Length > 0)
+                    sb.Append('{').Append(format).Append(' ');
                 WritePicture(sb, image, data, blip);
+                if (format.Length > 0)
+                    sb.Append('}');
             }
 
             start = i + 1;
@@ -1124,11 +1315,16 @@ public static class RtfWriter
     }
 
     /// <summary>
-    /// Writes a floating picture at the head of the paragraph it is anchored to,
-    /// in the text rather than beside it.
+    /// The <c>\pict</c> a floating picture's shape carries as its <c>pib</c>
+    /// property, or null when the picture cannot be written.
     /// </summary>
-    private static void WriteFloatingPicture(
-        StringBuilder sb,
+    /// <remarks>
+    /// The picture used to be written into its paragraph's text, which kept it
+    /// but not where it stood: read back, it was an inline picture, one more
+    /// character in a paragraph that had none. As the shape's blip it stays a
+    /// shape, which is how Word and LibreOffice write one.
+    /// </remarks>
+    private static string? FloatingPicture(
         DocumentShape shape,
         InlineImage image,
         DocumentConversionContext resources,
@@ -1148,10 +1344,10 @@ public static class RtfWriter
                 reported,
                 "rtf.image.omitted",
                 "A picture was left out of the RTF output because " + denial + ".");
-            return;
+            return null;
         }
 
-        string? blip = PictureControlWord(contentType);
+        string? blip = PictureControlWord(ref data, contentType);
         if (blip is null)
         {
             AddOnce(
@@ -1159,18 +1355,14 @@ public static class RtfWriter
                 reported,
                 "rtf.image.format",
                 "RTF carries only PNG and JPEG pictures; an image in another format was dropped.");
-            return;
+            return null;
         }
-
-        AddOnce(
-            diagnostics,
-            reported,
-            "rtf.image.anchored",
-            "A floating picture was written into its paragraph; its position beside the text was not kept.");
 
         // The frame's box is the size it draws at, which is what the shape holds
         // rather than the image.
-        WritePicture(sb, image.WithSize(shape.Width, shape.Height), data, blip);
+        var picture = new StringBuilder();
+        WritePicture(picture, image.WithSize(shape.Width, shape.Height), data, blip);
+        return picture.ToString();
     }
 
     private static void WritePicture(
@@ -1187,14 +1379,14 @@ public static class RtfWriter
             sb.Append("\\pich").Append(pixelHeight);
         }
 
-        // A resolved size covers the auto cases too: a picture that states only
-        // one dimension, or neither, still has a size once its intrinsic pixels
-        // are known, and RTF has nowhere to say "work it out yourself".
-        if (image.TryGetDisplaySize(out double width, out double height))
-        {
-            sb.Append("\\picwgoal").Append(Twips((float)width));
-            sb.Append("\\pichgoal").Append(Twips((float)height));
-        }
+        // Only the dimensions the picture states. A missing goal is RTF's way
+        // of saying "the picture's own size" (\picw and \pich, which are just
+        // above), and it is how a picture sized automatically came in: writing
+        // the resolved size instead fixed it at that size on the way back.
+        if (image.Width is double width && double.IsFinite(width) && width > 0)
+            AppendGoal(sb, "\\picwgoal", "\\picscalex", width);
+        if (image.Height is double height && double.IsFinite(height) && height > 0)
+            AppendGoal(sb, "\\pichgoal", "\\picscaley", height);
 
         sb.Append(' ');
         ReadOnlySpan<byte> data = payload.Span;
@@ -1204,6 +1396,38 @@ public static class RtfWriter
         sb.Append('}');
     }
 
+    /// <summary>
+    /// Writes a picture dimension as a goal in twips and, where whole twips
+    /// cannot say it, a scale in percent beside it.
+    /// </summary>
+    /// <remarks>
+    /// A reader draws a picture at goal × scale / 100 twips, so a size a source
+    /// gave through a scale (473.258 points: 22012 twips at 43 %) is no whole
+    /// number of twips, and a re-save moved it. The pair nearest the size is kept,
+    /// preferring the plain goal at 100 % whenever that is already exact.
+    /// </remarks>
+    private static void AppendGoal(StringBuilder sb, string goalWord, string scaleWord, double points)
+    {
+        // The size in units of goal × scale: twentieths of a point, hundredths.
+        double target = points * 2000d;
+        int bestGoal = (int)Math.Clamp(Math.Round(points * 20d), 1, 31680);
+        int bestScale = 100;
+        double bestError = Math.Abs(bestGoal * 100d - target);
+        for (int scale = 1; scale <= 1000 && bestError > 0.5; scale++)
+        {
+            double goal = Math.Round(target / scale);
+            if (goal is < 1 or > 31680)
+                continue;
+            double error = Math.Abs(goal * scale - target);
+            if (error < bestError - 1e-9)
+                (bestGoal, bestScale, bestError) = ((int)goal, scale, error);
+        }
+
+        sb.Append(goalWord).Append(bestGoal);
+        if (bestScale != 100)
+            sb.Append(scaleWord).Append(bestScale);
+    }
+
     private static string? PictureControlWord(string contentType) =>
         contentType.ToLowerInvariant() switch
         {
@@ -1211,6 +1435,37 @@ public static class RtfWriter
             "image/jpeg" or "image/jpg" => "\\jpegblip",
             _ => null,
         };
+
+    /// <summary>
+    /// The blip a picture is written under, converting <paramref name="data"/> to
+    /// PNG when its own format is one RTF has no blip for.
+    /// </summary>
+    /// <remarks>
+    /// A GIF or BMP used to be dropped. LibreOffice writes any bitmap it cannot
+    /// name as a PNG, and so does this, through the image codecs the host
+    /// registered; without them, or when the bytes do not decode, the picture is
+    /// still dropped.
+    /// </remarks>
+    private static string? PictureControlWord(ref ReadOnlyMemory<byte> data, string contentType)
+    {
+        if (PictureControlWord(contentType) is string blip)
+            return blip;
+        if (!BImageCodecs.IsRegistered)
+            return null;
+
+        try
+        {
+            using BBitmap bitmap = BBitmap.Decode(data.Span);
+            if (bitmap.Width <= 0 || bitmap.Height <= 0)
+                return null;
+            data = EmfRasterizer.EncodePng(bitmap);
+            return "\\pngblip";
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
 
     private static void AddOnce(
         List<DocumentDiagnostic> diagnostics,

@@ -201,6 +201,58 @@ public sealed class OdtListNumberingTests
         Assert.Equal(["(4)", null, "(5)", "5.A."], Labels(read));
     }
 
+    [Fact]
+    public void Outline_Numbered_Headings_Are_Written_As_Headings_Not_As_List_Items()
+    {
+        // chapter-number-new-line.odt: written into a text:list, a heading the
+        // outline numbers read back a level deeper and a quarter inch in.
+        string outline =
+            "<office:styles><text:outline-style style:name=\"Outline\">" +
+            "<text:outline-level-style text:level=\"1\" style:num-format=\"1\"/>" +
+            "<text:outline-level-style text:level=\"2\" style:num-format=\"1\" text:display-levels=\"2\"/>" +
+            "</text:outline-style></office:styles>";
+        string body = H(1, "chapter") + H(2, "section") + P("text") +
+            "<text:h text:outline-level=\"1\" text:restart-numbering=\"true\" text:start-value=\"5\">fifth</text:h>" +
+            "<text:h text:outline-level=\"1\" text:is-list-header=\"true\">unnumbered</text:h>";
+        RichTextDocument document = OdtTestPackage.ReadStyled(body, outline).Document;
+
+        byte[] package = OdtDocumentCodec.WriteToArray(document);
+        Assert.DoesNotContain(OdtWriterTests.ReadContentRoot(package).Descendants(), e => e.Name.LocalName == "list");
+        RichTextDocument read = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(["1", "1.1", null, "5", null], Labels(document));
+        Assert.Equal(Labels(document), Labels(read));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.LeftIndentIn()), read.Paragraphs.Select(p => p.Style.LeftIndentIn()));
+    }
+
+    [Fact]
+    public void Unlabelled_List_Paragraphs_Keep_Their_Nesting_Level_And_Indent()
+    {
+        // bullets.odt, tdf138374.odt: an item's second paragraph and a list
+        // header take the list's nesting as their level and the level's
+        // position as their indent; as plain paragraphs, the 36 pt margin of a
+        // level nested once read back as level two.
+        string styles = "<text:list-style style:name=\"N\">" +
+            "<text:list-level-style-number text:level=\"1\" style:num-format=\"1\">" +
+            "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\">" +
+            "<style:list-level-label-alignment fo:margin-left=\"36pt\" fo:text-indent=\"-18pt\"/>" +
+            "</style:list-level-properties></text:list-level-style-number></text:list-style>";
+        string body = "<text:list text:style-name=\"N\"><text:list-header>" + P("header") + "</text:list-header>" +
+            "<text:list-item>" + P("one") + P("continued") + "</text:list-item>" +
+            "<text:list-item>" + P("two") + "</text:list-item></text:list>";
+        RichTextDocument document = Read(body, styles);
+        Assert.Equal((1, 36f), (document.Paragraphs[0].Style.IndentLevel, document.Paragraphs[0].Style.LeftIndent));
+        Assert.Equal((1, 36f), (document.Paragraphs[2].Style.IndentLevel, document.Paragraphs[2].Style.LeftIndent));
+
+        RichTextDocument read = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.LeftIndentIn()), read.Paragraphs.Select(p => p.Style.LeftIndentIn()));
+        Assert.Equal(Labels(document), Labels(read));
+    }
+
     private static RichTextParagraph Item(string text, ListDefinition definition, int level)
     {
         var reference = new ListReference(definition, level);

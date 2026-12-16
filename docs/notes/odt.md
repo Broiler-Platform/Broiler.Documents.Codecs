@@ -675,6 +675,7 @@ problem document lost.
 | `odt.image.placeholder` | An object replacement character with no image attached was dropped. |
 | `odt.image.size` | An image carried no display size and was written one inch square. |
 | `odt.image.omitted` | The caller's resource policy did not permit passing a picture on; the writer's counterpart to `odt.image.denied`. |
+| `odt.image.missing-payload` | A picture whose content the source did not hold was written as an empty frame of its size, so it keeps its place in the line. |
 | `odt.color.alpha` | ODF colours hold no alpha; the RGB channels were written. |
 | `odt.text.control` | A control character XML cannot hold was dropped, from any string the model supplies, a picture's description or metadata property as well as run text. |
 | `odt.fill.opacity` | Unequal gradient endpoint opacities were written with the start opacity for both. |

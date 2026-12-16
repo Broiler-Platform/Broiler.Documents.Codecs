@@ -78,4 +78,23 @@ public sealed class RtfNoteTests
                 Assert.Equal("last", second.PlainText);
             });
     }
+
+    [Theory]
+    [InlineData(@"{\rtf1 aaa{\super \chftn{\*\footnote \chftn\pard\plain note}}\par}")]
+    [InlineData(@"{\rtf1{\colortbl;\red255\green0\blue0;}aaa{\cf1 \chftn{\footnote{\chftn note}}}\par}")]
+    public void A_Citation_Keeps_Its_Formatting_Through_A_ReSave(string rtf)
+    {
+        // The reader takes the citation's formatting from the group the note
+        // stands in, so the writer has to put the note in a group carrying it.
+        RichTextDocument document = Read(rtf);
+        InlineStyle citation = document.Paragraphs[0].Runs[^1].Style;
+        Assert.NotNull(citation.Note);
+
+        using var written = new MemoryStream();
+        new RtfDocumentCodec().Write(document, written);
+        InlineStyle round = RtfReader.Read(written.ToArray()).Document.Paragraphs[0].Runs[^1].Style;
+
+        Assert.NotNull(round.Note);
+        Assert.Equal(citation with { Note = null }, round with { Note = null });
+    }
 }

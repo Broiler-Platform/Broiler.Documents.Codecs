@@ -20,4 +20,22 @@ public sealed class RtfExactLeftIndentTests
         written.Position = 0;
         Assert.Equal(expected, Assert.Single(new RtfDocumentCodec().Read(written).Document.Paragraphs).Style.LeftIndentIn(), 4);
     }
+
+    [Theory]
+    [InlineData("\\pard\\li0\\ls1\\ilvl0 item\\par}")]
+    [InlineData("\\pard\\ls1\\ilvl1 item}")]
+    public void A_List_Item_Is_At_Indent_Level_One_At_Least_Where_It_Stands(string body)
+    {
+        // DOCX and HTML read a list item at its margin as level one; read as
+        // level nought here, it changed level on every trip through RTF.
+        const string lists =
+            "{\\rtf1{\\*\\listtable{\\list\\listtemplateid1{\\listlevel\\levelnfc23{\\leveltext\\'01\\u8226 ?;}}" +
+            "{\\listlevel\\levelnfc23{\\leveltext\\'01\\u8226 ?;}}\\listid1}}" +
+            "{\\*\\listoverridetable{\\listoverride\\listid1\\listoverridecount0\\ls1}}";
+        using var input = new MemoryStream(Encoding.ASCII.GetBytes(lists + body));
+        var paragraph = Assert.Single(new RtfDocumentCodec().Read(input).Document.Paragraphs);
+        Assert.NotEqual(ListKind.None, paragraph.Style.ListKind);
+        Assert.Equal(1, paragraph.Style.IndentLevel);
+        Assert.Equal(0, paragraph.Style.LeftIndentIn(), 4);
+    }
 }

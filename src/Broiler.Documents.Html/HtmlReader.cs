@@ -124,8 +124,10 @@ internal static class HtmlReader
         DomNode root = parse.Document.Body is not null
             ? parse.Document.Body
             : parse.Document.DocumentElement is not null ? parse.Document.DocumentElement : parse.Document;
+        // The body's background is the page's, read below; CSS does not
+        // inherit it, and taken as the text's it shaded every run.
         InlineStyle rootInline = root is DomElement rootElement
-            ? ApplyInlineElement(rootElement, styleSheet, InlineStyle.Default, diagnostics)
+            ? ApplyInlineElement(rootElement, styleSheet, InlineStyle.Default, diagnostics) with { Background = BColor.Empty }
             : InlineStyle.Default;
         ParagraphStyle rootParagraph = root is DomElement rootParaElement
             ? ApplyParagraphElement(rootParaElement, styleSheet, ParagraphStyle.Default)
@@ -812,7 +814,8 @@ internal static class HtmlReader
                 int rowSpan = (int)Math.Clamp(AttributeNumber(cell, "rowspan", 1), 1, 1000);
                 int cellStart = builder.ParagraphCount;
                 int cellTables = builder.Tables.Count;
-                InlineStyle cellInline = ApplyInlineElement(cell, styleSheet, inline, builder.Diagnostics);
+                // The cell's background is its shading, read below, not its text's.
+                InlineStyle cellInline = ApplyInlineElement(cell, styleSheet, inline, builder.Diagnostics) with { Background = inline.Background };
                 if (cell.LocalName == "th")
                     cellInline = cellInline with { Bold = true };
                 ParagraphStyle cellParagraph = ApplyParagraphElement(cell, styleSheet,
@@ -1268,7 +1271,7 @@ internal static class HtmlReader
                         style = style with { SpacingAfter = after };
                     break;
                 case "margin-left":
-                    if (HtmlCss.TryParsePoints(declaration.Value, out float marginLeft))
+                    if (HtmlCss.TryParseSignedPoints(declaration.Value, out float marginLeft))
                     {
                         float exact = Math.Clamp(inheritedLeft + marginLeft, -20000, 20000);
                         int indent = Math.Max(style.IndentLevel, (int)Math.Round(exact / 18f));
@@ -1359,22 +1362,22 @@ internal static class HtmlReader
         InlineStyle inlineStyle,
         ParagraphStyle paragraphStyle)
     {
-        string? src = element.GetAttribute("src");
-        if (string.IsNullOrWhiteSpace(src))
-            return;
-
-        src = src.Trim();
+        // An image naming no source is a picture with nothing to draw, which is
+        // how a missing one is written; at a size it states, it keeps that
+        // room as a linked picture nothing fetched does.
+        string src = element.GetAttribute("src")?.Trim() ?? string.Empty;
         bool embedded = src.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
         ReadOnlyMemory<byte> data = default;
         string? mediaType = null;
-        if (!embedded && builder.ResolveImage?.Invoke(src) is ReadOnlyMemory<byte> resolved)
+        if (!embedded && src.Length > 0 && builder.ResolveImage?.Invoke(src) is ReadOnlyMemory<byte> resolved)
         {
             data = resolved;
             mediaType = DocumentImageFormats.ContentTypeForSignature(data.Span);
         }
         if (!embedded && mediaType is null)
         {
-            builder.AddDiagnosticOnce("html.skip.external", "External or embedded HTML content was skipped.");
+            if (src.Length > 0)
+                builder.AddDiagnosticOnce("html.skip.external", "External or embedded HTML content was skipped.");
 
             // The payload is not fetched, but a picture that states its size
             // still takes that room on the page: LibreOffice draws the linked

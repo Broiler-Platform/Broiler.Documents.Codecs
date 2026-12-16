@@ -371,6 +371,31 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void A_Gif_Picture_Is_Written_To_Rtf_As_A_Png()
+    {
+        // RTF has no blip for a GIF, and the writer used to drop one. LibreOffice
+        // writes such a picture as a PNG, through the image codecs, and so does this.
+        const string gif =
+            "47494638396101000100800000ff000000000021f90401000000002c00000000010001000002024401003b";
+        string source = _cli.Path("gif.rtf");
+        File.WriteAllText(source, "{\\rtf1{\\pict\\pngblip " + gif + "}\\par}");
+        string destination = _cli.Path("gif-out.rtf");
+
+        CliHarness.RunExpecting(ExitCode.Ok, "convert", source, "--out", destination, "--quiet");
+
+        DocumentCodec rtf = CodecComposition.CreateCatalog().FindByName("RTF")!;
+        using FileStream stream = File.OpenRead(destination);
+        InlineImage picture = Assert.Single(
+            rtf.Read(stream).Document.Paragraphs.SelectMany(paragraph => paragraph.Runs).Select(run => run.Style.Image).OfType<InlineImage>());
+        Assert.Equal("image/png", picture.ContentType);
+        Assert.True(picture.TryGetEncoded(out ReadOnlyMemory<byte> png, out _));
+        using BBitmap bitmap = BBitmap.Decode(png.Span);
+        using BBitmap original = BBitmap.Decode(Convert.FromHexString(gif));
+        Assert.Equal((1, 1), (bitmap.Width, bitmap.Height));
+        Assert.Equal(original.ToPixelBuffer().Rgba, bitmap.ToPixelBuffer().Rgba);
+    }
+
+    [Fact]
     public void Convert_Infers_The_Output_Format_From_The_Extension()
     {
         string source = _cli.MakeDocument("source.docx", "Body");

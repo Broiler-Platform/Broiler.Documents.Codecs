@@ -104,6 +104,27 @@ public sealed class DocxIssue249ImagesShapesTests
     }
 
     [Fact]
+    public void A_Stars_Outline_Survives_A_DOCX_Re_Save()
+    {
+        // tdf159158_zOrder_*.docx: the writer stated every drawn shape as a
+        // rectangle, so the re-saved stars were drawn as their boxes.
+        DocumentShape star = PresetShape("star5");
+        RichTextDocument document = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("x")]).WithShapes([star]);
+
+        using var stream = new MemoryStream(DocxWriter.WriteToArray(document), writable: false);
+        DocumentShape back = Assert.Single(new DocxDocumentCodec().Read(stream).Document.Shapes);
+
+        IReadOnlyList<(double X, double Y)> expected = Assert.Single(star.OutlinePaths!);
+        IReadOnlyList<(double X, double Y)> actual = Assert.Single(back.OutlinePaths!);
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].X, actual[i].X, 4);
+            Assert.Equal(expected[i].Y, actual[i].Y, 4);
+        }
+    }
+
+    [Fact]
     public void A_Triangle_Takes_Its_Apex_From_Its_Adjust_Value_And_Flips()
     {
         IReadOnlyList<(double X, double Y)> apexLeft = Assert.Single(PresetShape("triangle",
@@ -165,6 +186,20 @@ public sealed class DocxIssue249ImagesShapesTests
         Assert.Equal("CurrentsCombat", paragraph.Text);
         Assert.True(paragraph.Runs[0].Style.IsShapeText);
         Assert.False(paragraph.Runs[^1].Style.IsShapeText);
+    }
+
+    [Fact]
+    public void A_WordArt_Size_Fitted_To_Its_Box_Is_In_Whole_Half_Points()
+    {
+        // fdo77727.docx: "Currents" was fitted at 31.125 points, which w:sz
+        // can only state as 31, so a re-saved document read back smaller.
+        RichTextParagraph paragraph = Assert.Single(DocxTestPackage.ReadBody(
+            "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"width:285.3pt;height:37.35pt\" fillcolor=\"#4e6128\">" +
+            "<v:textpath on=\"t\" style=\"font-family:&quot;Times New Roman&quot;\" string=\"Currents\"/></v:shape></w:pict></w:r>" +
+            "<w:r><w:t>Combat</w:t></w:r></w:p>").Document.Paragraphs);
+
+        float size = Assert.IsType<float>(paragraph.Runs[0].Style.FontSize);
+        Assert.Equal(Math.Floor(size * 2) / 2, size);
     }
 
     [Theory]

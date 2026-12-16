@@ -240,7 +240,10 @@ internal static class OdfUnits
         if (scale == 0.0)
             return false;
 
-        points = Math.Clamp(number * scale, -MaxLengthPoints, MaxLengthPoints);
+        // Snap away the last bits of the unit conversion: 215.9mm is exactly
+        // 612pt, but multiplies out to 612.0000000000001, and a page that much
+        // wider rasterizes a pixel wider than the same page written in points.
+        points = Math.Clamp(Math.Round(number * scale, 9), -MaxLengthPoints, MaxLengthPoints);
         return true;
     }
 

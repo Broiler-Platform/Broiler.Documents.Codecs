@@ -265,6 +265,14 @@ internal sealed class OdtImageLoader(
     /// LibreOffice's replacement graphic for an OLE object it cannot show: a
     /// blue puzzle piece in the frame's top-left corner.
     /// </summary>
+    /// <summary>
+    /// A generated icon as a PNG, as the picture it stands for would be. Left as
+    /// decoded samples it had no bytes a writer could store, so a re-save dropped
+    /// the icon and the object's character with it (tdf144319.odt, linked_ole.fodt).
+    /// </summary>
+    private static BImageResource EncodedPreview(BBitmap bitmap) =>
+        BImageResource.FromEncoded(EmfRasterizer.EncodePng(bitmap), "image/png", bitmap.Width, bitmap.Height);
+
     private static BImageResource CreateObjectPreview()
     {
         const int size = 144;
@@ -282,7 +290,7 @@ internal sealed class OdtImageLoader(
             canvas.FillRoundedRect(new RectangleF(-12, 52, 28, 28), edge, 14, 14);
             canvas.FillRoundedRect(new RectangleF(-12, 55, 25, 22), white, 11, 11);
         }
-        return BImageResource.FromPixels(bitmap.ToPixelBuffer());
+        return EncodedPreview(bitmap);
     }
 
     private static BImageResource CreateAudioPreview()
@@ -301,7 +309,7 @@ internal sealed class OdtImageLoader(
             canvas.FillPolygon([new(87, 39), new(91, 48), new(97, 55), new(101, 64), new(101, 72), new(98, 79),
                 new(99, 69), new(96, 61), new(90, 55), new(87, 54)], blue);
         }
-        return BImageResource.FromPixels(bitmap.ToPixelBuffer());
+        return EncodedPreview(bitmap);
     }
 
     /// <summary>

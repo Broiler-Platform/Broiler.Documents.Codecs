@@ -514,10 +514,20 @@ public static class DocxWriter
                 continue;
             }
 
+            if (ReferenceEquals(tables, document.Tables) && index + 1 < to && IsColumnBreakLabel(document, index))
+            {
+                index++;
+                continue;
+            }
+
             XElement paragraph = BuildBodyParagraph(document, index, context);
             if (ReferenceEquals(tables, document.Tables) && EndsSection(document, index))
             {
-                if (IsBareEmptyParagraph(document, index))
+                // A reader trims the line breaks ending a section's last
+                // paragraph (tdf#126287), so one that ends in a break leaves the
+                // w:sectPr to an empty paragraph after it, which a reader drops
+                // (tdf129805.docx).
+                if (IsBareEmptyParagraph(document, index) || EndsWithLineBreak(document.Paragraphs[index]))
                 {
                     yield return paragraph;
                     yield return new XElement(
@@ -534,6 +544,34 @@ public static class DocxWriter
             index++;
         }
     }
+
+    /// <summary>
+    /// Whether body paragraph <paramref name="index"/> is the numbered label a
+    /// column break opening the next list paragraph leaves in front of it.
+    /// </summary>
+    /// <remarks>
+    /// A reader splits such a paragraph as LibreOffice does: the label before
+    /// the break stays behind as an empty paragraph of the same list, without
+    /// its space below. The break is written at the head of the paragraph it
+    /// opens, so writing the label as well came back as two of them
+    /// (tdf153964_numberingAfterBreak14.docx). Only a label the split would make
+    /// again exactly is left out.
+    /// </remarks>
+    private static bool IsColumnBreakLabel(RichTextDocument document, int index)
+    {
+        RichTextParagraph label = document.Paragraphs[index];
+        RichTextParagraph next = document.Paragraphs[index + 1];
+        ParagraphStyle style = next.Style;
+        return label.Length == 0 &&
+            style.ColumnBreakBefore && !style.PageBreakBefore && style.ListKind != ListKind.None &&
+            label.Style == style with { ColumnBreakBefore = false, SpacingAfter = 0, KeepWithNext = false } &&
+            DocumentTable.StartingAt(document.Tables, index + 1) is null &&
+            !EndsSection(document, index) &&
+            !document.Shapes.Any(shape => shape.ParagraphIndex == index);
+    }
+
+    private static bool EndsWithLineBreak(RichTextParagraph paragraph) =>
+        paragraph.Length > 0 && paragraph.Text[^1] == (char)0x2028;
 
     private static bool IsBareEmptyParagraph(RichTextDocument document, int index)
     {
@@ -1261,24 +1299,21 @@ public static class DocxWriter
         // A numbered paragraph's indent is where its label starts, and DOCX
         // states where the text starts and how far the label hangs back from
         // it, so it is written as both.
-        if (style.LeftIndent.HasValue || style.RightIndent.HasValue || style.FirstLineIndent.HasValue ||
+        // A list paragraph always states both, even where the model leaves
+        // them to its indent level: the level written to numbering.xml has an
+        // indent of its own, which would otherwise stand in for them.
+        bool inList = style.List is not null || style.ListKind != ListKind.None;
+        if (inList || style.LeftIndent.HasValue || style.RightIndent.HasValue || style.FirstLineIndent.HasValue ||
             inherited.LeftIndent.HasValue || inherited.RightIndent.HasValue || inherited.FirstLineIndent.HasValue)
         {
             var indentation = new XElement(DocxNamespaces.Wordprocessing + "ind",
                 WordAttribute("left", ((int)Math.Round(style.LeftIndentIn() * 20)).ToString(CultureInfo.InvariantCulture)));
             if (style.RightIndent.HasValue || inherited.RightIndent.HasValue)
                 indentation.Add(WordAttribute("right", ((int)Math.Round(style.RightIndentIn * 20)).ToString(CultureInfo.InvariantCulture)));
-            if (style.FirstLineIndent.HasValue || inherited.FirstLineIndent.HasValue)
+            if (inList || style.FirstLineIndent.HasValue || inherited.FirstLineIndent.HasValue)
                 indentation.Add(WordAttribute(style.FirstLineIndentIn < 0 ? "hanging" : "firstLine",
                     ((int)Math.Round(Math.Abs(style.FirstLineIndentIn) * 20)).ToString(CultureInfo.InvariantCulture)));
             properties.Add(indentation);
-        }
-        else if (style.List is not null || style.ListKind != ListKind.None)
-        {
-            properties.Add(new XElement(
-                DocxNamespaces.Wordprocessing + "ind",
-                WordAttribute("left", ((Math.Max(0, style.IndentLevel) + 1) * 360).ToString(CultureInfo.InvariantCulture)),
-                WordAttribute("hanging", "360")));
         }
         else if (style.IndentLevel > 0)
         {
@@ -1503,8 +1538,10 @@ public static class DocxWriter
         }
 
         // A citation is raised, as Word's own FootnoteReference style raises
-        // it; w:vertAlign is 32nd, after w:shd.
-        if (style.IsNote || style.Shift is { Position: BaselinePosition.AutoSuperscript })
+        // it; w:vertAlign is 32nd, after w:shd. A custom mark is text the
+        // author typed (w:customMarkFollows), which Word sets as its run is
+        // formatted: raised only where the model says it is.
+        if ((style.IsNote && style.Note?.CustomMark is null) || style.Shift is { Position: BaselinePosition.AutoSuperscript })
             properties.Add(SuperscriptElement());
         else if (style.Shift is { Position: BaselinePosition.AutoSubscript })
             properties.Add(new XElement(DocxNamespaces.Wordprocessing + "vertAlign", WordAttribute("val", "subscript")));
@@ -1763,10 +1800,16 @@ public static class DocxWriter
                 out string? contentType,
                 out string? denial))
         {
-            context.AddDiagnosticOnce(
-                "docx.image.omitted",
-                "An image was left out of the DOCX output because " + denial + ".");
-            return;
+            if (!image.IsMissingPayload)
+            {
+                context.AddDiagnosticOnce(
+                    "docx.image.omitted",
+                    "An image was left out of the DOCX output because " + denial + ".");
+                return;
+            }
+            data = default;
+            contentType = null;
+            AddMissingPayloadDiagnostic(image, context);
         }
 
         // A size that resolves from the resource's own pixels beats the square
@@ -1813,15 +1856,32 @@ public static class DocxWriter
     /// so a picture writes the same whether it sits in the text or floats beside
     /// it — only the wrapper differs.
     /// </summary>
+    /// <summary>
+    /// A picture whose payload the source could not supply is still written,
+    /// as a frame of its size with a blip that names no image, which is how
+    /// DOCX says a picture is missing; leaving it out dropped its character and
+    /// the space it held.
+    /// </summary>
+    private static void AddMissingPayloadDiagnostic(InlineImage image, DocxWriteContext context)
+    {
+        context.AddDiagnosticOnce(
+            "docx.image.missing-payload",
+            "A picture whose payload was missing was written as an empty frame of its size.");
+        if (!image.MarksMissingPayload)
+            context.AddDiagnosticOnce(
+                "docx.image.missing-payload-mark",
+                "A missing picture that drew no mark is marked as missing in DOCX.");
+    }
+
     private static (XElement Graphic, XElement FrameProperties) BuildPicture(
         InlineImage image,
         ReadOnlyMemory<byte> data,
-        string contentType,
+        string? contentType,
         long widthEmus,
         long heightEmus,
         DocxWriteContext context)
     {
-        DocxImagePart part = context.GetImagePart(image, data, contentType);
+        DocxImagePart? part = contentType is null ? null : context.GetImagePart(image, data, contentType);
         string drawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
         string name = "Picture " + drawingId;
         var pictureProperties = new XElement(
@@ -1856,7 +1916,7 @@ public static class DocxWriter
                         DocxNamespaces.Picture + "blipFill",
                         new XElement(
                             DocxNamespaces.Drawing + "blip",
-                            new XAttribute(DocxNamespaces.Relationships + "embed", part.RelationshipId)),
+                            part is null ? null : new XAttribute(DocxNamespaces.Relationships + "embed", part.RelationshipId)),
                         BuildSourceRect(image.Presentation),
                         new XElement(
                             DocxNamespaces.Drawing + "stretch",
@@ -1876,9 +1936,39 @@ public static class DocxWriter
                         new XElement(
                             DocxNamespaces.Drawing + "prstGeom",
                             new XAttribute("prst", PresetFor(image.Presentation.Mask)),
-                            new XElement(DocxNamespaces.Drawing + "avLst"))))));
+                            new XElement(DocxNamespaces.Drawing + "avLst")),
+                        BuildPictureShadow(image.Presentation.Shadow)))));
 
         return (graphic, frameProperties);
+    }
+
+    /// <summary>
+    /// A picture's shadow as the <c>a:outerShdw</c> it was read from: the
+    /// offset as a distance along a direction, the scale and the point it is
+    /// scaled about. Left out, a re-saved picture lost the shadow it was drawn
+    /// with (<c>imgshadow.docx</c>).
+    /// </summary>
+    private static XElement? BuildPictureShadow(ImageShadow? shadow)
+    {
+        if (shadow is null || shadow.Color.A == 0 || !(shadow.ScaleX > 0) || !(shadow.ScaleY > 0))
+            return null;
+
+        double distance = Math.Sqrt(shadow.OffsetX * shadow.OffsetX + shadow.OffsetY * shadow.OffsetY);
+        long direction = distance > 0
+            ? ((long)Math.Round(Math.Atan2(shadow.OffsetY, shadow.OffsetX) * 180 / Math.PI * 60000) % 21600000 + 21600000) % 21600000
+            : 0;
+        string vertical = shadow.AlignY < 0.25 ? "t" : shadow.AlignY > 0.75 ? "b" : "";
+        string horizontal = shadow.AlignX < 0.25 ? "l" : shadow.AlignX > 0.75 ? "r" : "";
+        string align = vertical + horizontal is { Length: > 0 } stated ? stated : "ctr";
+        return new XElement(DocxNamespaces.Drawing + "effectLst",
+            new XElement(DocxNamespaces.Drawing + "outerShdw",
+                new XAttribute("dist", Math.Min((long)Math.Round(distance * 12700), 2147483647L).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("dir", direction.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("sx", ((long)Math.Round(shadow.ScaleX * 100000)).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("sy", ((long)Math.Round(shadow.ScaleY * 100000)).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("algn", align),
+                new XAttribute("rotWithShape", "0"),
+                DrawingColor(shadow.Color)));
     }
 
     /// <summary>The preset geometry a mask is written as.</summary>
@@ -1975,10 +2065,16 @@ public static class DocxWriter
                     out string? contentType,
                     out string? denial))
             {
-                context.AddDiagnosticOnce(
-                    "docx.image.omitted",
-                    "A floating picture was left out of the DOCX output because " + denial + ".");
-                return null;
+                if (!image.IsMissingPayload)
+                {
+                    context.AddDiagnosticOnce(
+                        "docx.image.omitted",
+                        "A floating picture was left out of the DOCX output because " + denial + ".");
+                    return null;
+                }
+                data = default;
+                contentType = null;
+                AddMissingPayloadDiagnostic(image, context);
             }
 
             (XElement pictureGraphic, XElement pictureFrame) = BuildPicture(
@@ -2004,10 +2100,12 @@ public static class DocxWriter
                     DocxNamespaces.Drawing + "ext",
                     new XAttribute("cx", PointsToEmu(shape.Width)),
                     new XAttribute("cy", PointsToEmu(shape.Height)))),
-            new XElement(
-                DocxNamespaces.Drawing + "prstGeom",
-                new XAttribute("prst", shape.Geometry == ShapeGeometry.Ellipse ? "ellipse" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "line" : "rect"),
-                new XElement(DocxNamespaces.Drawing + "avLst")));
+            shape.OutlinePaths is { Count: > 0 } outlinePaths
+                ? DocxPresetGeometry.CustomGeometry(outlinePaths)
+                : new XElement(
+                    DocxNamespaces.Drawing + "prstGeom",
+                    new XAttribute("prst", shape.Geometry == ShapeGeometry.Ellipse ? "ellipse" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "line" : "rect"),
+                    new XElement(DocxNamespaces.Drawing + "avLst")));
 
         if (shape.Fill is ShapeFill fill)
             properties.Add(BuildShapeFill(fill, context));

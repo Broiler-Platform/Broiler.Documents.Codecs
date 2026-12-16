@@ -190,6 +190,28 @@ public sealed class DocxIssue236Tests
     }
 
     [Fact]
+    public void An_Inline_Shape_Line_Survives_A_DOCX_Re_Save()
+    {
+        // fdo74792.docx: the shape's line kept the inherited 1.15 multiple
+        // beside its exact height, and the height was not a whole twip. DOCX
+        // states an exact w:line in twips alone, so the re-saved paragraph
+        // read back at single spacing and a rounded height.
+        string paragraph = InlineRectangle("left")
+            .Replace("<w:jc w:val=\"left\"/>", "<w:spacing w:line=\"276\" w:lineRule=\"auto\"/>", StringComparison.Ordinal)
+            .Replace("cy=\"635000\"", "cy=\"1800000\"", StringComparison.Ordinal);
+        ParagraphStyle style = Read(paragraph).Document.Paragraphs[0].Style;
+
+        Assert.Equal(LineHeightRule.Exact, style.LineHeightRule);
+        Assert.Equal(1f, style.LineSpacing);
+        Assert.Equal(141.75f, style.LineHeight);
+
+        using var stream = new MemoryStream(DocxWriter.WriteToArray(Read(paragraph).Document), writable: false);
+        ParagraphStyle back = new DocxDocumentCodec().Read(stream).Document.Paragraphs[0].Style;
+        Assert.Equal(style.LineSpacing, back.LineSpacing);
+        Assert.Equal(style.LineHeight, back.LineHeight);
+    }
+
+    [Fact]
     public void An_Inline_Shape_Beside_Text_Keeps_The_Paragraphs_Own_Line()
     {
         DocumentReadResult result = Read(InlineRectangle("center", "caption"));

@@ -176,9 +176,24 @@ public sealed class RtfIssue249LayoutTests
 
         Assert.Equal("Liberation Sans", paragraph.Runs[0].Style.FontFamily);
         Assert.Equal(14, paragraph.Runs[0].Style.FontSize);
-        Assert.Equal(12, paragraph.Style.SpacingBefore, 1);
-        Assert.Equal(6, paragraph.Style.SpacingAfter, 1);
+        // Whole points, as Writer's style pool has them: 0.423 cm is only how
+        // an ODF export rounds 12 points, and no RTF can state 11.991 again.
+        Assert.Equal(12f, paragraph.Style.SpacingBefore);
+        Assert.Equal(6f, paragraph.Style.SpacingAfter);
         Assert.True(paragraph.Style.KeepWithNext);
+    }
+
+    [Fact]
+    public void A_Writer_Heading_Styles_Spacing_Survives_A_ReSave()
+    {
+        RichTextDocument document = Read(@"{\rtf1{\stylesheet{\s1 heading 1;}}\pard\plain \s1 Head\par}");
+        using var written = new MemoryStream();
+        new RtfDocumentCodec().Write(document, written);
+        ParagraphStyle round = RtfReader.Read(written.ToArray()).Document.Paragraphs[0].Style;
+
+        Assert.Equal(document.Paragraphs[0].Style.SpacingBefore, round.SpacingBefore);
+        Assert.Equal(document.Paragraphs[0].Style.SpacingAfter, round.SpacingAfter);
+        Assert.True(round.KeepWithNext);
     }
 
     [Fact]

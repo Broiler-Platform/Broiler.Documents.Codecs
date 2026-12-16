@@ -63,14 +63,20 @@ public static class OdtWriter
         cancellationToken.ThrowIfCancellationRequested();
 
         DocumentWriteOptions writeOptions = options ?? DocumentWriteOptions.Default;
+        RichTextDocument unjoined = document;
         document = RevisionDisplay.JoinDeletedBreaks(document);
         var context = new OdtWriteContext(writeOptions.Resources)
         {
             Notes = new NoteNumberer(document.NoteNumbering),
             CancellationToken = cancellationToken,
         };
+        document = RecordJoinedParts(unjoined, document, context);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
+        // Deleted headings count: a document whose numbered headings were all
+        // deleted (fdo66304-1.odt) still has its outline, and they are written
+        // in it, from the paragraphs as they were before the join.
+        context.Outline = OutlineDefinition(unjoined.Paragraphs);
 
         // The caller's metadata, never the source document's.
         DocumentMetadata metadata = writeOptions.Metadata;
@@ -480,6 +486,87 @@ public static class OdtWriter
     private const char DeletedBreak = RevisionDisplay.DeletedBreak;
 
     /// <summary>
+    /// Records the paragraph styles of the paragraphs each joined paragraph was
+    /// made of, one per part between its <see cref="DeletedBreak"/>s, and
+    /// returns <paramref name="joined"/> with each paragraph whose text before
+    /// its first deleted break was all deleted in its last part's style.
+    /// </summary>
+    /// <remarks>
+    /// The join keeps only the first paragraph's properties, so a deleted list
+    /// item written in them came back out of its list. And the body paragraph
+    /// holding the deletion's mark is the paragraph the text after the mark
+    /// goes on in: where nothing is kept before the mark, a reader gives the
+    /// first deleted paragraph its own style and the rest the body's
+    /// (<see cref="OdtReader"/>'s ReadDeletion), so the body's is the last's.
+    /// </remarks>
+    private static RichTextDocument RecordJoinedParts(RichTextDocument unjoined, RichTextDocument joined, OdtWriteContext context)
+    {
+        if (joined.ParagraphCount == unjoined.ParagraphCount)
+            return joined;
+
+        // A paragraph separator the text itself held would put the parts out of
+        // step with the paragraphs; then nothing is recorded.
+        var recorded = new List<(int Index, ParagraphStyle[] Styles)>();
+        int original = 0;
+        for (int index = 0; index < joined.ParagraphCount; index++)
+        {
+            RichTextParagraph paragraph = joined.Paragraphs[index];
+            int parts = 1 + paragraph.Text.AsSpan().Count(DeletedBreak);
+            if (original + parts > unjoined.ParagraphCount)
+                return joined;
+            if (parts > 1)
+            {
+                var styles = new ParagraphStyle[parts];
+                for (int i = 0; i < parts; i++)
+                    styles[i] = unjoined.Paragraphs[original + i].Style;
+                recorded.Add((index, styles));
+            }
+            original += parts;
+        }
+
+        if (original != unjoined.ParagraphCount)
+            return joined;
+        RichTextParagraph[] paragraphs = [.. joined.Paragraphs];
+        bool restyled = false;
+        foreach (var (index, styles) in recorded)
+        {
+            if (DeletedBeforeFirstBreak(paragraphs[index]))
+            {
+                paragraphs[index] = paragraphs[index].WithParagraphStyle(styles[^1]);
+                restyled = true;
+            }
+            context.JoinedParts[paragraphs[index]] = styles;
+        }
+
+        return !restyled ? joined : RichTextDocument.FromParagraphs(paragraphs)
+            .WithRunningContent(joined.RunningContent)
+            .WithShapes(joined.Shapes)
+            .WithPageGeometry(joined.PageGeometry)
+            .WithTables(joined.Tables)
+            .WithStyleDefaults(joined.StyleDefaults)
+            .WithSections(joined.Sections)
+            .WithPageBackground(joined.PageBackground)
+            .WithNoteNumbering(joined.NoteNumbering)
+            .WithShowsRevisions(joined.ShowsRevisions);
+    }
+
+    /// <summary>True when every character before the paragraph's first deleted break was deleted.</summary>
+    private static bool DeletedBeforeFirstBreak(RichTextParagraph paragraph)
+    {
+        int breakAt = paragraph.Text.IndexOf(DeletedBreak);
+        int offset = 0;
+        foreach (StyleRun run in paragraph.Runs)
+        {
+            if (offset >= breakAt)
+                break;
+            if (run.Length > 0 && run.Style.Revision?.IsDeletion != true)
+                return false;
+            offset += run.Length;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// The settings part, written only to say what LibreOffice keeps there:
     /// that the document's changes are not shown (<c>ShowRedlineChanges</c> in
     /// the view settings) or that its justified lines shrink their spaces
@@ -558,9 +645,11 @@ public static class OdtWriter
         if (page is not null && index < document.ParagraphCount)
             written.Add(new DocumentSection(index, document.ParagraphCount - index, page.ColumnCount, page.ColumnGap));
 
-        // Cell-local visibility belongs inside the cell, not around a slice of
-        // its containing table: doing the latter would write the table twice.
-        written.RemoveAll(section => section.Hidden && InsideTable(section, document.Tables));
+        // A section inside a cell belongs inside the cell, not around a slice of
+        // its containing table: doing the latter would write the cell's text a
+        // second time after the table. A hidden one is written in its cell
+        // (BuildCellBlocks); a visible one there is ordinary cell text.
+        written.RemoveAll(section => InsideTable(section, document.Tables));
         written.RemoveAll(section => !section.Hidden && section.ColumnCount <= 1 && (section.Background.IsEmpty || section.Background.A == 0) && !HasSectionMargins(section, document.PageGeometry) && !section.DontBalanceColumns);
         return written;
     }
@@ -647,7 +736,7 @@ public static class OdtWriter
                 continue;
             }
 
-            if (paragraphs[index].Style.List is ListReference defined)
+            if (paragraphs[index].Style.List is ListReference defined && !context.IsOutlineHeading(paragraphs[index]))
             {
                 // One text:list per run of paragraphs in the same list; a later
                 // run of it carries its count on.
@@ -655,6 +744,7 @@ public static class OdtWriter
                 while (definedEnd < end &&
                     paragraphs[definedEnd].Style.List is ListReference next &&
                     ReferenceEquals(next.Definition, defined.Definition) &&
+                    !context.IsOutlineHeading(paragraphs[definedEnd]) &&
                     DocumentTable.StartingAt(tables, definedEnd) is null)
                 {
                     definedEnd++;
@@ -666,9 +756,10 @@ public static class OdtWriter
             }
 
             ListKind kind = paragraphs[index].Style.ListKind;
-            if (kind == ListKind.None)
+            if (kind == ListKind.None || context.IsOutlineHeading(paragraphs[index]))
             {
-                XElement element = BuildParagraph(paragraphs[index], context, inList: false, bodyFlow);
+                string? headerStyle = ListHeaderStyle(paragraphs[index].Style, context);
+                XElement element = BuildParagraph(paragraphs[index], context, inList: headerStyle is not null, bodyFlow, headerStyle);
                 // ODF anchors a shape to a paragraph by putting it inside one, so
                 // it goes first and the text follows it.
                 foreach (DocumentShape shape in ShapesAnchoredTo(document, index).Reverse())
@@ -678,7 +769,7 @@ public static class OdtWriter
                     AddSoftPageBreak(element, paragraphs[index], context,
                         allowLeading: softTableStart is null || index == softTableStart,
                         hasFollowingBlock: index + 1 < end || index == softTableStart);
-                yield return element;
+                yield return headerStyle is null ? element : BuildListHeader(element, headerStyle, paragraphs[index].Style.IndentLevel);
                 index++;
                 continue;
             }
@@ -686,7 +777,8 @@ public static class OdtWriter
             // One text:list per maximal run of same-kind list paragraphs. Starting
             // a fresh list for every item would restart the numbering at each one.
             int listEnd = index;
-            while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null)
+            while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null &&
+                !context.IsOutlineHeading(paragraphs[listEnd]))
                 listEnd++;
 
             yield return BuildList(paragraphs, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart);
@@ -790,7 +882,13 @@ public static class OdtWriter
                     tr.Add(new XElement(OdtNamespaces.Table + "covered-table-cell"));
             }
 
-            for (; column < columns; column++)
+            // A row the model ends early is written short: an empty cell to fill
+            // it would read back as a cell holding an empty paragraph the source
+            // never had. Only the cells a span from above still covers are owed.
+            int lastCovered = columns;
+            while (lastCovered > column && coveredUntilRow[lastCovered - 1] <= rowIndex)
+                lastCovered--;
+            for (; column < lastCovered; column++)
                 tr.Add(new XElement(OdtNamespaces.Table + (coveredUntilRow[column] > rowIndex ? "covered-table-cell" : "table-cell")));
 
             if (inHeader && row.IsHeader)
@@ -873,9 +971,21 @@ public static class OdtWriter
         }
 
         // A cell that holds nothing is written with an empty paragraph, which is
-        // what every producer writes and what keeps the row's height.
+        // what every producer writes and what keeps the row's height. A cell
+        // the model gives no paragraph at all is one whose paragraphs a field
+        // hid, which take no line box in Writer: it is written with a hidden
+        // paragraph, or it would read back with an empty one the source never
+        // showed and its row would no longer fit in the height it states
+        // (table-0-height-rows.fodt).
         if (empty)
-            element.Add(new XElement(OdtNamespaces.Text + "p"));
+        {
+            element.Add(cell.ParagraphCount == 0 && cell.Tables.Count == 0
+                ? new XElement(OdtNamespaces.Text + "p",
+                    new XElement(OdtNamespaces.Text + "hidden-paragraph",
+                        new XAttribute(OdtNamespaces.Text + "condition", "ooow:TRUE"),
+                        new XAttribute(OdtNamespaces.Text + "is-hidden", "true")))
+                : new XElement(OdtNamespaces.Text + "p"));
+        }
 
         return element;
     }
@@ -1002,6 +1112,128 @@ public static class OdtWriter
         return root;
     }
 
+    /// <summary>
+    /// The list style an unlabelled paragraph is written in as a list header,
+    /// or null to write it as a plain paragraph. A paragraph without a label
+    /// inside a list - a list header, or an item's second paragraph - keeps the
+    /// list's nesting as its indent level and the list level's position as its
+    /// indent, and those two need not agree: a level nested once can sit at
+    /// 36 pt. A plain paragraph's margin would read back as the level its
+    /// width suggests, so such a paragraph goes in a list again, as a
+    /// <c>text:list-header</c> nested as deep as it was, in a list style whose
+    /// level is placed where the paragraph is.
+    /// </summary>
+    private static string? ListHeaderStyle(ParagraphStyle style, OdtWriteContext context)
+    {
+        if (style is not { ListKind: ListKind.None, List: null, IndentLevel: >= 1 and <= MaxListLevels, LeftIndent: float left } ||
+            !float.IsFinite(left) || style.FirstLineIndent is float first && first != 0)
+        {
+            return null;
+        }
+
+        return IndentAgreesWithMargin(style) ? null : context.UseListHeaderStyle(style.IndentLevel, left, style.FirstLineIndent);
+    }
+
+    /// <summary>
+    /// True when a paragraph written outside any list reads back at its own
+    /// indent level: a reader takes that level from the left margin, a quarter
+    /// inch a level, so a paragraph whose level came from a list's nesting
+    /// rather than its margin does not.
+    /// </summary>
+    private static bool IndentAgreesWithMargin(ParagraphStyle style) =>
+        style.LeftIndent is not float left || !float.IsFinite(left) ||
+        Math.Max(0, (int)Math.Round(left / OdtUnits.PointsPerIndentLevel, MidpointRounding.AwayFromZero)) == style.IndentLevel;
+
+    /// <summary>
+    /// A <c>text:list</c> holding <paramref name="paragraph"/> as a list header
+    /// at <paramref name="level"/>, each level above it an empty header the next
+    /// list nests in.
+    /// </summary>
+    private static XElement BuildListHeader(XElement paragraph, string styleName, int level)
+    {
+        XElement content = paragraph;
+        for (int depth = level; depth >= 1; depth--)
+        {
+            var list = new XElement(OdtNamespaces.Text + "list", new XElement(OdtNamespaces.Text + "list-header", content));
+            if (depth == 1)
+                list.SetAttributeValue(OdtNamespaces.Text + "style-name", styleName);
+            content = list;
+        }
+
+        return content;
+    }
+
+    /// <summary>
+    /// The list definition the document's headings are numbered in by their
+    /// outline level, written as its <c>text:outline-style</c>: the one most
+    /// headings are numbered in at the level of their heading. ODF numbers a
+    /// heading outside any list by that style (ODF 1.3 section 5.1.2), so
+    /// writing such headings as list items would nest them a level deeper than
+    /// they are. Null when no heading is numbered so, or the definition cannot
+    /// be an outline style (it has a bullet level, or numbers nothing).
+    /// </summary>
+    private static ListDefinition? OutlineDefinition(IReadOnlyList<RichTextParagraph> paragraphs)
+    {
+        var counts = new Dictionary<ListDefinition, int>(ReferenceEqualityComparer.Instance);
+        foreach (RichTextParagraph paragraph in paragraphs)
+        {
+            if (paragraph.Style is { HeadingLevel: int heading, List: ListReference reference } &&
+                heading is >= 1 and <= ListDefinition.MaxLevels && reference.Level == heading - 1 &&
+                IndentAgreesWithMargin(paragraph.Style))
+            {
+                counts[reference.Definition] = counts.GetValueOrDefault(reference.Definition) + 1;
+            }
+        }
+
+        ListDefinition? best = null;
+        int bestCount = 0;
+        foreach ((ListDefinition definition, int count) in counts)
+        {
+            if (count > bestCount && CanBeOutline(definition))
+            {
+                best = definition;
+                bestCount = count;
+            }
+        }
+
+        return best;
+
+        static bool CanBeOutline(ListDefinition definition)
+        {
+            bool numbers = false;
+            for (int level = 0; level < ListDefinition.MaxLevels; level++)
+            {
+                ListNumberFormat format = definition.LevelAt(level).Format;
+                if (format == ListNumberFormat.Bullet)
+                    return false;
+                numbers |= format != ListNumberFormat.None;
+            }
+
+            return numbers;
+        }
+    }
+
+    /// <summary>
+    /// How a heading written outside a list stands in the outline numbering: a
+    /// heading numbered by it restates a restart, and one that is not says it is
+    /// a list header, which ODF leaves unnumbered.
+    /// </summary>
+    private static void AddOutlineNumbering(XElement heading, ParagraphStyle style, OdtWriteContext context)
+    {
+        if (!context.IsOutlineHeading(style))
+        {
+            heading.Add(new XAttribute(OdtNamespaces.Text + "is-list-header", "true"));
+            return;
+        }
+
+        if (style.List is { RestartAt: int restart })
+        {
+            heading.Add(
+                new XAttribute(OdtNamespaces.Text + "restart-numbering", "true"),
+                new XAttribute(OdtNamespaces.Text + "start-value", restart.ToString(CultureInfo.InvariantCulture)));
+        }
+    }
+
     private static XElement BuildParagraph(
         RichTextParagraph paragraph,
         OdtWriteContext context,
@@ -1027,9 +1259,12 @@ public static class OdtWriter
             paragraph.Style.FirstLineIndentIn == 0;
         if (inList && !matchesListIndent && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
             context.AddDiagnosticOnce("odt.list.indent", "Exact list offsets were written using the list level's default positioning; non-list paragraph indents are preserved.");
-        string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName);
+        string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName) ??
+            context.NoteDefaultStyleName;
         if (styleName is not null)
             element.Add(new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+        if (level is not null && !inList && context.Outline is not null)
+            AddOutlineNumbering(element, paragraph.Style, context);
 
         // The body holds the paragraph as it reads with its deletions taken out;
         // each deletion is a mark there and its text is in its region.
@@ -1149,15 +1384,79 @@ public static class OdtWriter
 
         string[] parts = paragraph.Text.Substring(offset, length).Split(DeletedBreak);
         var written = new List<XElement>(parts.Length);
-        XElement NewParagraph() => styleName is null
-            ? new XElement(OdtNamespaces.Text + "p")
-            : new XElement(OdtNamespaces.Text + "p", new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+        context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? partStyles);
+        int firstPart = paragraph.Text.AsSpan(0, offset).Count(DeletedBreak);
+
+        // A part's runs are written against its own named style, as a body
+        // paragraph's are: a run that is not bold in a bold heading's style
+        // says so, where it came back bold.
+        NamedParagraphStyle? outer = context.ActiveParagraphStyle;
+
+        // Each part is written as the paragraph it was, in its list where it
+        // was in one: the joined paragraph has only the first one's properties.
+        XElement NewParagraph()
+        {
+            int index = firstPart + written.Count;
+            if (partStyles is null || index >= partStyles.Length)
+            {
+                context.ActiveParagraphStyle = outer;
+                XElement plain = styleName is null
+                    ? new XElement(OdtNamespaces.Text + "p")
+                    : new XElement(OdtNamespaces.Text + "p", new XAttribute(OdtNamespaces.Text + "style-name", styleName));
+                written.Add(plain);
+                return plain;
+            }
+
+            ParagraphStyle style = partStyles[index];
+            bool heading = style.HeadingLevel is >= 1 and <= 9;
+            string? listStyle = heading ? null
+                : style.List is ListReference reference ? context.UseListStyle(reference.Definition)
+                : style.ListKind != ListKind.None ? context.UseListStyle(style.ListKind)
+                : null;
+            // An unlabelled paragraph nested in a list goes in one again, as a
+            // header, as it does in the body: its margin alone read back as
+            // another level.
+            string? headerStyle = heading || listStyle is not null ? null : ListHeaderStyle(style, context);
+            context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
+            string? partStyleName = context.GetParagraphStyleName(
+                BuildParagraphProperties(style, listStyle is not null || headerStyle is not null), style.StyleName) ??
+                context.NoteDefaultStyleName;
+
+            XElement text = heading
+                ? new XElement(OdtNamespaces.Text + "h", new XAttribute(OdtNamespaces.Text + "outline-level", style.HeadingLevel!.Value))
+                : new XElement(OdtNamespaces.Text + "p");
+            if (partStyleName is not null)
+                text.Add(new XAttribute(OdtNamespaces.Text + "style-name", partStyleName));
+            if (heading && context.Outline is not null)
+                AddOutlineNumbering(text, style, context);
+            if (headerStyle is not null)
+            {
+                written.Add(BuildListHeader(text, headerStyle, style.IndentLevel));
+                return text;
+            }
+            if (listStyle is null)
+            {
+                written.Add(text);
+                return text;
+            }
+
+            int level = Math.Clamp(style.List is ListReference item ? item.Level + 1 : Math.Max(1, style.IndentLevel), 1, MaxListLevels);
+            if (style.LeftIndent.HasValue || style.FirstLineIndent.HasValue)
+                context.RecordListLevelIndent(listStyle, level, style.LeftIndent, style.FirstLineIndent);
+            XElement block = new XElement(OdtNamespaces.Text + "list-item", text);
+            for (int nesting = level; nesting > 1; nesting--)
+                block = new XElement(OdtNamespaces.Text + "list-item", new XElement(OdtNamespaces.Text + "list", block));
+            written.Add(new XElement(
+                OdtNamespaces.Text + "list",
+                new XAttribute(OdtNamespaces.Text + "style-name", listStyle),
+                block));
+            return text;
+        }
 
         int part = 0;
         XElement current = NewParagraph();
         var state = new ParagraphState(parts[0]);
         int partOffset = 0;
-        written.Add(current);
         for (int k = first; k < end; k++)
         {
             string text = paragraph.Text.Substring(offset, runs[k].Length);
@@ -1172,7 +1471,6 @@ public static class OdtWriter
                     current = NewParagraph();
                     state = new ParagraphState(parts[part]);
                     partOffset = 0;
-                    written.Add(current);
                 }
 
                 if (pieces[p].Length > 0)
@@ -1181,6 +1479,7 @@ public static class OdtWriter
             }
         }
 
+        context.ActiveParagraphStyle = outer;
         return [.. written];
     }
 
@@ -1234,22 +1533,20 @@ public static class OdtWriter
             host = imageAnchor;
         }
 
-        // A page field holds its last value as its text, as ODF writes one.
-        if (style.PageField is PageField { Kind: not PageFieldKind.SectionPageCount } field)
+        // A page field holds its last value as its text, as ODF writes one. A
+        // count of the section's pages is LibreOffice's loext:page-count-range,
+        // and its format, as any page field's, is a list's (1st, One, First);
+        // either used to leave as a plain decimal page field or not at all.
+        if (style.PageField is PageField field)
         {
-            var element = new XElement(OdtNamespaces.Text + (field.Kind == PageFieldKind.PageCount ? "page-count" : "page-number"));
-            string? format = field.Format switch
+            var element = field.Kind switch
             {
-                ListNumberFormat.None => "",
-                ListNumberFormat.LowerRoman => "i",
-                ListNumberFormat.UpperRoman => "I",
-                ListNumberFormat.LowerLetter => "a",
-                ListNumberFormat.UpperLetter => "A",
-                ListNumberFormat.Decimal => "1",
-                _ => null,
+                PageFieldKind.SectionPageCount => new XElement(OdtNamespaces.LibreOffice + "page-count-range",
+                    new XAttribute(XNamespace.Xmlns + "loext", OdtNamespaces.LibreOffice.NamespaceName)),
+                PageFieldKind.PageCount => new XElement(OdtNamespaces.Text + "page-count"),
+                _ => new XElement(OdtNamespaces.Text + "page-number"),
             };
-            if (format is not null)
-                element.Add(new XAttribute(OdtNamespaces.Style + "num-format", format));
+            element.Add(new XAttribute(OdtNamespaces.Style + "num-format", NumberFormat(field.Format, context)));
             if (field.Kind == PageFieldKind.PageNumber)
             {
                 element.Add(new XAttribute(OdtNamespaces.Text + "select-page", "current"));
@@ -1485,10 +1782,14 @@ public static class OdtWriter
         if (note.CustomMark is not null)
             citation.Add(new XAttribute(OdtNamespaces.Text + "label", note.CustomMark));
 
+        // The note's paragraphs are blocks as the body's are, so a list in a
+        // note is a text:list there too and a table a table:table: written one
+        // paragraph at a time, a list item read back out of its list.
         context.InNote = true;
+        RichTextDocument noteText = RichTextDocument.FromParagraphs(note.Paragraphs);
         var body = new XElement(
             OdtNamespaces.Text + "note-body",
-            note.Paragraphs.Select(paragraph => BuildParagraph(paragraph, context, inList: false)).ToList());
+            BuildBlocks(noteText, note.Tables, 0, noteText.ParagraphCount, context).ToList());
         context.InNote = false;
 
         host.Add(new XElement(
@@ -1540,6 +1841,7 @@ public static class OdtWriter
     }
 
     private const string EndnoteMasterPage = "Endnote";
+    private const string EndnotePageLayout = "pmEndnote";
     private const string RaisedNoteLabelStyle = "Raised_20_Note_20_Label";
 
     private static XElement NotesConfiguration(
@@ -1596,6 +1898,12 @@ public static class OdtWriter
             return;
         }
 
+        if (image.IsMissingPayload && !image.Resource.TryGetPixels(out _))
+        {
+            AddMissingPicture(host, image, state, context);
+            return;
+        }
+
         if (!DocumentResourceGate.TryTakeEncodedBytes(
                 image,
                 context.Resources,
@@ -1635,6 +1943,43 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.XLink + "type", "simple"),
                 new XAttribute(OdtNamespaces.XLink + "show", "embed"),
                 new XAttribute(OdtNamespaces.XLink + "actuate", "onLoad")));
+
+        string description = XmlText(image.AltText, context);
+        if (description.Length > 0)
+            frame.Add(new XElement(OdtNamespaces.Svg + "title", description));
+
+        host.Add(frame);
+        state.HasContent = true;
+    }
+
+    /// <summary>
+    /// Writes a picture whose payload the source did not hold - an entry its
+    /// package lacked, a link that was not followed, a format this codec does
+    /// not carry - as the frame it was: its box, holding a picture element that
+    /// names nothing. A reader keeps the box and its place in the line, as it
+    /// did from the source, where leaving the frame out would lose both.
+    /// </summary>
+    private static void AddMissingPicture(XElement host, InlineImage image, ParagraphState state, OdtWriteContext context)
+    {
+        if (!image.TryGetDisplaySize(out double width, out double height))
+        {
+            width = DefaultImagePoints;
+            height = DefaultImagePoints;
+            context.AddDiagnosticOnce(
+                "odt.image.size",
+                "An image carried no display size and was written one inch square.");
+        }
+
+        context.AddDiagnosticOnce(
+            "odt.image.missing-payload",
+            "A picture whose content the source did not hold was written as an empty frame of its size.");
+        var frame = new XElement(
+            OdtNamespaces.Draw + "frame",
+            new XAttribute(OdtNamespaces.Draw + "style-name", context.GetInlineImageStyleName(image)),
+            new XAttribute(OdtNamespaces.Text + "anchor-type", "as-char"),
+            new XAttribute(OdtNamespaces.Svg + "width", OdtUnits.FormatInches(width)),
+            new XAttribute(OdtNamespaces.Svg + "height", OdtUnits.FormatInches(height)),
+            new XElement(OdtNamespaces.Draw + "image"));
 
         string description = XmlText(image.AltText, context);
         if (description.Length > 0)
@@ -1874,6 +2219,9 @@ public static class OdtWriter
 
         foreach ((ListDefinition definition, string name) in context.DefinedListStyles)
             yield return BuildListStyle(name, definition, context);
+
+        foreach (string name in context.ListHeaderStyles)
+            yield return BuildListStyle(name, ListDefinition.PlainBullets, context);
     }
 
     /// <summary>
@@ -1956,6 +2304,20 @@ public static class OdtWriter
         }
 
         return listStyle;
+    }
+
+    /// <summary>
+    /// The document's <c>text:outline-style</c> (ODF 1.3 section 16.34): the
+    /// levels of <paramref name="definition"/> as a list style states them,
+    /// each an outline level style.
+    /// </summary>
+    private static XElement BuildOutlineStyle(ListDefinition definition, OdtWriteContext context)
+    {
+        XElement outline = BuildListStyle("Outline", definition, context);
+        outline.Name = OdtNamespaces.Text + "outline-style";
+        foreach (XElement level in outline.Elements())
+            level.Name = OdtNamespaces.Text + "outline-level-style";
+        return outline;
     }
 
     /// <summary>ODF's <c>text:bullet-char</c> is one character.</summary>
@@ -2429,6 +2791,15 @@ public static class OdtWriter
             part.Descendants(OdtNamespaces.Draw + "frame")
                 .Any(frame => (string?)frame.Attribute(OdtNamespaces.Draw + "style-name") == "fr1"));
         XElement pageProperties = BuildPageLayoutProperties(geometry, background, context);
+
+        // Writer sets endnotes in the Endnote page style, whose page need not be
+        // the body's: a landscape A6 body can carry its endnotes on a page a few
+        // hundredths of an inch shorter. Pointing that master at the body's
+        // layout re-sized every endnote page on a re-save.
+        XElement? endnotePageLayout = noteNumbering.EndnotesStartOnNewPage &&
+            noteNumbering.EndnotePage is { IsUsable: true } endnotePage && endnotePage != geometry
+                ? BuildPageLayoutProperties(endnotePage, null, context)
+                : null;
         XElement? headerStyle = null;
         if (geometry is { IsUsable: true } && runningParts.Any(part =>
             part.Name == OdtNamespaces.Style + "header" || part.Name == OdtNamespaces.Style + "header-left" ||
@@ -2477,6 +2848,7 @@ public static class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
                 BuildPageGradient(background),
                 context.NamedParagraphStyleElements,
+                context.Outline is ListDefinition outline ? BuildOutlineStyle(outline, context) : null,
                 context.PatternDefinitions,
                 BuildNotesConfigurations(noteNumbering, context)),
             new XElement(
@@ -2489,6 +2861,10 @@ public static class OdtWriter
                     OdtNamespaces.Style + "page-layout",
                     new XAttribute(OdtNamespaces.Style + "name", "pm1"),
                     pageProperties, headerStyle, footerStyle),
+                endnotePageLayout is null ? null : new XElement(
+                    OdtNamespaces.Style + "page-layout",
+                    new XAttribute(OdtNamespaces.Style + "name", EndnotePageLayout),
+                    endnotePageLayout),
                 // A header lives in this part, and a style reference only resolves
                 // within the part that carries it. Without these the footer's
                 // paragraphs name styles that exist in content.xml alone, and a
@@ -2510,7 +2886,7 @@ public static class OdtWriter
                 noteNumbering.EndnotesStartOnNewPage ? new XElement(
                     OdtNamespaces.Style + "master-page",
                     new XAttribute(OdtNamespaces.Style + "name", EndnoteMasterPage),
-                    new XAttribute(OdtNamespaces.Style + "page-layout-name", "pm1")) : null));
+                    new XAttribute(OdtNamespaces.Style + "page-layout-name", endnotePageLayout is null ? "pm1" : EndnotePageLayout)) : null));
 
         return new XDocument(new XDeclaration("1.0", "UTF-8", null), root);
     }
@@ -2620,6 +2996,14 @@ public static class OdtWriter
         /// <summary>True while a note's own paragraphs are being written.</summary>
         public bool InNote { get; set; }
 
+        /// <summary>
+        /// The style a note's paragraph at the defaults names, or null outside a
+        /// note. Elsewhere naming no style says "default", but a note's paragraph
+        /// that names none is in Writer's Footnote or Endnote style, 10 pt with
+        /// a hanging indent, so it has to name <c>Standard</c> to stay plain.
+        /// </summary>
+        public string? NoteDefaultStyleName => InNote ? "Standard" : null;
+
         /// <summary>True while a header's or footer's paragraphs are written, into <c>styles.xml</c>.</summary>
         public bool InRunning { get; set; }
 
@@ -2627,6 +3011,12 @@ public static class OdtWriter
         public bool HasSettings { get; set; }
 
         private readonly List<XElement> _regions = [];
+
+        /// <summary>
+        /// The paragraph styles of the paragraphs a deleted break joined, by the
+        /// joined paragraph (see <see cref="RecordJoinedParts"/>).
+        /// </summary>
+        public Dictionary<RichTextParagraph, ParagraphStyle[]> JoinedParts { get; } = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>The <c>text:changed-region</c> of every change written so far.</summary>
         public IReadOnlyList<XElement> Regions => _regions;
@@ -2642,11 +3032,14 @@ public static class OdtWriter
             var info = new XElement(OdtNamespaces.Office + "change-info");
             if (revision.Author is string author)
                 info.Add(new XElement(OdtNamespaces.DublinCore + "creator", XmlText(author, this)));
+            // With the fraction of a second it has, which LibreOffice writes to
+            // the nanosecond: cut to the second, the change read back as made
+            // at another time than the one it was.
             if (revision.Date is DateTimeOffset date)
             {
                 info.Add(new XElement(
                     OdtNamespaces.DublinCore + "date",
-                    date.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)));
+                    date.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture)));
             }
 
             string kind = revision.Kind switch
@@ -3116,7 +3509,7 @@ public static class OdtWriter
 
             properties.Add(new XAttribute(
                 OdtNamespaces.Fo + attribute,
-                OdtUnits.FormatPoints(border.Width) + " " + styleName + " " + OdtUnits.FormatColor(border.Color)));
+                OdtUnits.FormatExactPoints(border.Width) + " " + styleName + " " + OdtUnits.FormatColor(border.Color)));
         }
 
         /// <summary>The <c>style:style</c> elements to declare, in the order they were first needed.</summary>
@@ -3182,7 +3575,13 @@ public static class OdtWriter
             }
             if (inherited.Element(OdtNamespaces.Style + "tab-stops") is not null && properties.Element(OdtNamespaces.Style + "tab-stops") is null)
                 properties.Add(new XElement(OdtNamespaces.Style + "tab-stops"));
-            if (entry.Definition.Paragraph.LineHeightRule != LineHeightRule.Proportional &&
+            // Single spacing is written as no attribute at all, so a paragraph at
+            // single spacing under a named style that states any other line
+            // height has to say 100% or it reads back with the style's.
+            bool inheritsLineHeight = inherited.Attribute(OdtNamespaces.Fo + "line-height") is not null ||
+                inherited.Attribute(OdtNamespaces.Style + "line-height-at-least") is not null ||
+                inherited.Attribute(OdtNamespaces.Style + "line-spacing") is not null;
+            if ((inheritsLineHeight || entry.Definition.Paragraph.LineHeightRule != LineHeightRule.Proportional) &&
                 properties.Attribute(OdtNamespaces.Fo + "line-height") is null &&
                 properties.Attribute(OdtNamespaces.Style + "line-height-at-least") is null &&
                 properties.Attribute(OdtNamespaces.Style + "line-spacing") is null)
@@ -3255,6 +3654,42 @@ public static class OdtWriter
 
         public bool TryGetListLevelIndent(string styleName, int level, out (float? Left, float? First) indent) =>
             _listLevelIndents.TryGetValue((styleName, level), out indent);
+
+        private readonly Dictionary<(int Level, float Left, float? First), string> _listHeaderStyles = [];
+        private readonly List<string> _listHeaderOrder = [];
+
+        /// <summary>The list styles list headers are written in, in the order first used.</summary>
+        public IReadOnlyList<string> ListHeaderStyles => _listHeaderOrder;
+
+        /// <summary>
+        /// Names the list style a list header at <paramref name="level"/> is
+        /// written in, one whose level is placed at <paramref name="left"/>.
+        /// </summary>
+        public string UseListHeaderStyle(int level, float left, float? first)
+        {
+            var key = (level, left, first);
+            if (_listHeaderStyles.TryGetValue(key, out string? name))
+                return name;
+
+            name = "LH" + (_listHeaderOrder.Count + 1).ToString(CultureInfo.InvariantCulture);
+            _listHeaderStyles[key] = name;
+            _listHeaderOrder.Add(name);
+            RecordListLevelIndent(name, level, left, first);
+            return name;
+        }
+
+        /// <summary>The definition written as the document's outline style, if any.</summary>
+        public ListDefinition? Outline { get; set; }
+
+        /// <summary>True for a heading the outline style numbers, which is written outside any list.</summary>
+        public bool IsOutlineHeading(RichTextParagraph paragraph) => IsOutlineHeading(paragraph.Style);
+
+        /// <summary>True for a heading in <paramref name="style"/> that the outline style numbers.</summary>
+        public bool IsOutlineHeading(ParagraphStyle style) =>
+            Outline is not null &&
+            style is { HeadingLevel: int heading, List: ListReference reference } &&
+            ReferenceEquals(reference.Definition, Outline) && reference.Level == heading - 1 &&
+            IndentAgreesWithMargin(style);
 
         /// <summary>The list styles written for list definitions, in the order first used.</summary>
         public IReadOnlyList<(ListDefinition Definition, string Name)> DefinedListStyles => _definedListOrder;

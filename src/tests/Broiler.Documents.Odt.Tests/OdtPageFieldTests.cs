@@ -64,6 +64,24 @@ public sealed class OdtPageFieldTests
         Assert.Equal(new PageField(kind, format, adjust), FieldRun(document.Paragraphs[0]).Style.PageField);
     }
 
+    [Theory]
+    // spellout-numberingtypes.odt and tdf71583.odt: a format a list has, and
+    // the count of the section's pages, used to leave as a decimal page
+    // number, or not at all.
+    [InlineData(PageFieldKind.PageNumber, ListNumberFormat.Ordinal)]
+    [InlineData(PageFieldKind.PageNumber, ListNumberFormat.CardinalText)]
+    [InlineData(PageFieldKind.PageNumber, ListNumberFormat.OrdinalText)]
+    [InlineData(PageFieldKind.SectionPageCount, ListNumberFormat.LowerRoman)]
+    public void Every_Page_Field_Format_Round_Trips(PageFieldKind kind, ListNumberFormat format)
+    {
+        RichTextParagraph paragraph = RichTextParagraph.Plain("page ")
+            .InsertText(5, "1", InlineStyle.Default with { PageField = new PageField(kind, format) });
+
+        RichTextParagraph read = RoundTrip(RichTextDocument.FromParagraphs([paragraph])).Paragraphs[0];
+
+        Assert.Equal(new PageField(kind, format), FieldRun(read).Style.PageField);
+    }
+
     [Fact]
     public void A_Field_Saved_Without_A_Value_Stands_As_The_First_Page()
     {

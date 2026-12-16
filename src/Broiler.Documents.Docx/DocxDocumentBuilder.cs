@@ -487,8 +487,16 @@ internal sealed class DocxDocumentBuilder(
             TextAlignment.Right => available - width,
             _ => 0,
         });
+        // The reserved line is what DOCX states as an exact w:line in twips,
+        // which carries no proportional spacing beside it: the model says the
+        // same, so the paragraph reads back as it was read.
         if (_paragraphStyle.LineHeightRule != LineHeightRule.Exact || _paragraphStyle.LineHeight <= 0)
-            _paragraphStyle = _paragraphStyle with { LineHeightRule = LineHeightRule.Exact, LineHeight = (float)Math.Max(height, _paragraphStyle.LineHeight) };
+            _paragraphStyle = _paragraphStyle with
+            {
+                LineSpacing = 1f,
+                LineHeightRule = LineHeightRule.Exact,
+                LineHeight = (float)(Math.Round(Math.Max(height, _paragraphStyle.LineHeight) * 20) / 20),
+            };
         return offset;
     }
 
@@ -571,7 +579,7 @@ internal sealed class DocxDocumentBuilder(
         InlineStyle mark = _markStyle;
         _paragraphStyle = original with { SpacingAfter = 0, KeepWithNext = false };
         FinishParagraph();
-        StartParagraph(original with
+        StartParagraph(DocxReader.WithDerivedIndentLevel(original with
         {
             PageBreakBefore = breaks && !column,
             ColumnBreakBefore = breaks && column,
@@ -579,7 +587,7 @@ internal sealed class DocxDocumentBuilder(
             FirstLineIndent = keepList ? original.FirstLineIndent : 0,
             ListKind = keepList ? original.ListKind : ListKind.None,
             List = keepList ? original.List : null,
-        }, mark);
+        }), mark);
         AddDiagnosticOnce("docx.pagebreak.fragment",
             "An inline page or column break was preserved as paragraph fragments; the source paragraph structure is approximated.");
     }
@@ -651,7 +659,7 @@ internal sealed class DocxDocumentBuilder(
         ParagraphStyle original = _paragraphStyle;
         InlineStyle mark = _markStyle;
         FinishParagraph();
-        StartParagraph(original with
+        StartParagraph(DocxReader.WithDerivedIndentLevel(original with
         {
             PageBreakBefore = true,
             PageBreakKeepsSpaceAbove = false,
@@ -659,7 +667,7 @@ internal sealed class DocxDocumentBuilder(
             FirstLineIndent = 0,
             ListKind = ListKind.None,
             List = null,
-        }, mark);
+        }), mark);
     }
 
     /// <summary>

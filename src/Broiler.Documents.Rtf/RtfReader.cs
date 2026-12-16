@@ -1713,6 +1713,10 @@ public static class RtfReader
                 case "sa": _state.Para = _state.Para with { SpacingAfter = has ? p / 20f : 0f }; break;
                 case "sbauto": if (!has || p != 0) _state.Para = _state.Para with { SpacingBefore = AutoSpaceBefore() }; break;
                 case "saauto": if (!has || p != 0) _state.Para = _state.Para with { SpacingAfter = AutoSpace }; break;
+                // Keep with the next paragraph, and keep the lines together;
+                // \pard clears both, and the 0 form turns each off.
+                case "keepn": _state.Para = _state.Para with { KeepWithNext = !(has && p == 0) }; break;
+                case "keep": _state.Para = _state.Para with { KeepTogether = !(has && p == 0) }; break;
                 case "htmautsp": _htmlAutoSpacing = true; break;
                 case "contextualspace": _state.ContextualSpace = !has || p != 0; break;
 
@@ -2334,6 +2338,7 @@ public static class RtfReader
                 case "sl": if (has) _currentStyle.LineSpacing = p; break;
                 case "slmult": if (has) _currentStyle.MultipleLineSpacing = p == 1; break;
                 case "pagebb": _currentStyle.PageBreakBefore = !(has && p == 0); break;
+                case "keepn": _currentStyle.KeepWithNext = !(has && p == 0); break;
                 case "tqr": case "tqc": case "tqdec": case "tldot": case "tlhyph": case "tlul": case "tlth":
                 case "tlmdot": case "tleq":
                     ReadTabKind(kw);
@@ -4186,6 +4191,10 @@ public static class RtfReader
 
         private RichTextParagraph BuildParagraph(ParagraphStyle style, InlineStyle mark)
         {
+            // A list item is at indent level one at least, as DOCX and HTML read
+            // one; its left indent is pinned so the level does not move it.
+            if ((style.List is not null || style.ListKind != ListKind.None) && style.IndentLevel < 1)
+                style = style with { LeftIndent = (float)style.LeftIndentIn(), IndentLevel = 1 };
             if (_segments.Count == 0)
                 return RichTextParagraph.Create(string.Empty, InlineStyle.Default, style).WithMarkStyle(mark);
             if (_segments.Count == 1)
