@@ -738,15 +738,20 @@ public static class RtfWriter
             sb.Append($"\\brdrcf{colors.IndexOf(border.Color)}");
     }
 
+    /// <remarks>
+    /// A table that states no column widths ends every cell where its row
+    /// begins, the <c>\cellx0</c> tdf103956.rtf and tdf99498.rtf write, which
+    /// LibreOffice and the reader both take as a row that gives its cells no
+    /// width - as DOCX's empty grid and ODF's unstyled columns do. Boundaries
+    /// 100 points apart came back as a table of 100-point columns.
+    /// </remarks>
     private static int CalculateRightTwips(double[]? prefixWidths, int leftTwips, int columnEnd)
     {
-        if (prefixWidths is not null)
-        {
-            int idx = Math.Clamp(columnEnd, 0, prefixWidths.Length - 1);
-            return leftTwips + (int)Math.Round(prefixWidths[idx] * 20);
-        }
+        if (prefixWidths is null)
+            return leftTwips;
 
-        return leftTwips + (columnEnd * 2000);
+        int idx = Math.Clamp(columnEnd, 0, prefixWidths.Length - 1);
+        return leftTwips + (int)Math.Round(prefixWidths[idx] * 20);
     }
 
     private static void WriteFontTable(StringBuilder sb, ResourceTable<string> fonts)

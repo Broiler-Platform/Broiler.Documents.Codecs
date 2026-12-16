@@ -226,6 +226,23 @@ public sealed class RtfTableTests
     }
 
     [Fact]
+    public void A_Table_Without_Widths_Is_Written_Without_Widths()
+    {
+        DocumentTable read = Assert.Single(
+            Read("{\\rtf1\\intbl A\\cell B\\cell\\row\\pard\\par}").Tables);
+        Assert.Empty(read.ColumnWidths);
+
+        using var stream = new MemoryStream();
+        RtfWriter.Write(Read("{\\rtf1\\intbl A\\cell B\\cell\\row\\pard\\par}"), stream);
+        string rtf = Encoding.ASCII.GetString(stream.ToArray());
+        DocumentTable table = Assert.Single(RtfReader.Read(stream.ToArray()).Document.Tables);
+
+        Assert.Contains("\\cellx0\\", rtf);
+        Assert.Empty(table.ColumnWidths);
+        Assert.Equal(2, Assert.Single(table.Rows).Cells.Count);
+    }
+
+    [Fact]
     public void A_Cell_Mark_In_A_Header_Is_Still_A_Tab()
     {
         // Running content is a list of paragraphs with no tables beside it.

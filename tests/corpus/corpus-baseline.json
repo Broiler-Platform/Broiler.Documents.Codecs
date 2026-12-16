@@ -78,20 +78,6 @@
     {
       "sample": "alignment",
       "source": "csv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "alignment",
-      "source": "csv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -731,20 +717,6 @@
     {
       "sample": "alignment",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "alignment",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -859,20 +831,6 @@
     {
       "sample": "alignment",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "alignment",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -942,20 +900,6 @@
       "sample": "colour",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "colour",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -1537,20 +1481,6 @@
     {
       "sample": "colour",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "colour",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -1629,20 +1559,6 @@
       "sample": "colour",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "colour",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -1757,20 +1673,6 @@
       "diagnostics": [
         "odt.text.control"
       ],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "control-characters",
-      "source": "csv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
@@ -2477,20 +2379,6 @@
     {
       "sample": "control-characters",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "control-characters",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "missing@p0: paragraph only in the left document: \"Bell \u0007 and vertical tab \u000B here.\"",
@@ -2596,20 +2484,6 @@
     {
       "sample": "control-characters",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "control-characters",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -2690,20 +2564,6 @@
       "sample": "csv-table",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 3"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "csv-table",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 3"
       ],
@@ -2871,8 +2731,7 @@
         "inline-style@p5: formatting differs from character 0: font size default vs 11",
         "inline-style@p6: formatting differs from character 0: font size default vs 11",
         "inline-style@p7: formatting differs from character 0: font size default vs 11",
-        "inline-style@p9: formatting differs from character 0: font size default vs 11",
-        "table.cell-layout@p2: column width count 0 vs 2"
+        "inline-style@p9: formatting differs from character 0: font size default vs 11"
       ],
       "diagnostics": [],
       "state": "documented",
@@ -2997,20 +2856,6 @@
       "sample": "emphasis",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "emphasis",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -3597,20 +3442,6 @@
     {
       "sample": "emphasis",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "emphasis",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -3702,20 +3533,6 @@
     {
       "sample": "emphasis",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "emphasis",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default"
@@ -3782,20 +3599,6 @@
       "sample": "empty-paragraphs",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "empty-paragraphs",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -4401,20 +4204,6 @@
     {
       "sample": "empty-paragraphs",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "empty-paragraphs",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -4509,20 +4298,6 @@
       "sample": "empty-paragraphs",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "empty-paragraphs",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -4733,7 +4508,6 @@
       "source": "html",
       "via": "rtf",
       "differences": [
-        "table.cell-layout@p14: column width count 0 vs 2",
         "table.cell-layout@p14: borders differ",
         "table.cell-layout@p15: borders differ",
         "table.cell-layout@p16: borders differ",
@@ -4923,20 +4697,6 @@
       "sample": "image",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "image",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -5667,20 +5427,6 @@
     {
       "sample": "image",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "image",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -5791,20 +5537,6 @@
     {
       "sample": "image",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "image",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default"
@@ -5873,20 +5605,6 @@
       "sample": "indent-spacing",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "indent-spacing",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -6631,20 +6349,6 @@
     {
       "sample": "indent-spacing",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "indent-spacing",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -6751,20 +6455,6 @@
     {
       "sample": "indent-spacing",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "indent-spacing",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -6843,20 +6533,6 @@
     {
       "sample": "links",
       "source": "csv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links",
-      "source": "csv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -7366,20 +7042,6 @@
     {
       "sample": "links",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -7471,20 +7133,6 @@
     {
       "sample": "links",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default"
@@ -7547,20 +7195,6 @@
       "sample": "links-rejected",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-rejected",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -8058,20 +7692,6 @@
     {
       "sample": "links-rejected",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-rejected",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -8150,20 +7770,6 @@
       "sample": "links-rejected",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-rejected",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -8243,20 +7849,6 @@
       "sample": "links-relative",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-relative",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -8805,20 +8397,6 @@
     {
       "sample": "links-relative",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-relative",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -8920,20 +8498,6 @@
     {
       "sample": "links-relative",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "links-relative",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -9008,20 +8572,6 @@
       "sample": "lists",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -9837,20 +9387,6 @@
     {
       "sample": "lists",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -9967,20 +9503,6 @@
     {
       "sample": "lists",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -10058,20 +9580,6 @@
       "sample": "long-flow",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "long-flow",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -10720,20 +10228,6 @@
     {
       "sample": "long-flow",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "long-flow",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -10841,20 +10335,6 @@
       "sample": "long-flow",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "long-flow",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -11071,20 +10551,6 @@
     {
       "sample": "markdown-blocks",
       "source": "markdown",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p18: column width count 0 vs 2"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "RTF preserves the table and supplies column widths where the Markdown source has none.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "markdown-blocks",
-      "source": "markdown",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: bold True vs False",
@@ -11268,20 +10734,6 @@
       "sample": "metacharacters",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "metacharacters",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -11818,20 +11270,6 @@
     {
       "sample": "metacharacters",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "metacharacters",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -11925,20 +11363,6 @@
       "sample": "metacharacters",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "metacharacters",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -12290,8 +11714,7 @@
         "paragraph-style@p1: spacing before 5.669 vs 5.65",
         "paragraph-style@p2: indent level 1 vs 2",
         "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p4: indent level 2 vs 3",
-        "table.cell-layout@p8: column width count 0 vs 2"
+        "paragraph-style@p4: indent level 2 vs 3"
       ],
       "diagnostics": [],
       "state": "suspected-defect",
@@ -12470,20 +11893,6 @@
     {
       "sample": "page-break",
       "source": "csv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "page-break",
-      "source": "csv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -13058,20 +12467,6 @@
     {
       "sample": "page-break",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "page-break",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -13173,20 +12568,6 @@
     {
       "sample": "page-break",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "page-break",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -13255,20 +12636,6 @@
       "sample": "plain",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "plain",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -13792,20 +13159,6 @@
     {
       "sample": "plain",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "plain",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -13894,20 +13247,6 @@
       "sample": "plain",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "plain",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -14144,20 +13483,6 @@
     {
       "sample": "tsv-table",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 3"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "tsv-table",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -14226,20 +13551,6 @@
       "sample": "typography",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "typography",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -14826,20 +14137,6 @@
     {
       "sample": "typography",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "typography",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
@@ -14931,20 +14228,6 @@
     {
       "sample": "typography",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "typography",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default"
@@ -15017,20 +14300,6 @@
       "sample": "unicode",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "unicode",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -15593,20 +14862,6 @@
     {
       "sample": "unicode",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "unicode",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -15723,20 +14978,6 @@
     {
       "sample": "unicode",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "unicode",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -15812,20 +15053,6 @@
       "sample": "whitespace",
       "source": "csv",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "whitespace",
-      "source": "csv",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 1"
       ],
@@ -16464,20 +15691,6 @@
     {
       "sample": "whitespace",
       "source": "tsv",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "whitespace",
-      "source": "tsv",
       "via": "xlsx",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
@@ -16590,20 +15803,6 @@
     {
       "sample": "whitespace",
       "source": "xlsx",
-      "via": "rtf",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "whitespace",
-      "source": "xlsx",
       "via": "tsv",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family \"Calibri\" vs default",
@@ -16696,20 +15895,6 @@
       "sample": "xlsx-package",
       "source": "xlsx",
       "via": "odt",
-      "differences": [
-        "table.cell-layout@p0: column width count 0 vs 2"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "xlsx-package",
-      "source": "xlsx",
-      "via": "rtf",
       "differences": [
         "table.cell-layout@p0: column width count 0 vs 2"
       ],
