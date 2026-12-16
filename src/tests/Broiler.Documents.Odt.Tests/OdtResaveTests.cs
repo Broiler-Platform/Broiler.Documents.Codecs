@@ -156,6 +156,24 @@ public sealed class OdtResaveTests
         Assert.Equal(original.StyleAt(0).FontSize, resaved.StyleAt(0).FontSize);
     }
 
+    [Fact]
+    public void A_Tracked_Change_Keeps_The_Fraction_Of_Its_Second()
+    {
+        // tdf132160.odt: LibreOffice dates a change to the nanosecond, and the
+        // writer cut it to the second.
+        RichTextDocument document = ReadBody(
+            "<text:tracked-changes><text:changed-region xml:id=\"ct1\" text:id=\"ct1\"><text:insertion><office:change-info>" +
+            "<dc:creator>Jean Weber</dc:creator><dc:date>2016-03-04T07:03:18.674457000</dc:date>" +
+            "</office:change-info></text:insertion></text:changed-region></text:tracked-changes>" +
+            "<text:p><text:change-start text:change-id=\"ct1\"/>new<text:change-end text:change-id=\"ct1\"/></text:p>");
+        TextRevision revision = Assert.IsType<TextRevision>(document.Paragraphs[0].StyleAt(0).Revision);
+        Assert.Equal(6744570, revision.Date!.Value.Ticks % TimeSpan.TicksPerSecond);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(revision, resaved.Paragraphs[0].StyleAt(0).Revision);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }

@@ -3014,11 +3014,14 @@ public static class OdtWriter
             var info = new XElement(OdtNamespaces.Office + "change-info");
             if (revision.Author is string author)
                 info.Add(new XElement(OdtNamespaces.DublinCore + "creator", XmlText(author, this)));
+            // With the fraction of a second it has, which LibreOffice writes to
+            // the nanosecond: cut to the second, the change read back as made
+            // at another time than the one it was.
             if (revision.Date is DateTimeOffset date)
             {
                 info.Add(new XElement(
                     OdtNamespaces.DublinCore + "date",
-                    date.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)));
+                    date.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture)));
             }
 
             string kind = revision.Kind switch
