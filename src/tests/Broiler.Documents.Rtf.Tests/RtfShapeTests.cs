@@ -175,11 +175,10 @@ public sealed class RtfShapeTests
     }
 
     [Fact]
-    public void A_Floating_Picture_Is_Written_Into_Its_Paragraph()
+    public void A_Floating_Picture_Is_Written_As_The_Shapes_Blip()
     {
-        // A picture inside a shape is a pib property this reader does not know,
-        // and a shape with neither paint nor text is one it drops - so the
-        // picture would be lost to keep a position that would be lost anyway.
+        // As Word and LibreOffice write one: the picture is the shape's pib
+        // property, so it stays beside the text rather than joining it.
         (InlineImage picture, DocumentWriteOptions writeOptions) =
             Writable(new InlineImage(new byte[] { 0xDE, 0xAD }, "image/png", 72, 72));
         RichTextDocument document = WithShapes(new DocumentShape(
@@ -188,8 +187,9 @@ public sealed class RtfShapeTests
 
         string rtf = Ascii(document, writeOptions);
 
-        Assert.Contains("{\\pict\\pngblip", rtf, StringComparison.Ordinal);
-        Assert.DoesNotContain("shpinst", rtf, StringComparison.Ordinal);
+        Assert.Contains("shpinst", rtf, StringComparison.Ordinal);
+        Assert.Contains("{\\sp{\\sn pib}{\\sv {\\pict\\pngblip", rtf, StringComparison.Ordinal);
+        Assert.Contains("{\\sp{\\sn shapeType}{\\sv 75}}", rtf, StringComparison.Ordinal);
 
         // The box the shape states is the size it draws at, not the image's own.
         Assert.Contains("\\picwgoal800", rtf, StringComparison.Ordinal);
@@ -197,18 +197,24 @@ public sealed class RtfShapeTests
     }
 
     [Fact]
-    public void A_Floating_Picture_Says_Its_Position_Was_Not_Kept()
+    public void A_Floating_Picture_Stays_A_Shape_Through_A_ReSave()
     {
+        byte[] png = Convert.FromHexString(
+            "89504E470D0A1A0A0000000D4948445200000001000000010806000000" +
+            "1F15C4890000000A49444154789C63000100000500010D0A2DB40000000049454E44AE426082");
         (InlineImage picture, DocumentWriteOptions writeOptions) =
-            Writable(new InlineImage(new byte[] { 0xDE, 0xAD }, "image/png", 72, 72));
+            Writable(new InlineImage(png, "image/png", 72, 72));
         RichTextDocument document = WithShapes(new DocumentShape(
-            0, -40, 0, 40, 20,
+            0, 30, 10, 40, 20,
             image: picture));
 
-        using var stream = new MemoryStream();
-        DocumentWriteResult result = RtfWriter.Write(document, stream, writeOptions);
+        RichTextDocument round = RtfReader.Read(RtfWriter.WriteToArray(document, writeOptions), RoundTripReadOptions).Document;
 
-        Assert.Contains(result.Diagnostics, d => d.Code == "rtf.image.anchored");
+        Assert.Equal("body", round.PlainText);
+        DocumentShape shape = Assert.Single(round.Shapes);
+        Assert.NotNull(shape.Image);
+        Assert.Equal(40, shape.Width, 3);
+        Assert.Equal(20, shape.Height, 3);
     }
 
     /// <summary>

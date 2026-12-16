@@ -286,10 +286,12 @@ public static class RtfWriter
                 "A cell-relative line was written from the text column; cell-relative horizontal placement is not retained.");
         if (shape.Fill?.HasExtendedPaint == true)
             AddOnce(diagnostics, reported, "rtf.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
+        string? picture = null;
         if (shape.Image is InlineImage image)
         {
-            WriteFloatingPicture(sb, shape, image, resources, diagnostics, reported);
-            return;
+            picture = FloatingPicture(shape, image, resources, diagnostics, reported);
+            if (picture is null)
+                return;
         }
 
         sb.Append("{\\shp{\\*\\shpinst");
@@ -327,7 +329,9 @@ public static class RtfWriter
         AppendShapeProperty(sb, "dxTextRight", ShapeEmu(shape.TextPadding.Right));
         AppendShapeProperty(sb, "dyTextBottom", ShapeEmu(shape.TextPadding.Bottom));
         AppendShapeProperty(sb, "anchorText", shape.TextVerticalAlignment switch { CellVerticalAlignment.Center => "1", CellVerticalAlignment.Bottom => "2", _ => "0" });
-        AppendShapeProperty(sb, "shapeType", shape.Geometry == ShapeGeometry.Ellipse ? "3" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "20" : "1");
+        AppendShapeProperty(sb, "shapeType", picture is not null ? "75" : shape.Geometry == ShapeGeometry.Ellipse ? "3" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "20" : "1");
+        if (picture is not null)
+            AppendShapeProperty(sb, "pib", picture);
         if (shape.Geometry == ShapeGeometry.LineAscending) AppendShapeProperty(sb, "fFlipV", "1");
 
         if (shape.Fill is ShapeFill fill)
@@ -1203,11 +1207,16 @@ public static class RtfWriter
     }
 
     /// <summary>
-    /// Writes a floating picture at the head of the paragraph it is anchored to,
-    /// in the text rather than beside it.
+    /// The <c>\pict</c> a floating picture's shape carries as its <c>pib</c>
+    /// property, or null when the picture cannot be written.
     /// </summary>
-    private static void WriteFloatingPicture(
-        StringBuilder sb,
+    /// <remarks>
+    /// The picture used to be written into its paragraph's text, which kept it
+    /// but not where it stood: read back, it was an inline picture, one more
+    /// character in a paragraph that had none. As the shape's blip it stays a
+    /// shape, which is how Word and LibreOffice write one.
+    /// </remarks>
+    private static string? FloatingPicture(
         DocumentShape shape,
         InlineImage image,
         DocumentConversionContext resources,
@@ -1227,7 +1236,7 @@ public static class RtfWriter
                 reported,
                 "rtf.image.omitted",
                 "A picture was left out of the RTF output because " + denial + ".");
-            return;
+            return null;
         }
 
         string? blip = PictureControlWord(contentType);
@@ -1238,18 +1247,14 @@ public static class RtfWriter
                 reported,
                 "rtf.image.format",
                 "RTF carries only PNG and JPEG pictures; an image in another format was dropped.");
-            return;
+            return null;
         }
-
-        AddOnce(
-            diagnostics,
-            reported,
-            "rtf.image.anchored",
-            "A floating picture was written into its paragraph; its position beside the text was not kept.");
 
         // The frame's box is the size it draws at, which is what the shape holds
         // rather than the image.
-        WritePicture(sb, image.WithSize(shape.Width, shape.Height), data, blip);
+        var picture = new StringBuilder();
+        WritePicture(picture, image.WithSize(shape.Width, shape.Height), data, blip);
+        return picture.ToString();
     }
 
     private static void WritePicture(
