@@ -1725,6 +1725,12 @@ public static class OdtWriter
             return;
         }
 
+        if (image.IsMissingPayload && !image.Resource.TryGetPixels(out _))
+        {
+            AddMissingPicture(host, image, state, context);
+            return;
+        }
+
         if (!DocumentResourceGate.TryTakeEncodedBytes(
                 image,
                 context.Resources,
@@ -1764,6 +1770,43 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.XLink + "type", "simple"),
                 new XAttribute(OdtNamespaces.XLink + "show", "embed"),
                 new XAttribute(OdtNamespaces.XLink + "actuate", "onLoad")));
+
+        string description = XmlText(image.AltText, context);
+        if (description.Length > 0)
+            frame.Add(new XElement(OdtNamespaces.Svg + "title", description));
+
+        host.Add(frame);
+        state.HasContent = true;
+    }
+
+    /// <summary>
+    /// Writes a picture whose payload the source did not hold - an entry its
+    /// package lacked, a link that was not followed, a format this codec does
+    /// not carry - as the frame it was: its box, holding a picture element that
+    /// names nothing. A reader keeps the box and its place in the line, as it
+    /// did from the source, where leaving the frame out would lose both.
+    /// </summary>
+    private static void AddMissingPicture(XElement host, InlineImage image, ParagraphState state, OdtWriteContext context)
+    {
+        if (!image.TryGetDisplaySize(out double width, out double height))
+        {
+            width = DefaultImagePoints;
+            height = DefaultImagePoints;
+            context.AddDiagnosticOnce(
+                "odt.image.size",
+                "An image carried no display size and was written one inch square.");
+        }
+
+        context.AddDiagnosticOnce(
+            "odt.image.missing-payload",
+            "A picture whose content the source did not hold was written as an empty frame of its size.");
+        var frame = new XElement(
+            OdtNamespaces.Draw + "frame",
+            new XAttribute(OdtNamespaces.Draw + "style-name", context.GetInlineImageStyleName(image)),
+            new XAttribute(OdtNamespaces.Text + "anchor-type", "as-char"),
+            new XAttribute(OdtNamespaces.Svg + "width", OdtUnits.FormatInches(width)),
+            new XAttribute(OdtNamespaces.Svg + "height", OdtUnits.FormatInches(height)),
+            new XElement(OdtNamespaces.Draw + "image"));
 
         string description = XmlText(image.AltText, context);
         if (description.Length > 0)
