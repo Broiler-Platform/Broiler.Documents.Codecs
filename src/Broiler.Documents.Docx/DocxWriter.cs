@@ -514,10 +514,20 @@ public static class DocxWriter
                 continue;
             }
 
+            if (ReferenceEquals(tables, document.Tables) && index + 1 < to && IsColumnBreakLabel(document, index))
+            {
+                index++;
+                continue;
+            }
+
             XElement paragraph = BuildBodyParagraph(document, index, context);
             if (ReferenceEquals(tables, document.Tables) && EndsSection(document, index))
             {
-                if (IsBareEmptyParagraph(document, index))
+                // A reader trims the line breaks ending a section's last
+                // paragraph (tdf#126287), so one that ends in a break leaves the
+                // w:sectPr to an empty paragraph after it, which a reader drops
+                // (tdf129805.docx).
+                if (IsBareEmptyParagraph(document, index) || EndsWithLineBreak(document.Paragraphs[index]))
                 {
                     yield return paragraph;
                     yield return new XElement(
@@ -534,6 +544,34 @@ public static class DocxWriter
             index++;
         }
     }
+
+    /// <summary>
+    /// Whether body paragraph <paramref name="index"/> is the numbered label a
+    /// column break opening the next list paragraph leaves in front of it.
+    /// </summary>
+    /// <remarks>
+    /// A reader splits such a paragraph as LibreOffice does: the label before
+    /// the break stays behind as an empty paragraph of the same list, without
+    /// its space below. The break is written at the head of the paragraph it
+    /// opens, so writing the label as well came back as two of them
+    /// (tdf153964_numberingAfterBreak14.docx). Only a label the split would make
+    /// again exactly is left out.
+    /// </remarks>
+    private static bool IsColumnBreakLabel(RichTextDocument document, int index)
+    {
+        RichTextParagraph label = document.Paragraphs[index];
+        RichTextParagraph next = document.Paragraphs[index + 1];
+        ParagraphStyle style = next.Style;
+        return label.Length == 0 &&
+            style.ColumnBreakBefore && !style.PageBreakBefore && style.ListKind != ListKind.None &&
+            label.Style == style with { ColumnBreakBefore = false, SpacingAfter = 0, KeepWithNext = false } &&
+            DocumentTable.StartingAt(document.Tables, index + 1) is null &&
+            !EndsSection(document, index) &&
+            !document.Shapes.Any(shape => shape.ParagraphIndex == index);
+    }
+
+    private static bool EndsWithLineBreak(RichTextParagraph paragraph) =>
+        paragraph.Length > 0 && paragraph.Text[^1] == (char)0x2028;
 
     private static bool IsBareEmptyParagraph(RichTextDocument document, int index)
     {

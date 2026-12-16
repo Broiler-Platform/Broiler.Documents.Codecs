@@ -124,6 +124,65 @@ public sealed class DocxIssue240DocxLayoutTests
     }
 
     [Fact]
+    public void A_Column_Break_Opening_A_List_Item_Survives_A_Resave()
+    {
+        // tdf153964_numberingAfterBreak14.docx: the label before the break is
+        // read as an empty item of its own. Written back beside the item whose
+        // break makes it, it came back as two.
+        const string numbering =
+            "<w:numbering " + DocxTestPackage.BodyNamespaceDeclarations + ">" +
+            "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>" +
+            "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>";
+        const string item = "<w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:before=\"1200\" w:after=\"160\"/></w:pPr>";
+        byte[] package = DocxTestPackage.FromBody(
+            Paragraph(Break("column") + Text("one"), item) + Paragraph(Text("two"), item) + TwoColumns,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["word/_rels/document.xml.rels"] =
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rN\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>" +
+                    "</Relationships>",
+                ["word/numbering.xml"] = numbering,
+                ["word/settings.xml"] =
+                    "<w:settings " + DocxTestPackage.BodyNamespaceDeclarations + "><w:compat>" +
+                    "<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"14\"/>" +
+                    "</w:compat></w:settings>",
+            });
+        RichTextDocument document = new DocxDocumentCodec().Read(new MemoryStream(package, writable: false)).Document;
+        Assert.Equal(["", "one", "two"], document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.True(document.Paragraphs[1].Style.ColumnBreakBefore);
+
+        RichTextDocument resaved = Resave(document);
+
+        Assert.Equal(document.Paragraphs.Select(paragraph => paragraph.Text), resaved.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.Equal(
+            document.Paragraphs.Select(paragraph => paragraph.Style.ColumnBreakBefore),
+            resaved.Paragraphs.Select(paragraph => paragraph.Style.ColumnBreakBefore));
+    }
+
+    [Fact]
+    public void A_Line_Break_Ending_A_Section_Survives_A_Resave()
+    {
+        // tdf129805.docx: the line break ends a paragraph whose section the
+        // empty paragraph after it closes. That paragraph is dropped, and the
+        // section mark written into the one before trimmed its break off.
+        const string section = "<w:pPr><w:sectPr><w:type w:val=\"continuous\"/></w:sectPr></w:pPr>";
+        RichTextDocument document = Read(
+            Paragraph(Text("one") + "<w:r><w:br/></w:r>", "") + Paragraph("", section) + Paragraph(Text("two"), "")).Document;
+        Assert.Equal(["one" + (char)0x2028, "two"], document.Paragraphs.Select(paragraph => paragraph.Text));
+
+        RichTextDocument resaved = Resave(document);
+
+        Assert.Equal(document.Paragraphs.Select(paragraph => paragraph.Text), resaved.Paragraphs.Select(paragraph => paragraph.Text));
+    }
+
+    private static RichTextDocument Resave(RichTextDocument document)
+    {
+        using var stream = new MemoryStream(DocxDocumentCodec.WriteToArray(document), writable: false);
+        return new DocxDocumentCodec().Read(stream).Document;
+    }
+
+    [Fact]
     public void Body_Paragraph_Borders_Are_Read_And_Laid_Out()
     {
         DocumentReadResult result = Read(Paragraph(Text("boxed"),
