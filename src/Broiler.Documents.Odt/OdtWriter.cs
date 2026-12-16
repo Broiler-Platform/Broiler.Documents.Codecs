@@ -3520,7 +3520,13 @@ public static class OdtWriter
             }
             if (inherited.Element(OdtNamespaces.Style + "tab-stops") is not null && properties.Element(OdtNamespaces.Style + "tab-stops") is null)
                 properties.Add(new XElement(OdtNamespaces.Style + "tab-stops"));
-            if (entry.Definition.Paragraph.LineHeightRule != LineHeightRule.Proportional &&
+            // Single spacing is written as no attribute at all, so a paragraph at
+            // single spacing under a named style that states any other line
+            // height has to say 100% or it reads back with the style's.
+            bool inheritsLineHeight = inherited.Attribute(OdtNamespaces.Fo + "line-height") is not null ||
+                inherited.Attribute(OdtNamespaces.Style + "line-height-at-least") is not null ||
+                inherited.Attribute(OdtNamespaces.Style + "line-spacing") is not null;
+            if ((inheritsLineHeight || entry.Definition.Paragraph.LineHeightRule != LineHeightRule.Proportional) &&
                 properties.Attribute(OdtNamespaces.Fo + "line-height") is null &&
                 properties.Attribute(OdtNamespaces.Style + "line-height-at-least") is null &&
                 properties.Attribute(OdtNamespaces.Style + "line-spacing") is null)
