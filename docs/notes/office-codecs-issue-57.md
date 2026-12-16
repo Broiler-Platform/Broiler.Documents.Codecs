@@ -22,7 +22,9 @@ rounds left them:
 So this round looked at the three ranked samples that no earlier note
 covered. It then went back over the earlier verdicts of the other ranked
 samples for one left open without a policy reason, and fixed
-`tdf119800.docx` (rank 30; below).
+`tdf119800.docx` (rank 30; below). Rank 7, `tdf136929_framesOfParagraph.odt`,
+passed after issue 214 and failed again here, so it was checked as a
+possible regression; it was a page-style bug in the ODT reader (below).
 
 | Rank | Sample | Cause | Outcome |
 | --- | --- | --- | --- |
@@ -30,6 +32,39 @@ samples for one left open without a policy reason, and fixed
 | 9 | `ooxmlexport/data/tdf119809.docx` | An ActiveX combo box (`w:object` > `w:control`, class `{8BD21D30-…}`) with a WMF preview. broilerdoc draws the preview. LibreOffice never draws an ActiveX control's preview; it imports the control as a form control and draws that. For a combo box, its PDF draws a 0.2 pt black frame and then a white fill over the whole box, so the page rasterises blank. 24.2 and 26.8 write the same content stream. `activex_textbox.docx` passes because LibreOffice's text box looks like its preview. | **Not fixed.** Matching it means drawing each control class as LibreOffice does instead of the preview. Only one corpus sample has a combo box. |
 | 15 | `ooxmlexport/data/tdf90789.docx` | A paragraph with `w:framePr` holds a VML text box filled `#0094d3`. broilerdoc draws the blue box on page 2. LibreOffice 24.2 and 26.8 both draw nothing there. 26.8's FODT export still has the shape, as a page-relative `draw:custom-shape` with `style:run-through="background"`, beside the frame the paragraph became. | **Not fixed.** Why Writer does not draw a shape it keeps in its model was not traced. Without the rule, a fix would only fit this sample. |
 | 30 | `ooxmlexport/data/tdf119800.docx` | A text box holding a table, anchored in an empty paragraph whose mark is hidden (`w:pPr/w:rPr/w:vanish`). Writer hides the paragraph and every object anchored in it. broilerdoc collapsed the paragraph only when nothing was anchored in it, so it drew the table and wrapped "Para3" beside it. `office-issue-249-docx-pixel.md` had left it "Not fixed". | **Fixed in Broiler.Documents** (below). |
+| 7 | `ooxmlexport/data/tdf136929_framesOfParagraph.odt` (and `tdf145998_unnecessaryPageStyles.odt`, unranked) | The closing empty paragraph names the "First Page" master page again, after the document opened on it. LibreOffice starts that page as a first page, which has no footer, so page 5 is blank. broilerdoc drew the "Standard" footer that follows a first page. | **Fixed in the ODT reader** (below). |
+
+## tdf136929: a second start on the same master page
+
+`tdf136929_framesOfParagraph.odt` opens on "First Page", which has no
+footer and is followed by "Standard", which has one. Its last paragraph,
+empty, names "First Page" again (`style:master-page-name` on `P7`).
+LibreOffice 24.2 starts a new page there as a first page, so its page 5 is
+blank. broilerdoc drew page 5 with "Setting up LibreOffice | 5", the
+Standard footer, and the page compared blank against inked.
+
+The model was right: the reader opened a section at the last paragraph,
+and its page-style sequence starts with First Page. The layout reads two
+sections holding the *same* `PageStyleSequence` instance as one run of
+pages, the text sections under one master page, and advances the sequence
+across the break instead of restarting it (`DocumentLayout.ContinuesPageStyles`).
+The reader cached one sequence per master page and handed the same instance
+to every paragraph that named it. So the second First Page start continued
+the first one's sequence and took its second page style, Standard.
+
+The fix is in `OdtReader` (`SequenceFor`): each master-page start gets a
+sequence of its own, and the cache only saves building the chain again.
+Text sections inside one start still share that start's sequence, so they
+still continue it. `tdf145998_unnecessaryPageStyles.odt` has the same shape
+(two paragraphs name First Page, three name Standard) and passes too.
+
+Verification: `OdtMasterPageRestartLayoutTests` lays out a First / Standard /
+First document and expects footers "", "footer", "". It fails without the
+change. The office runner, before and after, on all 228 corpus ODT/FODT
+samples whose content names a master page: of 682 checks only the two pixel
+checks changed, `tdf136929_framesOfParagraph` from 0% to a pass and
+`tdf145998_unnecessaryPageStyles` from 67.63% to a pass. The ODT tests
+(903) and CLI tests (445) pass.
 
 ## tdf119800: objects anchored in a wholly hidden paragraph
 
