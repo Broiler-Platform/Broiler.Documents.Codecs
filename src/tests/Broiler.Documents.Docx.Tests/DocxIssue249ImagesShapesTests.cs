@@ -104,6 +104,27 @@ public sealed class DocxIssue249ImagesShapesTests
     }
 
     [Fact]
+    public void A_Stars_Outline_Survives_A_DOCX_Re_Save()
+    {
+        // tdf159158_zOrder_*.docx: the writer stated every drawn shape as a
+        // rectangle, so the re-saved stars were drawn as their boxes.
+        DocumentShape star = PresetShape("star5");
+        RichTextDocument document = RichTextDocument.FromParagraphs([RichTextParagraph.Plain("x")]).WithShapes([star]);
+
+        using var stream = new MemoryStream(DocxWriter.WriteToArray(document), writable: false);
+        DocumentShape back = Assert.Single(new DocxDocumentCodec().Read(stream).Document.Shapes);
+
+        IReadOnlyList<(double X, double Y)> expected = Assert.Single(star.OutlinePaths!);
+        IReadOnlyList<(double X, double Y)> actual = Assert.Single(back.OutlinePaths!);
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].X, actual[i].X, 4);
+            Assert.Equal(expected[i].Y, actual[i].Y, 4);
+        }
+    }
+
+    [Fact]
     public void A_Triangle_Takes_Its_Apex_From_Its_Adjust_Value_And_Flips()
     {
         IReadOnlyList<(double X, double Y)> apexLeft = Assert.Single(PresetShape("triangle",

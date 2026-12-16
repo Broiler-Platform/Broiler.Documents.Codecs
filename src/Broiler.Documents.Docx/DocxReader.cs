@@ -2463,7 +2463,8 @@ internal static class DocxReader
             GroupNumber = context.GroupNumber,
             TextFlow = ReadShapeTextFlow(wsp.Element(DocxNamespaces.WordShape + "bodyPr")),
             OutlinePaths = image is null && geometry == ShapeGeometry.Rectangle
-                ? DocxPresetGeometry.Outline(preset, spPr?.Element(DocxNamespaces.Drawing + "prstGeom"), width, height, transform)
+                ? DocxPresetGeometry.Outline(preset, spPr?.Element(DocxNamespaces.Drawing + "prstGeom"), width, height, transform) ??
+                    DocxPresetGeometry.CustomOutline(spPr?.Element(DocxNamespaces.Drawing + "custGeom"), width, height, transform)
                 : null,
             WrapMargins = Wrap == ShapeWrap.None ? null : Margins,
             BoundedByPage = !context.Builder.InTableCell,

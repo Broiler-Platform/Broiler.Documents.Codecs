@@ -143,4 +143,95 @@ internal static class DocxPresetGeometry
 
         return values;
     }
+
+    /// <summary>The path space the writer states an outline's corners in.</summary>
+    private const long PathSpace = 100000;
+
+    /// <summary>
+    /// A shape's <c>a:custGeom</c> as closed polygons, corners as fractions of
+    /// the box, or null where its paths are anything but straight lines between
+    /// numbered points, or the shape is turned other than by a half turn.
+    /// </summary>
+    /// <remarks>
+    /// This is how the writer states <see cref="Model.DocumentShape.OutlinePaths"/>:
+    /// a star read from its preset was written as its rectangle, so a re-saved
+    /// document drew boxes where its stars had been.
+    /// </remarks>
+    public static IReadOnlyList<IReadOnlyList<(double X, double Y)>>? CustomOutline(
+        XElement? customGeometry, double width, double height, XElement? transform)
+    {
+        XElement? pathList = customGeometry?.Element(DocxNamespaces.Drawing + "pathLst");
+        if (pathList is null || !(width > 0) || !(height > 0))
+            return null;
+
+        bool flipH = (string?)transform?.Attribute("flipH") is "1" or "true";
+        bool flipV = (string?)transform?.Attribute("flipV") is "1" or "true";
+        long rotation = long.TryParse((string?)transform?.Attribute("rot"), NumberStyles.Integer, CultureInfo.InvariantCulture,
+            out long turn) ? ((turn % 21600000) + 21600000) % 21600000 : 0;
+        if (rotation == 10800000)
+            (flipH, flipV) = (!flipH, !flipV);
+        else if (rotation != 0)
+            return null;
+
+        var polygons = new List<IReadOnlyList<(double X, double Y)>>();
+        foreach (XElement path in pathList.Elements(DocxNamespaces.Drawing + "path"))
+        {
+            double w = Size(path.Attribute("w"), width * 12700), h = Size(path.Attribute("h"), height * 12700);
+            if (!(w > 0) || !(h > 0))
+                return null;
+
+            List<(double X, double Y)>? polygon = null;
+            foreach (XElement command in path.Elements())
+            {
+                string name = command.Name.LocalName;
+                if (name == "close")
+                    continue;
+                if (name is not ("moveTo" or "lnTo") || command.Element(DocxNamespaces.Drawing + "pt") is not XElement point ||
+                    !double.TryParse((string?)point.Attribute("x"), NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
+                    !double.TryParse((string?)point.Attribute("y"), NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+                    return null;
+                if (name == "moveTo" || polygon is null)
+                {
+                    polygon = [];
+                    polygons.Add(polygon);
+                }
+                polygon.Add((flipH ? 1 - x / w : x / w, flipV ? 1 - y / h : y / h));
+            }
+        }
+
+        polygons.RemoveAll(polygon => polygon.Count < 3);
+        return polygons.Count == 0 ? null : polygons;
+
+        static double Size(XAttribute? attribute, double fallback) =>
+            attribute is null ? fallback :
+            double.TryParse((string?)attribute, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : double.NaN;
+    }
+
+    /// <summary>Closed polygons, corners as fractions of the box, as an <c>a:custGeom</c>.</summary>
+    public static XElement CustomGeometry(IReadOnlyList<IReadOnlyList<(double X, double Y)>> polygons)
+    {
+        XNamespace a = DocxNamespaces.Drawing;
+        var path = new XElement(a + "path",
+            new XAttribute("w", PathSpace.ToString(CultureInfo.InvariantCulture)),
+            new XAttribute("h", PathSpace.ToString(CultureInfo.InvariantCulture)));
+        foreach (IReadOnlyList<(double X, double Y)> polygon in polygons)
+        {
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                path.Add(new XElement(a + (i == 0 ? "moveTo" : "lnTo"), new XElement(a + "pt",
+                    new XAttribute("x", Coordinate(polygon[i].X)),
+                    new XAttribute("y", Coordinate(polygon[i].Y)))));
+            }
+            if (polygon.Count > 0)
+                path.Add(new XElement(a + "close"));
+        }
+
+        return new XElement(a + "custGeom",
+            new XElement(a + "avLst"), new XElement(a + "gdLst"), new XElement(a + "ahLst"), new XElement(a + "cxnLst"),
+            new XElement(a + "rect", new XAttribute("l", "0"), new XAttribute("t", "0"), new XAttribute("r", "r"), new XAttribute("b", "b")),
+            new XElement(a + "pathLst", path));
+
+        static string Coordinate(double fraction) =>
+            ((long)Math.Round((double.IsFinite(fraction) ? fraction : 0) * PathSpace)).ToString(CultureInfo.InvariantCulture);
+    }
 }

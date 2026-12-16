@@ -2030,10 +2030,12 @@ public static class DocxWriter
                     DocxNamespaces.Drawing + "ext",
                     new XAttribute("cx", PointsToEmu(shape.Width)),
                     new XAttribute("cy", PointsToEmu(shape.Height)))),
-            new XElement(
-                DocxNamespaces.Drawing + "prstGeom",
-                new XAttribute("prst", shape.Geometry == ShapeGeometry.Ellipse ? "ellipse" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "line" : "rect"),
-                new XElement(DocxNamespaces.Drawing + "avLst")));
+            shape.OutlinePaths is { Count: > 0 } outlinePaths
+                ? DocxPresetGeometry.CustomGeometry(outlinePaths)
+                : new XElement(
+                    DocxNamespaces.Drawing + "prstGeom",
+                    new XAttribute("prst", shape.Geometry == ShapeGeometry.Ellipse ? "ellipse" : shape.Geometry is ShapeGeometry.Line or ShapeGeometry.LineAscending ? "line" : "rect"),
+                    new XElement(DocxNamespaces.Drawing + "avLst")));
 
         if (shape.Fill is ShapeFill fill)
             properties.Add(BuildShapeFill(fill, context));
