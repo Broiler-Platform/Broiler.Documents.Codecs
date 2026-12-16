@@ -968,9 +968,21 @@ public static class OdtWriter
         }
 
         // A cell that holds nothing is written with an empty paragraph, which is
-        // what every producer writes and what keeps the row's height.
+        // what every producer writes and what keeps the row's height. A cell
+        // the model gives no paragraph at all is one whose paragraphs a field
+        // hid, which take no line box in Writer: it is written with a hidden
+        // paragraph, or it would read back with an empty one the source never
+        // showed and its row would no longer fit in the height it states
+        // (table-0-height-rows.fodt).
         if (empty)
-            element.Add(new XElement(OdtNamespaces.Text + "p"));
+        {
+            element.Add(cell.ParagraphCount == 0 && cell.Tables.Count == 0
+                ? new XElement(OdtNamespaces.Text + "p",
+                    new XElement(OdtNamespaces.Text + "hidden-paragraph",
+                        new XAttribute(OdtNamespaces.Text + "condition", "ooow:TRUE"),
+                        new XAttribute(OdtNamespaces.Text + "is-hidden", "true")))
+                : new XElement(OdtNamespaces.Text + "p"));
+        }
 
         return element;
     }

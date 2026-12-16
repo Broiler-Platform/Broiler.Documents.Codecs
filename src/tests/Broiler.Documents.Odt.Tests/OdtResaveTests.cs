@@ -81,6 +81,26 @@ public sealed class OdtResaveTests
         Assert.Equal(["first", "inside", "after"], resaved.Paragraphs.Select(paragraph => paragraph.Text));
     }
 
+    [Fact]
+    public void A_Cell_Whose_Paragraphs_Are_Hidden_Stays_Without_One()
+    {
+        // table-0-height-rows.fodt: a field hides every paragraph of a cell,
+        // which takes no line box. Written back as an empty paragraph, the
+        // cell gained one.
+        RichTextDocument document = ReadBody(
+            "<table:table table:name=\"T\"><table:table-column table:number-columns-repeated=\"2\"/>" +
+            "<table:table-row>" +
+            "<table:table-cell><text:p><text:hidden-paragraph text:condition=\"ooow:TRUE\" text:is-hidden=\"true\"/></text:p></table:table-cell>" +
+            "<table:table-cell><text:p>shown</text:p></table:table-cell>" +
+            "</table:table-row></table:table>");
+        Assert.Equal(0, document.Tables[0].Rows[0].Cells[0].ParagraphCount);
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(0, resaved.Tables[0].Rows[0].Cells[0].ParagraphCount);
+        Assert.Equal(document.ParagraphCount, resaved.ParagraphCount);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }
