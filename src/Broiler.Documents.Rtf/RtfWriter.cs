@@ -948,8 +948,17 @@ public static class RtfWriter
                     continue;
                 }
 
+                // The citation's character style wraps the note, which takes
+                // the citation's formatting from the group it stands in.
+                int noteStyleId = CanWriteCharacterStyle(style.CharacterStyle) ? lists.CharacterStyle(style.CharacterStyle!) : 0;
                 for (int i = 0; i < text.Length; i++)
+                {
+                    if (noteStyleId != 0)
+                        sb.Append("{\\cs").Append(noteStyleId).Append(' ');
                     WriteNote(sb, note, style, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                    if (noteStyleId != 0)
+                        sb.Append('}');
+                }
                 continue;
             }
 
@@ -1008,7 +1017,20 @@ public static class RtfWriter
     {
         string label = note.CustomMark is string mark ? EscapedText(mark) : "\\chftn";
         string format = FormatControlWords(style with { Note = null }, fonts, colors);
-        sb.Append('{').Append(format).Append("\\super ").Append(label).Append('}');
+
+        // The note's group goes inside one carrying the citation's formatting,
+        // as LibreOffice writes it: a reader takes the citation's formatting
+        // from the group the note stands in, and with the note beside the label
+        // the citation came back unraised and uncoloured. A raised citation's
+        // label is drawn in that formatting; any other is raised on its own.
+        bool raisedCitation = note.CustomMark is null && style.Shift is { } shift &&
+            (shift.Position == BaselinePosition.AutoSuperscript ||
+             shift.Position == BaselinePosition.Offset && shift.Offset > 0);
+        sb.Append('{').Append(format);
+        if (raisedCitation)
+            sb.Append(' ').Append(label);
+        else
+            sb.Append("{\\super ").Append(label).Append('}');
         sb.Append("{\\footnote");
         if (note.Kind == NoteKind.Endnote)
             sb.Append("\\ftnalt");
@@ -1028,7 +1050,7 @@ public static class RtfWriter
             WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported, inNote: true);
         }
 
-        sb.Append('}');
+        sb.Append("}}");
     }
 
     private static string EscapedText(string text)
