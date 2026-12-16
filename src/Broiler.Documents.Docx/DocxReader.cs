@@ -1863,7 +1863,7 @@ internal static class DocxReader
         return (lines, style with
         {
             FontFamily = string.IsNullOrEmpty(family) ? style.FontFamily : family,
-            FontSize = (float)Math.Clamp(size, 1, 400),
+            FontSize = WholeHalfPoints(Math.Clamp(size, 1, 400)),
             Bold = textStyle.GetValueOrDefault("font-weight")?.Trim() is "bold" or "700" or "800" or "900" || style.Bold,
             Italic = textStyle.GetValueOrDefault("font-style")?.Trim() == "italic" || style.Italic,
         });
@@ -2752,7 +2752,7 @@ internal static class DocxReader
             // has to keep every line on one line: no glyph is wider than an em
             // and a tenth.
             float unwrapped = wordArtText
-                ? (float)Math.Max(1, width / (wordArt.Lines.Max(line => line.Length) * 1.1))
+                ? WholeHalfPoints(Math.Max(1, width / (wordArt.Lines.Max(line => line.Length) * 1.1)))
                 : wordArt.Style.FontSize ?? 12;
             InlineStyle glyphs = wordArt.Style with
             {
@@ -4180,6 +4180,12 @@ internal static class DocxReader
                 : style.FontFamily,
         };
     }
+
+    /// <summary>
+    /// A size fitted to a box, rounded down to the half points <c>w:sz</c>
+    /// states sizes in: still fits, and reads back the same once saved.
+    /// </summary>
+    private static float WholeHalfPoints(double points) => (float)(Math.Floor(points * 2) / 2);
 
     private const float StatedDefaultsFontSize = 10f;
     private const float UnstatedDefaultsFontSize = 11f;
