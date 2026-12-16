@@ -568,8 +568,11 @@ public sealed class DocxImageTests
     }
 
     [Fact]
-    public void Missing_Payload_Picture_Omitted_When_Written_To_Docx()
+    public void Missing_Payload_Picture_Is_Written_As_An_Empty_Frame_Of_Its_Size()
     {
+        // tdf123163-1.docx, linked-picture.docx: a picture whose payload was
+        // missing was left out, and its character with it, so the re-saved
+        // document read back with different text.
         InlineImage placeholder = InlineImage.CreateMissingPayload(100, 50, "Placeholder");
         RichTextDocument document = RichTextDocument.FromParagraphs(
         [
@@ -579,9 +582,17 @@ public sealed class DocxImageTests
         using var output = new MemoryStream();
         DocumentWriteResult result = new DocxDocumentCodec().Write(document, output);
 
-        Assert.Contains(result.Diagnostics, d => d.Code == "docx.image.omitted");
-        using var archive = new ZipArchive(new MemoryStream(output.ToArray()), ZipArchiveMode.Read);
-        Assert.DoesNotContain(archive.Entries, e => e.FullName.StartsWith("word/media/", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "docx.image.omitted");
+        Assert.Contains(result.Diagnostics, d => d.Code == "docx.image.missing-payload");
+        using (var archive = new ZipArchive(new MemoryStream(output.ToArray()), ZipArchiveMode.Read))
+            Assert.DoesNotContain(archive.Entries, e => e.FullName.StartsWith("word/media/", StringComparison.OrdinalIgnoreCase));
+
+        RichTextParagraph back = Assert.Single(new DocxDocumentCodec().Read(new MemoryStream(output.ToArray())).Document.Paragraphs);
+        Assert.Equal(InlineImage.PlaceholderText, back.Text);
+        InlineImage image = Assert.IsType<InlineImage>(back.Runs[0].Style.Image);
+        Assert.True(image.IsMissingPayload);
+        Assert.Equal(100, image.Width!.Value, 2);
+        Assert.Equal(50, image.Height!.Value, 2);
     }
 
     [Fact]

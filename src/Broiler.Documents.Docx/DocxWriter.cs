@@ -1760,10 +1760,16 @@ public static class DocxWriter
                 out string? contentType,
                 out string? denial))
         {
-            context.AddDiagnosticOnce(
-                "docx.image.omitted",
-                "An image was left out of the DOCX output because " + denial + ".");
-            return;
+            if (!image.IsMissingPayload)
+            {
+                context.AddDiagnosticOnce(
+                    "docx.image.omitted",
+                    "An image was left out of the DOCX output because " + denial + ".");
+                return;
+            }
+            data = default;
+            contentType = null;
+            AddMissingPayloadDiagnostic(image, context);
         }
 
         // A size that resolves from the resource's own pixels beats the square
@@ -1810,15 +1816,32 @@ public static class DocxWriter
     /// so a picture writes the same whether it sits in the text or floats beside
     /// it — only the wrapper differs.
     /// </summary>
+    /// <summary>
+    /// A picture whose payload the source could not supply is still written,
+    /// as a frame of its size with a blip that names no image, which is how
+    /// DOCX says a picture is missing; leaving it out dropped its character and
+    /// the space it held.
+    /// </summary>
+    private static void AddMissingPayloadDiagnostic(InlineImage image, DocxWriteContext context)
+    {
+        context.AddDiagnosticOnce(
+            "docx.image.missing-payload",
+            "A picture whose payload was missing was written as an empty frame of its size.");
+        if (!image.MarksMissingPayload)
+            context.AddDiagnosticOnce(
+                "docx.image.missing-payload-mark",
+                "A missing picture that drew no mark is marked as missing in DOCX.");
+    }
+
     private static (XElement Graphic, XElement FrameProperties) BuildPicture(
         InlineImage image,
         ReadOnlyMemory<byte> data,
-        string contentType,
+        string? contentType,
         long widthEmus,
         long heightEmus,
         DocxWriteContext context)
     {
-        DocxImagePart part = context.GetImagePart(image, data, contentType);
+        DocxImagePart? part = contentType is null ? null : context.GetImagePart(image, data, contentType);
         string drawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
         string name = "Picture " + drawingId;
         var pictureProperties = new XElement(
@@ -1853,7 +1876,7 @@ public static class DocxWriter
                         DocxNamespaces.Picture + "blipFill",
                         new XElement(
                             DocxNamespaces.Drawing + "blip",
-                            new XAttribute(DocxNamespaces.Relationships + "embed", part.RelationshipId)),
+                            part is null ? null : new XAttribute(DocxNamespaces.Relationships + "embed", part.RelationshipId)),
                         BuildSourceRect(image.Presentation),
                         new XElement(
                             DocxNamespaces.Drawing + "stretch",
@@ -1972,10 +1995,16 @@ public static class DocxWriter
                     out string? contentType,
                     out string? denial))
             {
-                context.AddDiagnosticOnce(
-                    "docx.image.omitted",
-                    "A floating picture was left out of the DOCX output because " + denial + ".");
-                return null;
+                if (!image.IsMissingPayload)
+                {
+                    context.AddDiagnosticOnce(
+                        "docx.image.omitted",
+                        "A floating picture was left out of the DOCX output because " + denial + ".");
+                    return null;
+                }
+                data = default;
+                contentType = null;
+                AddMissingPayloadDiagnostic(image, context);
             }
 
             (XElement pictureGraphic, XElement pictureFrame) = BuildPicture(
