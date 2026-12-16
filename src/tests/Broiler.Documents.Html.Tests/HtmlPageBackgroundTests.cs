@@ -1,4 +1,5 @@
 using System.Text;
+using Broiler.Documents.Resources;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Html.Tests;
@@ -14,6 +15,16 @@ namespace Broiler.Documents.Html.Tests;
 public sealed class HtmlPageBackgroundTests
 {
     private static readonly BColor Red = BColor.FromArgb(255, 0, 0);
+
+    /// <summary>A one-pixel PNG.</summary>
+    private static readonly byte[] Png =
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
 
     [Theory]
     [InlineData("<body bgcolor=\"#ff0000\">")]
@@ -55,18 +66,11 @@ public sealed class HtmlPageBackgroundTests
         // PageAndParagraphFilled.html: LibreOffice tiles a body's background
         // picture over the whole page from its top-left corner, at the
         // picture's own size in CSS pixels.
-        byte[] png =
-        [
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
-            0x42, 0x60, 0x82,
-        ];
-        string uri = "data:image/png;base64," + Convert.ToBase64String(png);
+
+        string uri = "data:image/png;base64," + Convert.ToBase64String(Png);
 
         string html = "<html>" + string.Format(body, uri) + "<p>text</p></body></html>";
-        RichTextDocument document = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length)));
+        RichTextDocument document = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: Png.Length)));
 
         ImageFill picture = Assert.IsType<ImageFill>(document.PageBackground?.Image);
         Assert.Equal(ImageFillRepeat.Tile, picture.Repeat);
@@ -74,16 +78,19 @@ public sealed class HtmlPageBackgroundTests
         Assert.Equal(0.75, picture.Height);
         Assert.Equal(0, picture.AlignX);
         Assert.Equal(0, picture.AlignY);
-        Assert.Equal(png, picture.Picture.Data.ToArray());
+        Assert.Equal(Png, picture.Picture.Data.ToArray());
 
-        RichTextDocument below = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: png.Length - 1)));
+        RichTextDocument below = Read(html, new DocumentReadOptions(new DocumentLimits(maxBinBytes: Png.Length - 1)));
         Assert.Null(below.PageBackground?.Image);
     }
 
-    [Fact]
-    public void The_Page_Colour_Does_Not_Highlight_The_Text()
+    [Theory]
+    [InlineData("<body bgcolor=\"#ff0000\">")]
+    [InlineData("<body style=\"background-color: #ff0000\">")]
+    [InlineData("<body><table><tr><td style=\"background-color: #ff0000\">")]
+    public void The_Page_Colour_Does_Not_Highlight_The_Text(string body)
     {
-        RichTextDocument document = Read("<html><body bgcolor=\"#ff0000\"><p>text</p></body></html>");
+        RichTextDocument document = Read("<html>" + body + "<p>text</p></body></html>");
 
         Assert.All(document.Paragraphs[0].Runs, run => Assert.True(run.Style.Background.IsEmpty));
     }
@@ -102,6 +109,30 @@ public sealed class HtmlPageBackgroundTests
         RichTextDocument source = RichTextDocument.FromPlainText("text").WithPageBackground(ShapeFill.Solid(Red));
 
         Assert.Equal(ShapeFill.Solid(Red), Read(Write(source)).PageBackground);
+    }
+
+    [Theory]
+    [InlineData("repeat", ImageFillRepeat.Tile)]
+    [InlineData("no-repeat", ImageFillRepeat.Single)]
+    public void A_Background_Picture_Is_Written_On_The_Body_And_Read_Back(string repeat, ImageFillRepeat expected)
+    {
+        // PageAndParagraphFilled.html: the picture used to leave as a black
+        // page colour, which the body's text came back highlighted in.
+        string uri = "data:image/png;base64," + Convert.ToBase64String(Png);
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(
+            "<html><body style=\"background: url('" + uri + "') " + repeat + "\"><p>text</p></body></html>"));
+        var options = new DocumentReadOptions(new DocumentLimits(maxBinBytes: Png.Length), resourcePolicy: DocumentResourcePolicy.AllowOwnDocuments);
+        DocumentReadResult read = new HtmlDocumentCodec().Read(input, options);
+        RichTextDocument source = read.Document;
+        using var output = new MemoryStream();
+        new HtmlDocumentCodec().Write(source, output, new DocumentWriteOptions(resources: read.Resources));
+
+        RichTextDocument resaved = Read(Encoding.UTF8.GetString(output.ToArray()), options);
+
+        ImageFill picture = Assert.IsType<ImageFill>(resaved.PageBackground?.Image);
+        Assert.Equal(expected, picture.Repeat);
+        Assert.Equal(source.PageBackground!.Image!.Picture.Data.ToArray(), picture.Picture.Data.ToArray());
+        Assert.All(resaved.Paragraphs[0].Runs, run => Assert.True(run.Style.Background.IsEmpty));
     }
 
     [Fact]

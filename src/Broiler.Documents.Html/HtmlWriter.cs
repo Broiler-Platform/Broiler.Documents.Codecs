@@ -122,7 +122,19 @@ public static class HtmlWriter
         // whole canvas (CSS 2.1 §14.2). CSS could state a gradient, but the
         // readers this writes for - LibreOffice's among them - take a colour, so
         // a gradient leaves as its middle colour, as LibreOffice writes one.
-        if (rich.PageBackground is ShapeFill background)
+        // A picture is the body's background-image, tiled from the corner as a
+        // reader tiles it; it used to leave as a colour, black for a picture
+        // that has none.
+        if (rich.PageBackground is ShapeFill { Image: ImageFill picture } &&
+            DocumentResourceGate.TryTakeEncodedBytes(picture.Picture, resources, DocumentResourceOperations.ByteTransfer,
+                out ReadOnlyMemory<byte> pictureData, out string? pictureType, out _))
+        {
+            string css = "background-image: url('" + DataUriParser.FormatBase64(pictureType, pictureData.Span) + "')";
+            if (picture.Repeat == ImageFillRepeat.Single)
+                css += "; background-repeat: no-repeat";
+            body.SetAttribute("style", css);
+        }
+        else if (rich.PageBackground is ShapeFill background)
         {
             body.SetAttribute("style", "background-color: " + HtmlCss.FormatColor(background.ColorAt(0.5)));
             if (background.IsGradient)
@@ -522,14 +534,28 @@ public static class HtmlWriter
                 out string? contentType,
                 out string? denial))
         {
+            if (!image.IsMissingPayload)
+            {
+                diagnostics.Add(DocumentDiagnostic.Warning(
+                    "html.image.omitted",
+                    "An image was left out of the HTML output because " + denial + "."));
+                return null;
+            }
+
+            // A picture the source linked to and nothing fetched is still
+            // written, as an image naming no source at the size it held, which
+            // a reader takes as the same missing picture. Leaving it out dropped
+            // its character and the room it took on the page.
+            data = default;
+            contentType = null;
             diagnostics.Add(DocumentDiagnostic.Warning(
-                "html.image.omitted",
-                "An image was left out of the HTML output because " + denial + "."));
-            return null;
+                "html.image.missing-payload",
+                "A picture whose payload was missing was written as an image with no source, at its size."));
         }
 
         DomElement img = document.CreateElement("img");
-        img.SetAttribute("src", DataUriParser.FormatBase64(contentType, data.Span));
+        if (contentType is not null)
+            img.SetAttribute("src", DataUriParser.FormatBase64(contentType, data.Span));
         img.SetAttribute("alt", image.AltText);
         if (image.Width is double statedWidth && image.Height is double statedHeight)
         {
@@ -546,9 +572,12 @@ public static class HtmlWriter
             img.SetAttribute("style", "height: " + FormatLength(heightOnly));
         }
 
-        diagnostics.Add(DocumentDiagnostic.Info(
-            "html.image.datauri",
-            "An embedded image was written as a base64 data URI."));
+        if (contentType is not null)
+        {
+            diagnostics.Add(DocumentDiagnostic.Info(
+                "html.image.datauri",
+                "An embedded image was written as a base64 data URI."));
+        }
         return img;
     }
 

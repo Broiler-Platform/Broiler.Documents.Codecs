@@ -286,6 +286,31 @@ public sealed class HtmlImageTests
         Assert.Equal(200.0, pctImage.Width!.Value, 3);
     }
 
+    [Fact]
+    public void A_Linked_Picture_Nothing_Fetched_Survives_A_Resave_At_Its_Size()
+    {
+        // tdf122789.html and picture.html: the linked file is not read, and
+        // the picture used to be left out of the output altogether.
+        DocumentReadResult source = ReadResult("<p><img src=\"missing.jpg\" alt=\"Pic\" width=\"80\" height=\"40\"></p>");
+        InlineImage? missing = source.Document.Paragraphs[0].StyleAt(0).Image;
+        Assert.NotNull(missing);
+        Assert.True(missing.IsMissingPayload);
+
+        using var stream = new MemoryStream();
+        DocumentWriteResult written = new HtmlDocumentCodec().Write(
+            source.Document, stream, new DocumentWriteOptions(resources: source.Resources));
+        string html = Encoding.UTF8.GetString(stream.ToArray());
+
+        Assert.Contains(written.Diagnostics, diagnostic => diagnostic.Code == "html.image.missing-payload");
+        Assert.DoesNotContain("src=", html, StringComparison.Ordinal);
+        InlineImage? readBack = ReadResult(html).Document.Paragraphs[0].StyleAt(0).Image;
+        Assert.NotNull(readBack);
+        Assert.True(readBack.IsMissingPayload);
+        Assert.Equal(missing.Width, readBack.Width);
+        Assert.Equal(missing.Height, readBack.Height);
+        Assert.Equal("Pic", readBack.AltText);
+    }
+
     private sealed class ForeignReadOptions : DocumentReadOptions;
     private sealed class ForeignWriteOptions : DocumentWriteOptions;
 }
