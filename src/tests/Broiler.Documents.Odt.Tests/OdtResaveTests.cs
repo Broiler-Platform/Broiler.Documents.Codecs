@@ -42,6 +42,24 @@ public sealed class OdtResaveTests
         Assert.Equal(1f, resaved.Paragraphs[0].Style.LineSpacing, 3);
     }
 
+    [Fact]
+    public void A_Row_Shorter_Than_Its_Table_Gains_No_Cells()
+    {
+        // tdf112860.fodt: four columns, rows of three cells. Padding each row
+        // with an empty cell added a paragraph per row on the way back.
+        RichTextDocument document = ReadBody(
+            "<table:table table:name=\"T\">" +
+            "<table:table-column table:number-columns-repeated=\"3\"/>" +
+            "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>" +
+            "<table:table-cell><text:p>b</text:p></table:table-cell></table:table-row>" +
+            "</table:table>");
+
+        RichTextDocument resaved = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(document.ParagraphCount, resaved.ParagraphCount);
+        Assert.Equal(2, Assert.Single(Assert.Single(resaved.Tables).Rows).Cells.Count);
+    }
+
     private static RichTextParagraph NoteParagraph(RichTextDocument document) =>
         Assert.Single(Assert.IsType<DocumentNote>(document.Paragraphs[0].StyleAt(1).Note).Paragraphs);
 }

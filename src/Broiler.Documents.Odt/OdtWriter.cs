@@ -877,7 +877,13 @@ public static class OdtWriter
                     tr.Add(new XElement(OdtNamespaces.Table + "covered-table-cell"));
             }
 
-            for (; column < columns; column++)
+            // A row the model ends early is written short: an empty cell to fill
+            // it would read back as a cell holding an empty paragraph the source
+            // never had. Only the cells a span from above still covers are owed.
+            int lastCovered = columns;
+            while (lastCovered > column && coveredUntilRow[lastCovered - 1] <= rowIndex)
+                lastCovered--;
+            for (; column < lastCovered; column++)
                 tr.Add(new XElement(OdtNamespaces.Table + (coveredUntilRow[column] > rowIndex ? "covered-table-cell" : "table-cell")));
 
             if (inHeader && row.IsHeader)
