@@ -165,6 +165,23 @@ public sealed class OdtImageTests
     }
 
     [Fact]
+    public void An_Image_Size_Survives_A_Round_Trip_To_The_Comparison_Tolerance()
+    {
+        // 14.995pt is 0.208264in: written to four decimal places it came back as
+        // 14.998pt, outside the half-thousandth a re-save comparison allows.
+        var image = new InlineImage(OdtTestPackage.OnePixelPng, "image/png", 14.995, 150.746);
+        (image, DocumentWriteOptions writeOptions) = Writable(image);
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+            [RichTextParagraph.Create(InlineImage.PlaceholderText, new InlineStyle { Image = image })]);
+
+        InlineImage actual = Assert.IsType<InlineImage>(
+            OdtWriterTests.RoundTrip(document, writeOptions).Paragraphs[0].StyleAt(0).Image);
+
+        Assert.Equal(14.995, actual.Width!.Value, 0.0001);
+        Assert.Equal(150.746, actual.Height!.Value, 0.0001);
+    }
+
+    [Fact]
     public void A_Written_Picture_Is_A_Package_Entry_The_Manifest_Declares()
     {
         var image = new InlineImage(OdtTestPackage.OnePixelPng, "image/png", 72, 72);
