@@ -226,10 +226,18 @@ internal sealed class RtfStyleSheet
 
     /// <summary>
     /// Writer's "Heading" paragraph style, as LibreOffice 24.2's default
-    /// template has it: Liberation Sans 14 point, 0.423 cm above, 0.212 cm
-    /// below, kept with the next paragraph.
+    /// template has it: Liberation Sans 14 point, 12 points above, 6 below,
+    /// kept with the next paragraph.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The spacing is the style pool's own (<c>DocumentStylePoolManager</c>:
+    /// <c>SvxULSpaceItem(PT_12, PT_6)</c>), whole twips. The 0.423 cm and
+    /// 0.212 cm an ODF export shows are those twips rounded to hundredths of a
+    /// millimetre, not the value Writer lays out with, and taking them as exact
+    /// left a heading spaced 11.991 points above that no RTF could say again.
+    /// </para>
+    /// <para>
     /// writerfilter gives an RTF style named after one of Writer's own its
     /// Writer name (<c>StyleSheetTable::ConvertStyleName</c>: "heading 1" is
     /// "Heading 1"), clears that style's own formatting and applies the RTF
@@ -239,14 +247,15 @@ internal sealed class RtfStyleSheet
     /// size and spacing (soffice 24.2, FODT export of
     /// <c>{\s3 heading 3;}</c>: "Heading 3", no formatting of its own, parent
     /// "Heading"; with <c>\sbasedon0</c> the parent is "Standard").
+    /// </para>
     /// </remarks>
     private static readonly RtfStyle WriterHeading = new()
     {
         Name = "Heading",
         FontFamily = "Liberation Sans",
         FontSize = 14f,
-        SpacingBefore = 0.423f / 2.54f * 72f,
-        SpacingAfter = 0.212f / 2.54f * 72f,
+        SpacingBefore = 12f,
+        SpacingAfter = 6f,
         KeepWithNext = true,
     };
 
