@@ -1,7 +1,7 @@
 {
   "$schema": "corpus-baseline.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-10",
+  "updated": "2026-12-16",
   "policy": {
     "records": "Only the round trips that lose something or warn about something. Everything this corpus can do that is absent from the list below is asserted to round trip clean, so a new loss fails by not being listed.",
     "reproduce": "A row that stops reproducing fails too. That is deliberate: a fix should arrive with this file updated, so the shrinking of the suspected-defect list is a thing somebody can point at.",
@@ -2776,25 +2776,8 @@
     {
       "sample": "docx-package",
       "source": "docx",
-      "via": "docx",
-      "differences": [
-        "paragraph-style@p1: indent level 2 vs 1",
-        "paragraph-style@p1: first line indent 0 vs -18"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. List geometry, indent precision, or the odt.list.indent diagnostic needs codec-level review.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "docx-package",
-      "source": "docx",
       "via": "html",
       "differences": [
-        "paragraph-style@p1: indent level 2 vs 3",
-        "paragraph-style@p1: left indent 36 vs 54",
         "table.cell-layout@p2: borders differ",
         "table.cell-layout@p2: cell padding differs",
         "table.cell-layout@p3: borders differ",
@@ -4641,16 +4624,6 @@
       "source": "html",
       "via": "docx",
       "differences": [
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p2: first line indent 0 vs -18",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p3: first line indent 0 vs -18",
-        "paragraph-style@p4: left indent 36 vs 54",
-        "paragraph-style@p4: first line indent 0 vs -18",
-        "paragraph-style@p5: left indent 18 vs 36",
-        "paragraph-style@p5: first line indent 0 vs -18",
-        "paragraph-style@p6: left indent 18 vs 36",
-        "paragraph-style@p6: first line indent 0 vs -18",
         "table.cell-layout@p14: borders differ",
         "table.cell-layout@p15: borders differ",
         "table.cell-layout@p16: borders differ",
@@ -4662,29 +4635,6 @@
       "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. List geometry, indent precision, or the odt.list.indent diagnostic needs codec-level review.",
       "reviewer": null,
       "decided": null
-    },
-    {
-      "sample": "html-structure",
-      "source": "html",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p4: indent level 2 vs 5",
-        "paragraph-style@p4: left indent 36 vs 90",
-        "paragraph-style@p5: indent level 1 vs 2",
-        "paragraph-style@p5: left indent 18 vs 36",
-        "paragraph-style@p6: indent level 1 vs 2",
-        "paragraph-style@p6: left indent 18 vs 36"
-      ],
-      "diagnostics": [],
-      "state": "documented",
-      "reference": "docs/notes/html.md",
-      "why": "The RTF reader does not set ListKind in this release, and the HTML writer emits no list markup; each conformance document says so, and the HTML writer reports html.list.",
-      "reviewer": "Claude Opus 5, on the writer-losses pass",
-      "decided": "2026-09-05"
     },
     {
       "sample": "html-structure",
@@ -5296,20 +5246,6 @@
       "sample": "image",
       "source": "markdown",
       "via": "odt",
-      "differences": [
-        "inline-style@p0: formatting differs from character 12: image size autoxauto vs 40.5x40.5"
-      ],
-      "diagnostics": [],
-      "state": "accepted",
-      "reference": null,
-      "why": "The Markdown source has automatic image size. The fixed 54 × 54 px fixture imports at 96 px/in and the explicit output extent is 40.5 × 40.5 pt in Word.",
-      "reviewer": "Codex",
-      "decided": "2026-12-04"
-    },
-    {
-      "sample": "image",
-      "source": "markdown",
-      "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 12: image size autoxauto vs 40.5x40.5"
       ],
@@ -9122,20 +9058,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
-        "paragraph-style@p1: first line indent -18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -9151,37 +9079,12 @@
     {
       "sample": "lists",
       "source": "docx",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p1: indent level 1 vs 2",
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p1: first line indent -18 vs 0",
-        "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p2: first line indent -18 vs 0",
-        "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p3: first line indent -18 vs 0",
-        "paragraph-style@p4: indent level 1 vs 2",
-        "paragraph-style@p4: left indent 18 vs 36",
-        "paragraph-style@p4: first line indent -18 vs 0"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. Previous classification rationale (does not cover all newly observed differences): The RTF reader does not set ListKind in this release, and the HTML writer emits no list markup; each conformance document says so, and the HTML writer reports html.list.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "docx",
       "via": "markdown",
       "differences": [
-        "paragraph-style@p1: first line indent -18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0"
+        "paragraph-style@p1: left indent 0 vs 18",
+        "paragraph-style@p2: left indent 0 vs 18",
+        "paragraph-style@p3: left indent 0 vs 18",
+        "paragraph-style@p4: left indent 0 vs 18"
       ],
       "diagnostics": [],
       "state": "suspected-defect",
@@ -9197,20 +9100,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
-        "paragraph-style@p1: first line indent -18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -9226,13 +9121,9 @@
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
-        "paragraph-style@p1: first line indent -18 vs 0",
         "inline-style@p1: formatting differs from character 0: font size default vs 11",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "inline-style@p2: formatting differs from character 0: font size default vs 11",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "inline-style@p3: formatting differs from character 0: font size default vs 11",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "inline-style@p4: formatting differs from character 0: font size default vs 11",
         "inline-style@p5: formatting differs from character 0: font size default vs 11"
       ],
@@ -9250,20 +9141,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
-        "paragraph-style@p1: first line indent -18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -9284,23 +9167,15 @@
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
-        "paragraph-style@p1: first line indent -18 vs 0",
         "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -9319,16 +9194,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -9344,42 +9215,17 @@
     {
       "sample": "lists",
       "source": "html",
-      "via": "docx",
+      "via": "markdown",
       "differences": [
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p1: first line indent 0 vs -18",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p2: first line indent 0 vs -18",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p3: first line indent 0 vs -18",
-        "paragraph-style@p4: left indent 18 vs 36",
-        "paragraph-style@p4: first line indent 0 vs -18"
+        "paragraph-style@p1: left indent 0 vs 18",
+        "paragraph-style@p2: left indent 0 vs 18",
+        "paragraph-style@p3: left indent 0 vs 18",
+        "paragraph-style@p4: left indent 0 vs 18"
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "html",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p1: indent level 1 vs 2",
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p4: indent level 1 vs 2",
-        "paragraph-style@p4: left indent 18 vs 36"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The HTML writer states a list item at its list's own margin (left indent 0) with a negative margin-left, which now reads back exactly; Markdown has no syntax for a list item's indent, so its reader puts the item at the level's default 18 points. Same loss as the docx source through Markdown.",
       "reviewer": null,
       "decided": null
     },
@@ -9390,16 +9236,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -9416,16 +9258,12 @@
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -9446,19 +9284,15 @@
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
-        "paragraph-style@p1: left indent 18 vs 0",
         "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
-        "paragraph-style@p2: left indent 18 vs 0",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
-        "paragraph-style@p3: left indent 18 vs 0",
         "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
-        "paragraph-style@p4: left indent 18 vs 0",
         "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -9498,48 +9332,6 @@
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
       "reviewer": null,
       "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "markdown",
-      "via": "docx",
-      "differences": [
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p1: first line indent 0 vs -18",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p2: first line indent 0 vs -18",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p3: first line indent 0 vs -18",
-        "paragraph-style@p4: left indent 18 vs 36",
-        "paragraph-style@p4: first line indent 0 vs -18"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. List geometry, indent precision, or the odt.list.indent diagnostic needs codec-level review.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "markdown",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p1: indent level 1 vs 2",
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p4: indent level 1 vs 2",
-        "paragraph-style@p4: left indent 18 vs 36"
-      ],
-      "diagnostics": [],
-      "state": "documented",
-      "reference": "docs/notes/html.md",
-      "why": "The RTF reader does not set ListKind in this release, and the HTML writer emits no list markup; each conformance document says so, and the HTML writer reports html.list.",
-      "reviewer": "Claude Opus 5, on the writer-losses pass",
-      "decided": "2026-09-05"
     },
     {
       "sample": "lists",
@@ -9772,27 +9564,6 @@
     {
       "sample": "lists",
       "source": "odt",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p1: indent level 1 vs 2",
-        "paragraph-style@p1: left indent 18 vs 36",
-        "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: left indent 18 vs 36",
-        "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: left indent 18 vs 36",
-        "paragraph-style@p4: indent level 1 vs 2",
-        "paragraph-style@p4: left indent 18 vs 36"
-      ],
-      "diagnostics": [],
-      "state": "documented",
-      "reference": "docs/notes/html.md",
-      "why": "The RTF reader does not set ListKind in this release, and the HTML writer emits no list markup; each conformance document says so, and the HTML writer reports html.list.",
-      "reviewer": "Claude Opus 5, on the writer-losses pass",
-      "decided": "2026-09-05"
-    },
-    {
-      "sample": "lists",
-      "source": "odt",
       "via": "ods",
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
@@ -9883,9 +9654,13 @@
       "via": "csv",
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 1 vs 0",
         "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
         "paragraph-style@p3: list Numbered vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p4: list Numbered vs None",
+        "paragraph-style@p4: indent level 1 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -9901,61 +9676,11 @@
     {
       "sample": "lists",
       "source": "rtf",
-      "via": "docx",
-      "differences": [
-        "paragraph-style@p1: indent level 0 vs 1",
-        "paragraph-style@p1: left indent 0 vs 18",
-        "paragraph-style@p1: first line indent 0 vs -18",
-        "paragraph-style@p2: indent level 0 vs 1",
-        "paragraph-style@p2: left indent 0 vs 18",
-        "paragraph-style@p2: first line indent 0 vs -18",
-        "paragraph-style@p3: indent level 0 vs 1",
-        "paragraph-style@p3: left indent 0 vs 18",
-        "paragraph-style@p3: first line indent 0 vs -18",
-        "paragraph-style@p4: indent level 0 vs 1",
-        "paragraph-style@p4: left indent 0 vs 18",
-        "paragraph-style@p4: first line indent 0 vs -18"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "rtf",
-      "via": "html",
-      "differences": [
-        "paragraph-style@p1: indent level 0 vs 1",
-        "paragraph-style@p1: left indent 0 vs 18",
-        "paragraph-style@p2: indent level 0 vs 1",
-        "paragraph-style@p2: left indent 0 vs 18",
-        "paragraph-style@p3: indent level 0 vs 1",
-        "paragraph-style@p3: left indent 0 vs 18",
-        "paragraph-style@p4: indent level 0 vs 1",
-        "paragraph-style@p4: left indent 0 vs 18"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "rtf",
       "via": "markdown",
       "differences": [
-        "paragraph-style@p1: indent level 0 vs 1",
         "paragraph-style@p1: left indent 0 vs 18",
-        "paragraph-style@p2: indent level 0 vs 1",
         "paragraph-style@p2: left indent 0 vs 18",
-        "paragraph-style@p3: indent level 0 vs 1",
         "paragraph-style@p3: left indent 0 vs 18",
-        "paragraph-style@p4: indent level 0 vs 1",
         "paragraph-style@p4: left indent 0 vs 18"
       ],
       "diagnostics": [],
@@ -9971,31 +9696,14 @@
       "via": "ods",
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 1 vs 0",
         "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
         "paragraph-style@p3: list Numbered vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p4: list Numbered vs None",
+        "paragraph-style@p4: indent level 1 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "lists",
-      "source": "rtf",
-      "via": "odt",
-      "differences": [
-        "paragraph-style@p1: indent level 0 vs 1",
-        "paragraph-style@p1: left indent 0 vs 18",
-        "paragraph-style@p2: indent level 0 vs 1",
-        "paragraph-style@p2: left indent 0 vs 18",
-        "paragraph-style@p3: indent level 0 vs 1",
-        "paragraph-style@p3: left indent 0 vs 18",
-        "paragraph-style@p4: indent level 0 vs 1",
-        "paragraph-style@p4: left indent 0 vs 18"
       ],
       "diagnostics": [],
       "state": "suspected-defect",
@@ -10010,9 +9718,13 @@
       "via": "tsv",
       "differences": [
         "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 1 vs 0",
         "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
         "paragraph-style@p3: list Numbered vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p4: list Numbered vs None",
+        "paragraph-style@p4: indent level 1 vs 0",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [
@@ -10032,12 +9744,16 @@
       "differences": [
         "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p1: list Bullet vs None",
+        "paragraph-style@p1: indent level 1 vs 0",
         "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p2: list Bullet vs None",
+        "paragraph-style@p2: indent level 1 vs 0",
         "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p3: list Numbered vs None",
+        "paragraph-style@p3: indent level 1 vs 0",
         "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
         "paragraph-style@p4: list Numbered vs None",
+        "paragraph-style@p4: indent level 1 vs 0",
         "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
         "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
@@ -11243,53 +10959,8 @@
     {
       "sample": "markdown-blocks",
       "source": "markdown",
-      "via": "docx",
-      "differences": [
-        "paragraph-style@p7: left indent 18 vs 36",
-        "paragraph-style@p7: first line indent 0 vs -18",
-        "paragraph-style@p8: left indent 18 vs 36",
-        "paragraph-style@p8: first line indent 0 vs -18",
-        "paragraph-style@p9: left indent 18 vs 36",
-        "paragraph-style@p9: first line indent 0 vs -18",
-        "paragraph-style@p10: left indent 18 vs 36",
-        "paragraph-style@p10: first line indent 0 vs -18",
-        "paragraph-style@p11: left indent 18 vs 36",
-        "paragraph-style@p11: first line indent 0 vs -18",
-        "paragraph-style@p12: left indent 36 vs 54",
-        "paragraph-style@p12: first line indent 0 vs -18",
-        "paragraph-style@p13: left indent 18 vs 36",
-        "paragraph-style@p13: first line indent 0 vs -18",
-        "paragraph-style@p14: left indent 18 vs 36",
-        "paragraph-style@p14: first line indent 0 vs -18"
-      ],
-      "diagnostics": [],
-      "state": "suspected-defect",
-      "reference": "docs/guides/corpus-suite.md",
-      "why": "Exact-indent comparison added in 708990c exposes this round-trip difference; reproduced by the Linux and Windows publish validation on 2026-10-23. Recorded as a suspected defect, not accepted fidelity. List geometry, indent precision, or the odt.list.indent diagnostic needs codec-level review.",
-      "reviewer": null,
-      "decided": null
-    },
-    {
-      "sample": "markdown-blocks",
-      "source": "markdown",
       "via": "html",
       "differences": [
-        "paragraph-style@p7: indent level 1 vs 2",
-        "paragraph-style@p7: left indent 18 vs 36",
-        "paragraph-style@p8: indent level 1 vs 2",
-        "paragraph-style@p8: left indent 18 vs 36",
-        "paragraph-style@p9: indent level 1 vs 2",
-        "paragraph-style@p9: left indent 18 vs 36",
-        "paragraph-style@p10: indent level 1 vs 2",
-        "paragraph-style@p10: left indent 18 vs 36",
-        "paragraph-style@p11: indent level 1 vs 2",
-        "paragraph-style@p11: left indent 18 vs 36",
-        "paragraph-style@p12: indent level 2 vs 5",
-        "paragraph-style@p12: left indent 36 vs 90",
-        "paragraph-style@p13: indent level 1 vs 2",
-        "paragraph-style@p13: left indent 18 vs 36",
-        "paragraph-style@p14: indent level 1 vs 2",
-        "paragraph-style@p14: left indent 18 vs 36",
         "paragraph-style@p18: alignment Left vs Center",
         "paragraph-style@p19: alignment Left vs Center",
         "table.cell-layout@p18: borders differ",
@@ -12504,14 +12175,11 @@
       "via": "html",
       "differences": [
         "paragraph-style@p0: keep with next True vs False",
-        "paragraph-style@p2: indent level 1 vs 3",
-        "paragraph-style@p2: left indent 36 vs 54",
+        "paragraph-style@p2: indent level 1 vs 2",
         "paragraph-style@p2: first line indent -18 vs 0",
-        "paragraph-style@p3: indent level 1 vs 3",
-        "paragraph-style@p3: left indent 36 vs 54",
+        "paragraph-style@p3: indent level 1 vs 2",
         "paragraph-style@p3: first line indent -18 vs 0",
-        "paragraph-style@p4: indent level 2 vs 7",
-        "paragraph-style@p4: left indent 54 vs 126",
+        "paragraph-style@p4: indent level 2 vs 3",
         "paragraph-style@p4: first line indent -18 vs 0",
         "table.cell-layout@p8: borders differ",
         "table.cell-layout@p9: borders differ"
@@ -12603,7 +12271,6 @@
       "source": "odt",
       "via": "odt",
       "differences": [
-        "paragraph-style@p1: left indent 28.346 vs 28.347",
         "table.cell-layout@p8: column width count 0 vs 2"
       ],
       "diagnostics": [],
@@ -12618,16 +12285,12 @@
       "source": "odt",
       "via": "rtf",
       "differences": [
-        "paragraph-style@p0: keep with next True vs False",
         "inline-style@p0: formatting differs from character 0: font size 18.2 vs 18",
         "paragraph-style@p1: left indent 28.346 vs 28.35",
         "paragraph-style@p1: spacing before 5.669 vs 5.65",
         "paragraph-style@p2: indent level 1 vs 2",
-        "paragraph-style@p2: first line indent -18 vs 0",
         "paragraph-style@p3: indent level 1 vs 2",
-        "paragraph-style@p3: first line indent -18 vs 0",
         "paragraph-style@p4: indent level 2 vs 3",
-        "paragraph-style@p4: first line indent -18 vs 0",
         "table.cell-layout@p8: column width count 0 vs 2"
       ],
       "diagnostics": [],
