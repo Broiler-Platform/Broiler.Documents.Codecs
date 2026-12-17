@@ -31,9 +31,12 @@ public sealed class DocxParagraphFrameTests
     }
 
     [Theory]
-    [InlineData("", 657.65)]
-    [InlineData(" w:y='0'", 70.85)]
-    public void Trailing_Frame_Uses_The_Last_Body_Paragraph_And_Resolves_Vertical_Placement(string offset, double y)
+    [InlineData("", 657.65, true)]
+    // An explicit y of 0 overrides the alignment and, with no w:vAnchor,
+    // hangs the frame from its paragraph (tdf112287B.docx, which LibreOffice
+    // saves back with vAnchor="text").
+    [InlineData(" w:y='0'", 0, false)]
+    public void Trailing_Frame_Uses_The_Last_Body_Paragraph_And_Resolves_Vertical_Placement(string offset, double y, bool fromPage)
     {
         string body = DocxTestPackage.Paragraph("Body") +
             "<w:p><w:pPr><w:framePr w:h='2268' w:hRule='exact' w:yAlign='bottom'" + offset +
@@ -42,6 +45,7 @@ public sealed class DocxParagraphFrameTests
         DocumentShape frame = Assert.Single(DocxTestPackage.ReadBody(body).Document.Shapes);
         Assert.Equal(0, frame.ParagraphIndex);
         Assert.Equal(y, frame.OffsetY, 2);
+        Assert.Equal(fromPage, frame.OffsetFromPage);
     }
 
     [Fact]

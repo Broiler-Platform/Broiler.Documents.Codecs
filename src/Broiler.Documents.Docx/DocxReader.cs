@@ -990,7 +990,7 @@ internal static class DocxReader
                 if (context.Frames.ActiveProperties.HasValue && context.Frames.ActiveProperties.Value != frame.Value)
                     context.Frames.Finish(context);
 
-                context.Frames.StartOrContinue(frame.Value, context);
+                context.Frames.StartOrContinue(frame.Value, context, DocxFrameAccumulator.ReadTextFlow(pPr));
                 EmitParagraph(paragraph, pPr, paragraphStyleId, context.ForFrame(context.Frames.ActiveBuilder!));
                 return;
             }
