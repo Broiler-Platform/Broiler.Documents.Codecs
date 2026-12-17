@@ -552,6 +552,9 @@ public static class RtfReader
                     // DOCX: char-color.rtf's heading, \sb480 and first on the page,
                     // starts 24 points down in soffice 24.2.
                     PreserveOpeningParagraphSpacing = true,
+                    // TabOverMargin also consolidates a page top's space above
+                    // with the space below the paragraph before (tdf#165047).
+                    ConsolidatesSpaceAboveAtPageTop = true,
                 })
 
                 .WithPageGeometry(_sections.Count > 0 ? _sections[0].Page : BuildPageGeometry())

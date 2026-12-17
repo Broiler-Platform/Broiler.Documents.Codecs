@@ -267,6 +267,10 @@ internal static class OdtReader
             // the page it opens keeps the paragraph's space above
             // (SwFlowFrame::IsPageBreak, HasParaSpaceAtPages).
             PageBreaksKeepSpaceAbove = true,
+            // A document laid out to match Word takes the space below the
+            // paragraph before off a page top's space above (tdf#165047).
+            ConsolidatesSpaceAboveAtPageTop = OdtRevisions.ConfigFlag(settings, "TabOverMargin") ||
+                OdtRevisions.ConfigFlag(settings, "TabOverSpacing"),
         });
         document = document.WithPageBackground(
             ReadPageBackground(master, PageLayoutProperties(master, styles), styles));
