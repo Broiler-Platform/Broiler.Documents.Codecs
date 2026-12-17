@@ -17,12 +17,10 @@ htmlexport/data/tdf160867_image_with_link.fodt
 htmlexport/data/tdf161979_metafile.fodt
 htmlimport/data/outline-level.html
 htmlimport/data/tdf118579.html
-htmlimport/data/tdf155011.html
 layout/data/C4_must_start_on_p1.fodt
 layout/data/Cool16071_footnoteTailKeptWhenTruncated.fodt
 layout/data/Cool16072_keepTogetherRowVsFootnoteSpace.fodt
 layout/data/abi11870-2.odt
-layout/data/center_fly_warichu_tab.fodt
 layout/data/fdo43573-2-min.docx
 layout/data/fdo48718-1.docx
 layout/data/fdo56797-2-min.odt
@@ -76,7 +74,6 @@ layout/data/tdf159443.odt
 layout/data/tdf160549.fodt
 layout/data/tdf164499.docx
 layout/data/tdf164932.fodt
-layout/data/tdf167326.fodt
 layout/data/tdf167526.docx
 layout/data/tdf167540.docx
 layout/data/tdf167541.fodt
@@ -93,7 +90,6 @@ layout/data/tdf54465_ColumnsWithFootnoteDoNotOccupyEntirePage_New.odt
 layout/data/tdf54465_ColumnsWithFootnoteDoNotOccupyEntirePage_Old.odt
 layout/data/tdf69647_text.docx
 layout/data/toc-inline-heading-order.fodt
-layout/data/underline-in-wrap-area.fodt
 layout/data/warichu_field_wrap.fodt
 layout/data/wideBoxInFootnote.fodt
 mailmerge/data/linked-labels.odt
@@ -134,7 +130,6 @@ odfimport/data/draw-image-link.fodt
 odfimport/data/draw-object-link.fodt
 odfimport/data/fdo69979.odt
 odfimport/data/fdo81223.odt
-odfimport/data/tdf107776.fodt
 odfimport/data/tdf120677.fodt
 odfimport/data/tdf146597.odt
 odfimport/data/tdf151375.ott
@@ -168,7 +163,6 @@ ooxmlexport/data/fdo73596_RunInStyle.docx
 ooxmlexport/data/fdo74110.docx
 ooxmlexport/data/fdo76098.docx
 ooxmlexport/data/fdo76249.docx
-ooxmlexport/data/fdo76979.docx
 ooxmlexport/data/fdo77759.docx
 ooxmlexport/data/fdo77812.docx
 ooxmlexport/data/fdo77887.docx
@@ -421,7 +415,6 @@ rtfimport/data/tdf169298.rtf
 rtfimport/data/tdf59454.rtf
 rtfimport/data/tdf59699.rtf
 tiledrendering/data/comments-on-load.docx
-uiwriter/data/FrameInHiddenSection.fodt
 uiwriter/data/draw-anchor-undo.odt
 uiwriter/data/fdo114306_2.odt
 uiwriter/data/floattable-split.docx
@@ -439,7 +432,6 @@ uiwriter/data/tdf125154.odt
 uiwriter/data/tdf126626.docx
 uiwriter/data/tdf129805.docx
 uiwriter/data/tdf130680.odt
-uiwriter/data/tdf130685.odt
 uiwriter/data/tdf131124_Fontwork_Selection.odt
 uiwriter/data/tdf131963.docx
 uiwriter/data/tdf132596.docx
