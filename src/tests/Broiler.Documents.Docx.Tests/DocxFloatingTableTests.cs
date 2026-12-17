@@ -198,6 +198,25 @@ public sealed class DocxFloatingTableTests
     }
 
     [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public void A_Table_Straight_After_A_Floating_One_Is_Parted_From_It_By_An_Empty_Paragraph(bool firstFloats, int between)
+    {
+        // tdf134227.docx: LibreOffice's import gives the floating table an
+        // empty paragraph to hang from when another table follows it at once.
+        string first = Table(firstFloats ? "<w:tblpPr w:vertAnchor=\"text\" w:tblpX=\"120\" w:tblpY=\"1\"/>" : "", "first");
+        RichTextDocument document = Read(first + Table("", "second") + DocxTestPackage.Paragraph("after"));
+
+        Assert.Equal(2, document.Tables.Count);
+        Assert.Equal(1 + between, document.Tables[1].ParagraphIndex);
+        if (between > 0)
+        {
+            Assert.Equal(string.Empty, document.Paragraphs[1].Text);
+            Assert.Null(document.Tables.SingleOrDefault(table => table.ParagraphIndex <= 1 && 1 < table.ParagraphEnd));
+        }
+    }
+
+    [Theory]
     [InlineData(TableAlignment.None, TableAlignment.None)]
     [InlineData(TableAlignment.Center, TableAlignment.End)]
     [InlineData(TableAlignment.Outside, TableAlignment.Start)]

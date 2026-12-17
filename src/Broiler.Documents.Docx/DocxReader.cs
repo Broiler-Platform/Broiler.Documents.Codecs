@@ -235,12 +235,14 @@ internal static class DocxReader
         if (depth != context.GroupDepth)
             context = context with { GroupDepth = depth };
 
+        bool floatingTableEnded = false;
         foreach (XElement element in elements)
         {
             XName name = element.Name;
 
             if (name == DocxNamespaces.Wordprocessing + "p")
             {
+                floatingTableEnded = false;
                 ReadParagraph(element, context);
                 continue;
             }
@@ -249,6 +251,17 @@ internal static class DocxReader
 
             if (name == DocxNamespaces.Wordprocessing + "tbl")
             {
+                // A table straight after a floating one: LibreOffice's import
+                // puts an empty paragraph between them for the floating table
+                // to hang from (OOXMLFastContextHandlerTextTable, tdf134227.docx).
+                // It has no properties of its own, so it takes the default
+                // paragraph style, and it is a line of the body beside the
+                // floating table that moves the next table down by its height.
+                if (floatingTableEnded)
+                    ReadParagraph(new XElement(DocxNamespaces.Wordprocessing + "p"), context);
+                floatingTableEnded =
+                    element.Element(DocxNamespaces.Wordprocessing + "tblPr")?.Element(DocxNamespaces.Wordprocessing + "tblpPr") is not null;
+
                 // A table continues the frame its framed paragraphs opened when
                 // its cells state the same frame. LibreOffice does not open a
                 // frame for a table: one that starts the framed run, or a
