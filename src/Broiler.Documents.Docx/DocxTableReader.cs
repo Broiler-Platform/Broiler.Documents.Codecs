@@ -235,7 +235,14 @@ internal static class DocxTableReader
         // including when the paragraph inherits it from a style.
         if (!inCell && rows.Count > 0 && rows[0].Cells.Count > 0 && rows[0].Cells[0].ParagraphCount > 0)
             pageBreak |= context.Builder.HasPageBreakBefore(rows[0].Cells[0].ParagraphIndex);
-        if (inCell && position is not null && (position.HorizontalAnchor != TableAnchor.Text ||
+        // LibreOffice keeps a floating table nested in a cell inside the cell
+        // (DomainMapperTableHandler::endTable sets IsFollowingTextFlow unless
+        // the vertical anchor is the page), so a margin across, which it maps
+        // to PAGE_PRINT_AREA, resolves against the cell's text area as the
+        // text anchor does - the box the layout positions a nested table in.
+        // Its text export then leaves the table out as it does a frame's
+        // (tdf170477.docx's Table5 and Table9, offset from the margin).
+        if (inCell && position is not null && (position.HorizontalAnchor == TableAnchor.Page ||
             position.VerticalAnchor != TableAnchor.Text || position.VerticalAlignment != TableAlignment.None))
         {
             context.Builder.AddDiagnosticOnce(
