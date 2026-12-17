@@ -124,7 +124,7 @@ public sealed class OdtIssue242OdtLayoutTests
         PageGeometry page = document.PageGeometry!;
         Assert.Equal(841.89, page.Width, 1);
         Assert.Equal(595.3, page.Height, 1);
-        Assert.False(document.Paragraphs[1].Style.PageBreakBefore);
+        Assert.False(document.Paragraphs[^1].Style.PageBreakBefore);
     }
 
     [Fact]

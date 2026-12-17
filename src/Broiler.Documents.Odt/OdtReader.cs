@@ -430,6 +430,11 @@ internal static class OdtReader
                 string? name = styles.MasterPageName(family, style);
                 if (string.IsNullOrEmpty(name))
                     return false;
+                // Hidden sections take no space, so the first paragraph after
+                // only hidden ones opens the first page, as ResolveMasterPage
+                // reads it; even an empty hidden section holds a paragraph
+                // (hiddenSectionsAroundPageBreak.fodt).
+                bool opening = index == 0 || builder.OnlyHiddenParagraphsBefore(index);
                 // Naming a master page implies a boundary even in an incomplete
                 // document whose master definition is absent. Keep the active
                 // paper/running content when there is no replacement to read.
@@ -444,7 +449,7 @@ internal static class OdtReader
                         starts[0] = starts[0] with { Page = starts[0].Page ?? page };
                         PageGeometry landscape = page.Width >= page.Height ? page : page with { Width = page.Height, Height = page.Width };
                         context.ActivePage = landscape;
-                        if (index == 0)
+                        if (opening)
                         {
                             page = landscape;
                             starts[0] = starts[0] with { Page = landscape, Number = styles.PageNumberStart(family, style) };
@@ -459,7 +464,7 @@ internal static class OdtReader
                 PageGeometry? selected = ReadPageGeometry(master, styles, diagnostics) ?? page;
                 context!.ActivePage = selected;
                 int? number = styles.PageNumberStart(family, style);
-                if (index == 0)
+                if (opening)
                 {
                     starts[0] = starts[0] with { Number = number };
                     return false;
@@ -1727,6 +1732,26 @@ internal static class OdtReader
         return null;
     }
 
+    /// <summary>
+    /// Adds the empty paragraph Writer puts in a container that would otherwise
+    /// have none, in the default paragraph style and taking any pending break.
+    /// </summary>
+    private static void AddEmptyDefaultParagraph(OdtReadContext context)
+    {
+        OdtDocumentBuilder builder = context.Builder;
+        InlineStyle mark = InlineStyle.Default;
+        foreach (XElement properties in context.Styles.TextPropertiesForParagraph(null))
+            mark = ApplyTextProperties(properties, mark, context.Styles, builder);
+        ParagraphStyle empty = context.TakeBreak() switch
+        {
+            OdtBreak.Page => ParagraphStyle.Default with { PageBreakBefore = true },
+            OdtBreak.Column => ParagraphStyle.Default with { ColumnBreakBefore = true },
+            _ => ParagraphStyle.Default,
+        };
+        builder.StartParagraph(empty, mark);
+        builder.FinishParagraph();
+    }
+
     private static bool IsSectionHidden(XElement section, OdtReadContext context)
     {
         string? display = (string?)section.Attribute(OdtNamespaces.Text + "display");
@@ -2968,6 +2993,15 @@ internal static class OdtReader
                 try
                 {
                     ReadBlockContent(element.Elements(), context, list, depth + 1);
+                    // Writer cannot hold a section with no content node: its
+                    // import gives an empty section one empty paragraph, a line
+                    // tall unless the section is hidden (FrameInHiddenSection.fodt,
+                    // whose two empty sections put "ipsum" two lines down; its
+                    // upstream test selects two empty lines before it). A
+                    // section holding only a table or a nested section already
+                    // has one.
+                    if (builder.CurrentParagraphIndex == sectionStart)
+                        AddEmptyDefaultParagraph(context);
                 }
                 finally
                 {
@@ -3028,19 +3062,7 @@ internal static class OdtReader
                 // one empty paragraph in Writer, a line tall
                 // (IndexElementsInHiddenSections.fodt).
                 if (builder.CurrentParagraphIndex == indexStart)
-                {
-                    InlineStyle mark = InlineStyle.Default;
-                    foreach (XElement properties in context.Styles.TextPropertiesForParagraph(null))
-                        mark = ApplyTextProperties(properties, mark, context.Styles, builder);
-                    ParagraphStyle empty = context.TakeBreak() switch
-                    {
-                        OdtBreak.Page => ParagraphStyle.Default with { PageBreakBefore = true },
-                        OdtBreak.Column => ParagraphStyle.Default with { ColumnBreakBefore = true },
-                        _ => ParagraphStyle.Default,
-                    };
-                    builder.StartParagraph(empty, mark);
-                    builder.FinishParagraph();
-                }
+                    AddEmptyDefaultParagraph(context);
                 continue;
             }
 

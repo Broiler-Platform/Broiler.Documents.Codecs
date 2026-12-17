@@ -437,6 +437,21 @@ internal sealed class OdtDocumentBuilder(DocumentLimits limits, List<DocumentDia
         _sections.Add(section);
     }
 
+    /// <summary>
+    /// Whether every paragraph before <paramref name="index"/> is in a hidden
+    /// section recorded so far, so that the paragraph at it opens the visible
+    /// document.
+    /// </summary>
+    public bool OnlyHiddenParagraphsBefore(int index)
+    {
+        for (int i = 0; i < index; i++)
+        {
+            if (!_sections.Any(section => section.Hidden && section.Contains(i)))
+                return false;
+        }
+        return true;
+    }
+
     public RichTextDocument Build()
     {
         // A block-level frame after the last paragraph still needs that next
