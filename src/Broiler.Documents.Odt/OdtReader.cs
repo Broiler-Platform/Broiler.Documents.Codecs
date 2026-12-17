@@ -2262,8 +2262,9 @@ internal static class OdtReader
     /// </summary>
     /// <remarks>
     /// A drawing that names no style, or names one the document does not define,
-    /// is unpainted and behind the text - the same answer an absent
-    /// <c>style:run-through</c> gets, and for the same reason.
+    /// is behind the text - the same answer an absent <c>style:run-through</c>
+    /// gets, and for the same reason. It is unpainted when it is a text frame,
+    /// and in the drawing layer's default colours when it is a drawing shape.
     /// </remarks>
     private static (ShapeFill? Fill, BColor Outline, bool BehindText, ShapeWrap Wrap, WrapSide Side)
         ReadShapeStyle(string? styleName, OdtStyles styles, bool implicitSolid = false)
@@ -2271,16 +2272,27 @@ internal static class OdtReader
         XElement? properties = styles.GraphicPropertiesFor(styleName);
         if (properties is null)
         {
-            return (null, BColor.Empty, true, ShapeWrap.TopAndBottom, WrapSide.Largest);
+            if (!implicitSolid)
+                return (null, BColor.Empty, true, ShapeWrap.TopAndBottom, WrapSide.Largest);
+            // A drawing shape still has the drawing layer's defaults below.
+            properties = new XElement(OdtNamespaces.Style + "graphic-properties");
         }
 
         ShapeFill? fill = ReadDrawFill(properties, styles, implicitSolid);
 
-        // A drawing shape from an older producer that states no colours takes
-        // the defaults that producer drew it with (OdtMetadata.LegacyShapeColors).
-        (BColor Fill, BColor Line)? legacy = implicitSolid ? styles.LegacyShapeColors : null;
+        // A drawing shape whose styles state no colours takes the drawing
+        // layer's pool defaults: a solid COL_DEFAULT_SHAPE_FILLING with a solid
+        // COL_DEFAULT_SHAPE_STROKE line (XFillColorItem, XLineColorItem). The
+        // default graphic style LibreOffice writes states both, so this shows
+        // in a document without one, or a shape that names no style, which
+        // LibreOffice draws in them (layout/data/tdf167326.fodt). One from an
+        // older producer takes the defaults that producer drew it with instead
+        // (OdtMetadata.LegacyShapeColors). A text frame has no such default.
+        (BColor Fill, BColor Line)? defaults = implicitSolid
+            ? styles.LegacyShapeColors ?? (DefaultShapeFillColor, DefaultShapeLineColor)
+            : null;
         string? fillKind = (string?)properties.Attribute(OdtNamespaces.Draw + "fill");
-        if (legacy is { } fillDefault && fill is null && fillKind is null or "solid" &&
+        if (defaults is { } fillDefault && fill is null && fillKind is null or "solid" &&
             properties.Attribute(OdtNamespaces.Draw + "fill-color") is null)
             fill = ShapeFill.Solid(fillDefault.Fill);
 
@@ -2289,7 +2301,7 @@ internal static class OdtReader
         if (!string.Equals(stroke, "none", StringComparison.Ordinal))
             if (!TryColor((string?)properties.Attribute(OdtNamespaces.Svg + "stroke-color"), out outline) && stroke is not null)
                 outline = BColor.Black;
-            else if (stroke is null && legacy is { } lineDefault && properties.Attribute(OdtNamespaces.Svg + "stroke-color") is null)
+            else if (stroke is null && defaults is { } lineDefault && properties.Attribute(OdtNamespaces.Svg + "stroke-color") is null)
                 outline = lineDefault.Line;
 
         (ShapeWrap wrap, WrapSide side) = ReadWrap(properties);
@@ -2445,6 +2457,12 @@ internal static class OdtReader
     /// <c>tiledrendering/data/page-background-link.fodt</c> is a page of it.
     /// </summary>
     private static readonly BColor UnloadedFillColor = BColor.FromArgb(0x72, 0x9F, 0xCF);
+
+    /// <summary>The drawing layer's default shape fill, <c>COL_DEFAULT_SHAPE_FILLING</c>.</summary>
+    private static readonly BColor DefaultShapeFillColor = UnloadedFillColor;
+
+    /// <summary>The drawing layer's default shape line, <c>COL_DEFAULT_SHAPE_STROKE</c>.</summary>
+    private static readonly BColor DefaultShapeLineColor = BColor.FromArgb(0x34, 0x65, 0xA4);
 
     /// <summary>
     /// The bitmap fill <paramref name="definition"/> holds the picture of, placed
