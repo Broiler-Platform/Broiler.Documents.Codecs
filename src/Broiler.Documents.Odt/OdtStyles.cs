@@ -1228,6 +1228,21 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
         return styleName;
     }
 
+    /// <summary>
+    /// True when <paramref name="styleName"/> is an automatic paragraph style
+    /// that states anything: paragraph or text properties, a list style or a
+    /// master page. Writer sets these on the paragraph itself, where a named
+    /// style's are only inherited.
+    /// </summary>
+    public bool HasAutomaticParagraphAttributes(string? styleName) =>
+        styleName is not null &&
+        _styles.TryGetValue(new StyleKey(ParagraphFamily, styleName), out StyleDefinition? style) && style.Automatic &&
+        (HasAttributes(style.ParagraphProperties) || HasAttributes(style.TextProperties) ||
+         !string.IsNullOrEmpty(style.ListStyleName) || style.MasterPageName is not null);
+
+    private static bool HasAttributes(XElement? properties) =>
+        properties is not null && (properties.HasAttributes || properties.HasElements);
+
     public bool HasGeneralNumberFormat(string? styleName)
     {
         XElement? format = DataFormatFor("table-cell", styleName);

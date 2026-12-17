@@ -3432,8 +3432,11 @@ internal static class OdtReader
                 contextual = stated == "true";
         }
         context.Builder.SetSpacingContext(context.Styles.NamedParagraphStyle(styleName), contextual);
+        bool outerInList = context.ParagraphInList;
+        context.ParagraphInList = list is not null;
         ReadInlineContent(paragraph, context, inherited, inlineDepth);
         context.Builder.FinishParagraph();
+        context.ParagraphInList = outerInList;
     }
 
     /// <summary>
@@ -3915,7 +3918,7 @@ internal static class OdtReader
                 return true;
             case "change":
                 if (id is not null && context.Regions.TryGetValue(id, out OdtChangedRegion? region) && region.Revision.IsDeletion)
-                    ReadDeletion(region, context, depth);
+                    ReadDeletion(region, element, context, depth);
                 return true;
             default:
                 return false;
@@ -3937,14 +3940,36 @@ internal static class OdtReader
     /// joins the text after the mark.
     /// </para>
     /// <para>
-    /// The paragraph the mark is in keeps its style for the text before the
-    /// mark and the text after it. Where nothing came before the mark, the
-    /// first deleted paragraph keeps its own style instead, and the paragraphs
-    /// between keep theirs. A table or a list in the deletion is read as block
-    /// content between them.
+    /// Which paragraph's formatting the joined text keeps is decided as
+    /// LibreOffice 24.2 decides it when it shows the deletion: it moves the
+    /// deleted paragraphs to the mark (<c>SwRangeRedline::MoveFromSection</c>,
+    /// <c>SwNodes::MoveRange</c>), and a deleted paragraph joined to the
+    /// paragraph there hands it its formatting (<c>SwTextNode::CopyCollFormat</c>)
+    /// only where it has formatting of its own: it is a list item or header, a
+    /// heading, or in an automatic style (<see cref="HasOwnFormatting"/>). One
+    /// in a plain paragraph style leaves the paragraph's formatting as it was,
+    /// list and all. So the first deleted paragraph gives its formatting to the
+    /// text before the mark where there is none, the last gives its formatting
+    /// to the text after the mark, and the paragraphs between keep theirs. Where
+    /// text follows the mark, a paragraph in a list keeps its formatting, as
+    /// Writer adds the first deleted paragraph's attributes to those the split
+    /// paragraph already has: soffice keeps a list item's bullet under a first
+    /// deleted paragraph in an automatic style, and a list header unnumbered
+    /// under a list item. Only a deleted list item gives a paragraph outside a
+    /// list its list there.
+    /// </para>
+    /// <para>
+    /// A deletion of one paragraph is text put into the paragraph, and gives
+    /// it its formatting only if the paragraph is still empty: nothing before
+    /// the mark, and nothing after it but other marks, whose text Writer puts
+    /// back after this one's. A deletion of a single empty paragraph is no
+    /// change at all (<c>XMLRedlineImportHelper::InsertIntoDocument</c> drops
+    /// it). The paragraph keeps its page or column break either way, as
+    /// <c>CopyCollFormat</c> keeps the breaks of the paragraph it formats. A
+    /// table or a list in the deletion is read as block content between them.
     /// </para>
     /// </remarks>
-    private static void ReadDeletion(OdtChangedRegion region, OdtReadContext context, int depth)
+    private static void ReadDeletion(OdtChangedRegion region, XElement mark, OdtReadContext context, int depth)
     {
         OdtDocumentBuilder builder = context.Builder;
         if (region.Deleted.Count == 0 || depth > builder.Limits.MaxGroupDepth)
@@ -3964,6 +3989,9 @@ internal static class OdtReader
         bool deletedPageBreak = false;
 
         List<(XElement Element, OdtListContext? List)> items = [.. DeletedItems(region.Deleted, context, outer: null, depth)];
+        bool single = items.Count == 1;
+        bool inList = context.ParagraphInList;
+        (ParagraphStyle Style, InlineStyle Inherited, bool InList)? lastFormatting = null;
         for (int i = 0; i < items.Count; i++)
         {
             (XElement item, OdtListContext? list) = items[i];
@@ -3979,11 +4007,18 @@ internal static class OdtReader
                     context.Styles.ParagraphProperties((string?)item.Attribute(OdtNamespaces.Text + "style-name"))
                         .Select(properties => (string?)properties.Attribute(OdtNamespaces.Fo + "break-after"))
                         .LastOrDefault(value => value is not null) == "page";
+                bool ownFormatting = HasOwnFormatting(item, list, context);
                 if (open is not null)
                 {
                     builder.Resume(open);
-                    if (ReferenceEquals(open, original) && original.IsEmpty)
-                        builder.Restyle(style, inherited);
+                    if (ReferenceEquals(open, original) && original.IsEmpty && ownFormatting &&
+                        (single
+                            ? !IsBareEmptyParagraph(item) && !HasContentAfter(mark)
+                            : !inList || !HasContentAfter(mark)))
+                    {
+                        builder.Restyle(WithBreaksOf(style, original.Style), inherited);
+                        inList = list is not null;
+                    }
                 }
                 else
                 {
@@ -3995,11 +4030,15 @@ internal static class OdtReader
                 // fragment is an empty paragraph on a page of its own.
                 if (isLast && !(startsPage && original.IsEmpty && string.IsNullOrWhiteSpace(item.Value)))
                 {
+                    if (!single && ownFormatting)
+                        lastFormatting = (style, inherited, list is not null);
                     open = builder.Suspend();
                     continue;
                 }
 
-                originalWritten |= ReferenceEquals(open, original) && !original.IsEmpty;
+                // The paragraph the mark is in is written with its breaks,
+                // whichever paragraph's formatting it took.
+                originalWritten |= ReferenceEquals(open, original);
                 builder.FinishParagraph();
                 open = null;
                 continue;
@@ -4027,7 +4066,8 @@ internal static class OdtReader
         context.HoldBreak(heldBreak);
 
         // The text after the mark joins the last deleted paragraph, in the
-        // style of the paragraph the mark is in. A page break it opened with
+        // style of the paragraph the mark is in unless the last deleted
+        // paragraph has formatting of its own. A page break it opened with
         // has been taken by the text before the mark if that was written.
         ParagraphStyle continued = originalWritten
             ? original.Style with { PageBreakBefore = false, ColumnBreakBefore = false }
@@ -4035,15 +4075,92 @@ internal static class OdtReader
         if (open is not null)
         {
             builder.Resume(open);
+            InlineStyle markStyle = original.MarkStyle;
+            if (single)
+            {
+                // One paragraph's text: the paragraph keeps the style it has now.
+                continued = open.Style;
+                markStyle = open.MarkStyle;
+            }
+            else if (lastFormatting is (ParagraphStyle last, InlineStyle lastInherited, bool lastInList))
+            {
+                continued = WithBreaksOf(last, continued);
+                markStyle = lastInherited;
+                inList = lastInList;
+            }
+            else
+            {
+                inList = context.ParagraphInList;
+            }
+
             if (open.Style.PageBreakBeforeInDeletion && !continued.PageBreakBefore)
                 continued = continued with { PageBreakBefore = true, PageBreakBeforeInDeletion = true, ColumnBreakBefore = false };
-            builder.Restyle(continued, original.MarkStyle);
+            builder.Restyle(continued, markStyle);
         }
         else
         {
             builder.StartParagraph(continued, original.MarkStyle);
+            inList = context.ParagraphInList;
         }
+
+        context.ParagraphInList = inList;
     }
+
+    /// <summary>
+    /// True when a deleted paragraph has paragraph formatting of its own, which
+    /// Writer holds as attributes of the paragraph itself: it is in a list, it
+    /// is a heading (its outline level), or its style is an automatic style
+    /// that states anything. A paragraph in a plain paragraph style has none,
+    /// and joined to another paragraph it leaves that one's formatting alone.
+    /// </summary>
+    private static bool HasOwnFormatting(XElement paragraph, OdtListContext? list, OdtReadContext context) =>
+        list is not null || paragraph.Name == OdtNamespaces.Text + "h" ||
+        context.Styles.HasAutomaticParagraphAttributes((string?)paragraph.Attribute(OdtNamespaces.Text + "style-name"));
+
+    /// <summary>
+    /// True when a deleted paragraph holds nothing: no text, and no markup
+    /// but empty spans.
+    /// </summary>
+    private static bool IsBareEmptyParagraph(XElement paragraph) =>
+        paragraph.Value.Length == 0 && paragraph.Descendants().All(element => element.Name == OdtNamespaces.Text + "span");
+
+    /// <summary>
+    /// True when the paragraph a change mark is in has text or an object after
+    /// the mark. Other marks, bookmarks and spans add none.
+    /// </summary>
+    private static bool HasContentAfter(XElement mark)
+    {
+        XElement? paragraph = mark.Ancestors().FirstOrDefault(element =>
+            element.Name == OdtNamespaces.Text + "p" || element.Name == OdtNamespaces.Text + "h");
+        if (paragraph is null)
+            return false;
+
+        foreach (XNode node in paragraph.DescendantNodes().Where(node => node.IsAfter(mark)))
+        {
+            if (node is XText text && !string.IsNullOrWhiteSpace(text.Value))
+                return true;
+            if (node is XElement element && !(element.Name.Namespace == OdtNamespaces.Text && MarkupWithoutContent.Contains(element.Name.LocalName)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The <c>text:</c> elements in a paragraph that hold no text or object of their own.</summary>
+    private static readonly HashSet<string> MarkupWithoutContent =
+    [
+        "span", "a", "change", "change-start", "change-end", "bookmark", "bookmark-start", "bookmark-end",
+        "reference-mark", "reference-mark-start", "reference-mark-end", "soft-page-break",
+    ];
+
+    /// <summary><paramref name="style"/> with the page and column breaks of <paramref name="breaks"/>.</summary>
+    private static ParagraphStyle WithBreaksOf(ParagraphStyle style, ParagraphStyle breaks) => style with
+    {
+        PageBreakBefore = breaks.PageBreakBefore,
+        ColumnBreakBefore = breaks.ColumnBreakBefore,
+        PageBreakBeforeInDeletion = breaks.PageBreakBeforeInDeletion,
+        SoftPageBreakBefore = breaks.SoftPageBreakBefore,
+    };
 
     /// <summary>
     /// A deletion's content as the paragraphs and blocks it is read as, in

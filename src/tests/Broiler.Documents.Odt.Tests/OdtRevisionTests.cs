@@ -195,4 +195,97 @@ public sealed class OdtRevisionTests
             Assert.Equal(document.Paragraphs[i].MarkStyle.IsDeleted, read.Paragraphs[i].MarkStyle.IsDeleted);
         }
     }
+
+    [Fact]
+    public void A_Page_Break_Before_The_Mark_Starts_The_Page_At_The_First_Deleted_Paragraph_Only()
+    {
+        // soffice puts "x" at the top of page 2 and "ytail" under it: the break
+        // the paragraph above hands over is taken once, by the text before the
+        // mark that the first deleted paragraph joins (tdf136929_framesOfParagraph.odt).
+        string automatic = "<style:style style:name=\"PB\" style:family=\"paragraph\">" +
+            "<style:paragraph-properties fo:break-after=\"page\"/></style:style>";
+        RichTextDocument document = OdtTestPackage.ReadBody(
+            Regions(Region("c1", "deletion", "Ben", "<text:p>x</text:p><text:p>y</text:p>")) +
+            "<text:p text:style-name=\"PB\">a</text:p><text:p><text:change text:change-id=\"c1\"/>tail</text:p>",
+            automatic).Document;
+
+        Assert.Equal(["a", "x", "ytail"], document.Paragraphs.Select(paragraph => paragraph.Text));
+        Assert.True(document.Paragraphs[1].Style.PageBreakBefore);
+        Assert.False(document.Paragraphs[2].Style.PageBreakBefore);
+    }
+
+    /// <summary>
+    /// Which list a paragraph joined across a put-back deletion is in. Writer
+    /// moves the deleted paragraphs to the mark, and a deleted paragraph joined
+    /// to the paragraph there gives it all its formatting only if it has
+    /// formatting of its own - a list item ("L") or an automatic style ("A"),
+    /// not a plain paragraph style ("N") - and, for a deletion of one
+    /// paragraph, only if the paragraph is still empty. tdf130685.odt stacks
+    /// dozens of marks in one list header ("H"). Each expectation is the
+    /// labels soffice exports for that markup ("*" for a bullet).
+    /// </summary>
+    /// <param name="body">The paragraph: its kind, then its text with <c>#id</c> marks between "|".</param>
+    /// <param name="changes">Each deletion: its id, then its paragraphs as kind and text between "/".</param>
+    /// <param name="expected">The paragraphs read, "*" before each that is a list item, between " | ".</param>
+    [Theory]
+    // The first deleted paragraph gives its list to an empty paragraph, the
+    // last gives it to the text after the mark.
+    [InlineData("N:|#a|B", "a=L:x/L:y", "*x | *yB")]
+    [InlineData("N:A|#a|B", "a=L:x/L:y", "Ax | *yB")]
+    [InlineData("L:A|#a|B", "a=A:x/A:y", "*Ax | yB")]
+    [InlineData("L:|#a", "a=A:x/A:y", "x | y")]
+    // A deleted paragraph in a plain style leaves the paragraph's list alone.
+    [InlineData("L:|#a", "a=N:x/N:y", "*x | *y")]
+    [InlineData("L:|#a", "a=N:x", "*x")]
+    // With text after the mark a list item keeps its list, and a list header
+    // stays unnumbered; a paragraph outside a list takes a deleted item's.
+    [InlineData("L:|#a|B", "a=A:x/N:y", "*x | *yB")]
+    [InlineData("H:|#a|B", "a=L:x/A:y", "x | yB")]
+    [InlineData("N:|#a|B", "a=L:x/N:y", "*x | yB")]
+    // One paragraph's text formats the paragraph only while it is empty, and
+    // marks put back one after another see each other's text.
+    [InlineData("L:|#a|B", "a=A:x", "*xB")]
+    [InlineData("L:|#a|#b", "a=A:x, b=N:y", "xy")]
+    [InlineData("L:|#a|#b", "a=N:x, b=A:y", "*xy")]
+    [InlineData("N:|#a|#b", "a=L:x/L:w, b=A:u", "*x | *wu")]
+    [InlineData("H:|#a|#b|#c|#d", "a=L:x/L:, b=A:u, c=A:v, d=L:/L:z", "*x | uv | *z")]
+    // A deletion of one empty paragraph is no change at all.
+    [InlineData("L:|#a|#b", "a=A:, b=N:y", "*y")]
+    public void A_Paragraph_Joined_Across_A_Deletion_Takes_The_List_Writer_Gives_It(string body, string changes, string expected)
+    {
+        string automatic = "<style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Standard\">" +
+            "<style:paragraph-properties fo:text-align=\"start\"/></style:style>";
+        string styles = "<office:styles>" +
+            "<style:style style:name=\"Standard\" style:family=\"paragraph\"/>" +
+            "<text:list-style style:name=\"L1\"><text:list-level-style-bullet text:level=\"1\" text:bullet-char=\"•\"/></text:list-style>" +
+            "</office:styles>";
+
+        string[] regions = [.. changes.Split(", ").Select(change =>
+        {
+            string[] parts = change.Split('=', 2);
+            return Region(parts[0], "deletion", "Ben", string.Concat(parts[1].Split('/').Select(item => Mini(item, continued: true))));
+        })];
+        string paragraph = string.Concat(body[2..].Split('|').Select(part =>
+            part.StartsWith('#') ? "<text:change text:change-id=\"" + part[1..] + "\"/>" : part));
+
+        RichTextDocument document = OdtTestPackage.ReadStyled(
+            Regions(regions) + Mini(body[..2] + paragraph, continued: false), styles, automatic).Document;
+
+        Assert.Equal(expected, string.Join(" | ", document.Paragraphs.Select(read =>
+            (read.Style.ListKind == ListKind.None ? "" : "*") + read.Text)));
+
+        // A paragraph of the kind and content given as "K:content".
+        static string Mini(string item, bool continued)
+        {
+            string content = item[2..];
+            string list = "<text:list text:style-name=\"L1\"" + (continued ? " text:continue-numbering=\"true\"" : "") + ">";
+            return item[0] switch
+            {
+                'L' => list + "<text:list-item><text:p>" + content + "</text:p></text:list-item></text:list>",
+                'H' => list + "<text:list-header><text:p>" + content + "</text:p></text:list-header></text:list>",
+                'A' => "<text:p text:style-name=\"P1\">" + content + "</text:p>",
+                _ => "<text:p>" + content + "</text:p>",
+            };
+        }
+    }
 }
