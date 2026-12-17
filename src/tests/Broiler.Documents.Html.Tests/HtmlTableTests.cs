@@ -71,6 +71,23 @@ public sealed class HtmlTableTests
         Assert.Single(table.Rows[1].Cells[0].Tables);
     }
 
+    [Theory]
+    [InlineData("", 1.4)]
+    [InlineData(" cellpadding='1'", 1.4)]
+    [InlineData(" cellpadding='4'", 3)]
+    [InlineData(" cellpadding='0'", 0)]
+    [InlineData(" cellpadding='0' border='1'", 1.4)]
+    public void Cell_Padding_Is_At_Least_Writers_Minimum_Unless_Stated_Away(string attributes, double padding)
+    {
+        RichTextDocument document = Read("<table" + attributes + "><tr><td>A</td></tr></table>");
+
+        TableCellPadding cell = Assert.Single(document.Tables).Rows[0].Cells[0].Padding!.Value;
+        Assert.Equal(padding, cell.Left, 6);
+        Assert.Equal(padding, cell.Top, 6);
+        Assert.Equal(padding, cell.Right, 6);
+        Assert.Equal(padding, cell.Bottom, 6);
+    }
+
     private static RichTextDocument Read(string html) =>
         new HtmlDocumentCodec().Read(new MemoryStream(Encoding.UTF8.GetBytes(html))).Document;
 }
