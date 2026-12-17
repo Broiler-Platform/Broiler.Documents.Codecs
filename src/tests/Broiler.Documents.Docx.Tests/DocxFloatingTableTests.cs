@@ -197,6 +197,46 @@ public sealed class DocxFloatingTableTests
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "docx.table.floating");
     }
 
+    [Fact]
+    public void A_Nested_Table_Offset_From_The_Margin_Keeps_Its_Position()
+    {
+        // LibreOffice keeps a floating table in a cell inside the cell, so a
+        // margin across resolves against the cell as the text anchor does
+        // (tdf170477.docx's Table5).
+        string inner = Table("<w:tblpPr w:vertAnchor=\"text\" w:horzAnchor=\"margin\" w:tblpX=\"-108\" w:tblpY=\"55\"/>", "inner");
+        string outer = "<w:tbl><w:tblPr/>" + Grid + "<w:tr><w:tc><w:tcPr/>" + inner +
+            DocxTestPackage.Paragraph("after") + "</w:tc></w:tr></w:tbl>";
+
+        DocumentReadResult result = DocxTestPackage.ReadBody(outer);
+
+        DocumentTable table = Assert.Single(result.Document.Tables);
+        Assert.Null(table.Position);
+        TablePosition position = Assert.IsType<TablePosition>(Assert.Single(table.Rows[0].Cells[0].Tables).Position);
+        Assert.Equal(TableAnchor.Margin, position.HorizontalAnchor);
+        Assert.Equal(TableAnchor.Text, position.VerticalAnchor);
+        Assert.Equal(2.75, position.Y, 3);
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Code == "docx.table.floating");
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public void A_Table_Straight_After_A_Floating_One_Is_Parted_From_It_By_An_Empty_Paragraph(bool firstFloats, int between)
+    {
+        // tdf134227.docx: LibreOffice's import gives the floating table an
+        // empty paragraph to hang from when another table follows it at once.
+        string first = Table(firstFloats ? "<w:tblpPr w:vertAnchor=\"text\" w:tblpX=\"120\" w:tblpY=\"1\"/>" : "", "first");
+        RichTextDocument document = Read(first + Table("", "second") + DocxTestPackage.Paragraph("after"));
+
+        Assert.Equal(2, document.Tables.Count);
+        Assert.Equal(1 + between, document.Tables[1].ParagraphIndex);
+        if (between > 0)
+        {
+            Assert.Equal(string.Empty, document.Paragraphs[1].Text);
+            Assert.Null(document.Tables.SingleOrDefault(table => table.ParagraphIndex <= 1 && 1 < table.ParagraphEnd));
+        }
+    }
+
     [Theory]
     [InlineData(TableAlignment.None, TableAlignment.None)]
     [InlineData(TableAlignment.Center, TableAlignment.End)]

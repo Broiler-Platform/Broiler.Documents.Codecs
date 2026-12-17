@@ -8,6 +8,7 @@ using System.IO.Compression;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
 using Broiler.Graphics.Color;
+using Broiler.Graphics.Imaging;
 
 namespace Broiler.Documents.Docx;
 
@@ -70,6 +71,20 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
         var resource = DocumentImageFormats.CreateEncodedResource(png, "image/png");
         return Admit(new InlineImage(resource, default, width, height, altText, name), DocumentResourceDisposition.Embedded, diagnostics);
     }
+
+    /// <summary>
+    /// Admits the box an inline WordArt string is drawn into: a picture of the
+    /// shape's size with no payload of its own, which marks nothing where it
+    /// stands and carries the string for the page to draw
+    /// (<see cref="InlineImage.WordArt"/>). Its alternative text is the string.
+    /// </summary>
+    public InlineImage? AdmitWordArt(InlineWordArt wordArt, double width, double height, IDocxImageDiagnostics diagnostics) =>
+        Admit(new InlineImage(BImageResource.FromEncoded(ReadOnlyMemory<byte>.Empty, "application/octet-stream"), default,
+                width, height, string.Join(" ", wordArt.Lines), "WordArt", isMissingPayload: true, marksMissingPayload: false)
+            {
+                WordArt = wordArt,
+            },
+            DocumentResourceDisposition.Generated, diagnostics);
 
     /// <summary>Reads an embedded diagram cache through the package's existing XML limits.</summary>
     public DocxDiagram.Cache? ReadDiagram(XElement references, XElement anchor, DocxRelationships relationships,

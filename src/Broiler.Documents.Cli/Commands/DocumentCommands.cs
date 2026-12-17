@@ -333,9 +333,10 @@ public static class DocumentCommands
     /// does for the corpus samples built that way.
     /// </para>
     /// <para>
-    /// An inline WordArt shape's string is not written either
-    /// (<see cref="InlineStyle.IsShapeText"/>): LibreOffice imports the shape
-    /// as a drawing set as a character.
+    /// An inline WordArt shape's string is not written either: LibreOffice
+    /// imports the shape as a drawing set as a character, and so does the DOCX
+    /// reader (<see cref="InlineImage.WordArt"/>); shape text a reader keeps as
+    /// runs is marked <see cref="InlineStyle.IsShapeText"/>.
     /// </para>
     /// <para>
     /// A bullet is written as LibreOffice's text export writes one: not the

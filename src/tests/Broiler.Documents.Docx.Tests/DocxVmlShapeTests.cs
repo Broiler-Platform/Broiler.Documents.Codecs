@@ -247,16 +247,54 @@ public sealed class DocxVmlShapeTests
     }
 
     [Fact]
-    public void An_Inline_WordArt_Shape_Draws_Its_String()
+    public void An_Inline_WordArt_Shape_Is_A_Box_Of_Its_Size_Carrying_Its_String()
     {
+        // LibreOffice imports an inline WordArt shape as a drawing set as a
+        // character, so it stands in its line at the shape's size, and the
+        // page fits the string's glyphs into it.
         DocumentReadResult result = Read(
             "<v:shapetype id='t172'><v:textpath on='t'/></v:shapetype>" +
             "<v:shape type='#t172' style='width:60pt;height:91.5pt' fillcolor='black'>" +
             "<v:textpath style='font-family:\"Arial Narrow\";font-size:12pt' string='Watch LIVE&#xA;ask'/></v:shape>");
 
         RichTextParagraph paragraph = Assert.Single(result.Document.Paragraphs);
-        Assert.StartsWith("Watch LIVE\u2028ask", paragraph.Text);
+        Assert.Equal(InlineImage.PlaceholderText + "body", paragraph.Text);
+        InlineImage box = Assert.IsType<InlineImage>(paragraph.Runs[0].Style.Image);
+        Assert.Equal(60, box.Width);
+        Assert.Equal(91.5, box.Height);
+        Assert.True(box.IsMissingPayload);
+        Assert.False(box.MarksMissingPayload);
+        InlineWordArt wordArt = Assert.IsType<InlineWordArt>(box.WordArt);
+        Assert.Equal(["Watch LIVE", "ask"], wordArt.Lines);
+        Assert.Equal("Arial Narrow", wordArt.FontFamily);
+        Assert.Equal(new BColor(0, 0, 0), wordArt.Fill);
+        // "t172" names no type number, so the box is the envelope.
+        Assert.Equal(WordArtSlant.None, wordArt.Slant);
         Assert.Contains(result.Diagnostics, d => d.Code == "docx.shape.wordart");
+    }
+
+    [Theory]
+    [InlineData("172", null, WordArtSlant.Up, 12000.0 / 21600)]
+    [InlineData("172", "8000", WordArtSlant.Up, 8000.0 / 21600)]
+    [InlineData("173", null, WordArtSlant.Down, 9600.0 / 21600)]
+    [InlineData("173", "15000", WordArtSlant.Down, 6600.0 / 21600)]
+    [InlineData("136", null, WordArtSlant.None, 0)]
+    public void A_Slanted_WordArt_Shape_Carries_Its_Envelope(string type, string? adjust, WordArtSlant slant, double rise)
+    {
+        // testWordArtWithinDraingtool.docx: Word's "slant up" (o:spt 172)
+        // runs its top edge from the adjust value at the left to the top right
+        // corner, and LibreOffice shears the glyphs with it. Slant down (173)
+        // falls by the rest of 21600. The value defaults to 12000 for both.
+        DocumentReadResult result = Read(
+            "<v:shapetype id='_x0000_t" + type + "' xmlns:o='urn:schemas-microsoft-com:office:office' o:spt='" + type + "' " +
+            "adj='12000'><v:textpath on='t' fitshape='t'/></v:shapetype>" +
+            "<v:shape type='#_x0000_t" + type + "' style='width:60pt;height:91.5pt'" + (adjust is null ? "" : " adj='" + adjust + "'") + ">" +
+            "<v:textpath style='font-family:\"Arial\"' string='Watch LIVE'/></v:shape>");
+
+        InlineWordArt wordArt = Assert.IsType<InlineWordArt>(
+            Assert.Single(result.Document.Paragraphs).Runs[0].Style.Image?.WordArt);
+        Assert.Equal(slant, wordArt.Slant);
+        Assert.Equal(rise, wordArt.SlantAdjust, 6);
     }
 
     [Fact]
@@ -273,7 +311,7 @@ public sealed class DocxVmlShapeTests
             "</w:pict></w:r></w:p></w:txbxContent></v:textbox></v:shape>");
 
         DocumentShape box = Assert.Single(result.Document.Shapes);
-        Assert.Contains(box.Paragraphs, p => p.Text.Contains("Homer was sleeping"));
+        Assert.Contains(box.Paragraphs, p => p.Runs.Any(run => run.Style.Image?.WordArt?.Lines.Contains("Homer was sleeping") == true));
         Assert.DoesNotContain(result.Diagnostics, d => d.Code == "docx.shape.geometry");
     }
 

@@ -173,32 +173,35 @@ public sealed class DocxIssue249ImagesShapesTests
     }
 
     [Fact]
-    public void An_Inline_WordArt_String_Is_Marked_As_Shape_Text()
+    public void An_Inline_WordArt_String_Is_Not_Paragraph_Text()
     {
         // fdo77727.docx: the inline WordArt "Currents" is drawn in its line,
-        // but LibreOffice's text export does not write it.
+        // but LibreOffice's text export does not write it: it imports the
+        // shape as a drawing set as a character, and so is it read.
         DocumentReadResult result = DocxTestPackage.ReadBody(
             "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"width:285.3pt;height:37.35pt\" fillcolor=\"#4e6128\">" +
             "<v:textpath on=\"t\" style=\"font-family:&quot;Times New Roman&quot;\" string=\"Currents\"/></v:shape></w:pict></w:r>" +
             "<w:r><w:t>Combat</w:t></w:r></w:p>");
 
         RichTextParagraph paragraph = Assert.Single(result.Document.Paragraphs);
-        Assert.Equal("CurrentsCombat", paragraph.Text);
-        Assert.True(paragraph.Runs[0].Style.IsShapeText);
-        Assert.False(paragraph.Runs[^1].Style.IsShapeText);
+        Assert.Equal(InlineImage.PlaceholderText + "Combat", paragraph.Text);
+        Assert.Equal(["Currents"], paragraph.Runs[0].Style.Image?.WordArt?.Lines);
+        Assert.Null(paragraph.Runs[^1].Style.Image);
     }
 
     [Fact]
     public void A_WordArt_Size_Fitted_To_Its_Box_Is_In_Whole_Half_Points()
     {
         // fdo77727.docx: "Currents" was fitted at 31.125 points, which w:sz
-        // can only state as 31, so a re-saved document read back smaller.
-        RichTextParagraph paragraph = Assert.Single(DocxTestPackage.ReadBody(
-            "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"width:285.3pt;height:37.35pt\" fillcolor=\"#4e6128\">" +
+        // can only state as 31, so a re-saved document read back smaller. A
+        // floating text path that is not one of the WordArt types is still set
+        // as text at the fitted size.
+        DocumentShape shape = Assert.Single(DocxTestPackage.ReadBody(
+            "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"position:absolute;width:285.3pt;height:37.35pt\" fillcolor=\"#4e6128\">" +
             "<v:textpath on=\"t\" style=\"font-family:&quot;Times New Roman&quot;\" string=\"Currents\"/></v:shape></w:pict></w:r>" +
-            "<w:r><w:t>Combat</w:t></w:r></w:p>").Document.Paragraphs);
+            "<w:r><w:t>Combat</w:t></w:r></w:p>").Document.Shapes);
 
-        float size = Assert.IsType<float>(paragraph.Runs[0].Style.FontSize);
+        float size = Assert.IsType<float>(Assert.Single(shape.Paragraphs).Runs[0].Style.FontSize);
         Assert.Equal(Math.Floor(size * 2) / 2, size);
     }
 
