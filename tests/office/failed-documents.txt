@@ -303,7 +303,6 @@ ooxmlexport/data/tdf164065.docx
 ooxmlexport/data/tdf164474.docx
 ooxmlexport/data/tdf164500_framePrBeforeTable.docx
 ooxmlexport/data/tdf164901.docx
-ooxmlexport/data/tdf165047_contextualSpacingTopMargin.docx
 ooxmlexport/data/tdf166102.fodt
 ooxmlexport/data/tdf166850_24.2.7.2.fodt
 ooxmlexport/data/tdf167527_title_letters_cut_from_below.docx
