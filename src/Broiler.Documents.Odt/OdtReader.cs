@@ -5099,6 +5099,7 @@ internal static class OdtReader
             FontFamily = string.IsNullOrWhiteSpace(style.FontFamily) ? WriterDefaultFontFamily : style.FontFamily,
             RunningBandsEndAtLastLine = true,
             ColumnBreaksNeedColumns = true,
+            KeptTablesSplitWhereTheyStart = true,
         };
     }
 

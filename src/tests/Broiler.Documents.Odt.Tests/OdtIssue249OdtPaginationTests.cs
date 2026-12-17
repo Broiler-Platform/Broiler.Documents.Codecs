@@ -170,4 +170,12 @@ public sealed class OdtIssue249OdtPaginationTests
     {
         Assert.True(OdtTestPackage.ReadBody(OdtTestPackage.Paragraph("x")).Document.StyleDefaults.ColumnBreaksNeedColumns);
     }
+
+    [Fact]
+    public void An_Odt_Documents_Kept_Tables_Longer_Than_A_Page_Split_Where_They_Start()
+    {
+        // tdf34957.odt: Writer splits a keep-with-next table that needs more
+        // than a page under the paragraph before it rather than on a new page.
+        Assert.True(OdtTestPackage.ReadBody(OdtTestPackage.Paragraph("x")).Document.StyleDefaults.KeptTablesSplitWhereTheyStart);
+    }
 }
