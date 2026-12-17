@@ -1416,6 +1416,7 @@ internal static class OdtReader
                 (string?)graphic?.Attribute(OdtNamespaces.Draw + "auto-grow-height") != "false",
             WrapMargins = ReadWrapMargins(graphic),
             MinimumWrapRoom = MinimumWrapRoom(graphic),
+            BoundedByPage = LeavesCellFlow(drawing, inheritedAnchor, graphic, context),
             OutlinePaths = ReadOutlinePaths(drawing, width, height, rotation),
         };
         context.Builder.AddShape(shape);
@@ -4772,9 +4773,31 @@ internal static class OdtReader
         {
             WrapMargins = ReadWrapMargins(graphic),
             MinimumWrapRoom = MinimumWrapRoom(graphic),
+            BoundedByPage = LeavesCellFlow(frame, inheritedAnchor, graphic, context),
         });
         return true;
     }
+
+    /// <summary>
+    /// Whether an object anchored to a paragraph in a table cell is laid out
+    /// against the page rather than inside the cell: its style does not say
+    /// <c>style:flow-with-text="true"</c> (Writer's "Follow text flow",
+    /// <c>SwFormatFollowTextFlow</c>, off by default and when absent).
+    /// </summary>
+    /// <remarks>
+    /// Writer leaves such an object on the page its paragraph starts, however
+    /// far down it reaches, when the row splits below it (tdf116501.odt's
+    /// picture hangs past the foot of page one while its cell's line goes on to
+    /// page two). Only an object anchored to the paragraph: one anchored to a
+    /// character belongs to the part of the paragraph that holds the
+    /// character, and goes on with its text. Outside a table the reader leaves
+    /// it unset: there the body's flow already decides where the paragraph goes.
+    /// </remarks>
+    private static bool LeavesCellFlow(XElement drawing, string? inheritedAnchor, XElement? graphic, OdtReadContext context) =>
+        context.TableDepth > 0 &&
+        ((string?)drawing.Attribute(OdtNamespaces.Text + "anchor-type") ?? inheritedAnchor ??
+            (string?)graphic?.Attribute(OdtNamespaces.Text + "anchor-type")) == "paragraph" &&
+        (string?)graphic?.Attribute(OdtNamespaces.Style + "flow-with-text") != "true";
 
     private static TextAlignment? ReadCellHorizontalAlignment(XElement? properties) =>
         (string?)properties?.Attribute(OdtNamespaces.Style + "horizontal-pos") switch

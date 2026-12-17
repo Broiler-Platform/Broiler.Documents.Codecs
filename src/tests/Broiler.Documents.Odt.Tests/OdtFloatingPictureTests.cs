@@ -45,6 +45,31 @@ public sealed class OdtFloatingPictureTests
         Assert.Equal(fromCell, Assert.Single(document.Shapes).OffsetXFromCell);
     }
 
+    [Theory]
+    [InlineData("paragraph", "", true)]
+    [InlineData("paragraph", "style:flow-with-text=\"false\" ", true)]
+    [InlineData("paragraph", "style:flow-with-text=\"true\" ", false)]
+    [InlineData("char", "", false)]
+    public void A_Table_Picture_Not_Following_The_Text_Flow_Is_Bounded_By_The_Page(string anchor, string flow, bool bounded)
+    {
+        // tdf116501.odt: Writer leaves such a picture on the page its cell's
+        // paragraph starts, while the paragraph's text goes on to the next.
+        string styles = OdtTestPackage.Style("image", "<style:graphic-properties " + flow + "style:wrap=\"none\"/>",
+            family: "graphic");
+        var document = OdtTestPackage.ReadWithPictures(
+            "<table:table><table:table-row><table:table-cell><text:p>" + Frame(anchor: anchor, styleName: "image") +
+            "Caption</text:p></table:table-cell></table:table-row></table:table>", Pictures(),
+            automaticStylesXml: styles).Document;
+
+        Assert.Equal(bounded, Assert.Single(document.Shapes).BoundedByPage);
+    }
+
+    [Fact]
+    public void A_Body_Picture_Is_Not_Marked_Bounded_By_The_Page()
+    {
+        Assert.False(Assert.Single(ReadInParagraph(Frame()).Document.Shapes).BoundedByPage);
+    }
+
     [Fact]
     public void Missing_And_Empty_Graphic_Styles_Default_To_Top_And_Bottom_Wrapping()
     {
