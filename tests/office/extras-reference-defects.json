@@ -607,6 +607,28 @@
       ],
       "evidence": "The body ends in empty paragraphs with 75% proportional line spacing. LibreOffice 24.2 lays an empty paragraph out through its FormatEmpty shortcut, which takes the font height without the spacing, so the body overflows and the pinned PDF ends in a blank second page. The fix ('do not use FormatEmpty for proportional spacing < 100%', master 2025-05-20, cherry-picked to libreoffice-25-2) changed the sample's test from asserting two pages ('Ideally this would be 1, matching Word') to asserting one. Local LibreOffice 26.8.3.1 exports one page, as broilerdoc draws it, and broilerdoc's page one matches the pinned PDF's. The text export is the same either way.",
       "reference": "docs/notes/office-codecs-issue-54.md"
+    },
+    {
+      "id": "tdf170846-floating-table-moves-forward",
+      "bug": "tdf#170846",
+      "fixedIn": "26.2",
+      "fixCommits": [
+        "52172dbd3e290fb92fd8169803c6df5498990466",
+        "4c53ed28749d408ac961ea2d747c257d72d93e3b"
+      ],
+      "upstreamTests": [
+        "sw/qa/extras/layout/layout6.cxx testTdf170846_1",
+        "sw/qa/extras/layout/layout6.cxx testTdf170846_2"
+      ],
+      "axes": [
+        "pixel"
+      ],
+      "samples": [
+        "layout/data/tdf170846_1.docx",
+        "layout/data/tdf170846_2.docx"
+      ],
+      "evidence": "Each sample anchors a floating table near the foot of page 1 whose first row does not fit there: tdf170846_1's row states an 84.8 pt minimum height, and tdf170846_2's row is paragraphs that keep with the next and keep their lines. The upstream tests pin the fixed layout: no table on page 1, the whole table on page 2. The fix ('tdf#170846: Use InsertMovedFwdFrame to move floating table forward', master 2026-02-18, cherry-picked to libreoffice-26-2 and first released in 26.2.2) moves the frame forward with its anchor paragraph. The office-references-v4 PDFs, made by LibreOffice 24.2.7.2, show the defect: tdf170846_1 draws the first row at the foot of page 1 and loses rows A2 and A3 (page 2 holds only 'end'), and tdf170846_2 leaves the frame at its anchor, cut off at the foot of page 1. Local LibreOffice 26.8.3.1 draws page 1 blank and the table on page 2 with the text after it below, as broilerdoc does with Broiler.Documents' floating-table change. The text projections are not affected: LibreOffice's text export leaves the frames out.",
+      "reference": "docs/notes/office-codecs-issue-57.md"
     }
   ]
 }

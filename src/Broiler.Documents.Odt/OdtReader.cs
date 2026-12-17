@@ -358,12 +358,20 @@ internal static class OdtReader
             }
             return styleEntry;
         }
+        // Every paragraph that names a master page starts that page style afresh,
+        // so each start gets a sequence of its own. The layout reads two sections
+        // holding the same instance as one run of pages - the text sections
+        // under one master page - and advances the sequence across the break
+        // instead of restarting it. Sharing the cached instance did that to a
+        // second start on the same master: tdf136929_framesOfParagraph.odt's
+        // closing paragraph names "First Page" again, which has no footer, and
+        // its page took the "Standard" footer that follows a first page.
         PageStyleSequence? SequenceFor(XElement? first)
         {
             if (first is null)
                 return null;
             if (sequenceCache.TryGetValue(first, out PageStyleSequence? existingSequence))
-                return existingSequence;
+                return new PageStyleSequence(existingSequence.Styles, existingSequence.RepeatFrom);
             var seen = new Dictionary<XElement, int>();
             var sequence = new List<PageStyle>();
             XElement? master = first;
