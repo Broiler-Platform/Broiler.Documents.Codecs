@@ -1841,10 +1841,11 @@ internal static class DocxReader
     /// anchored picture goes to <see cref="ReadFloatingPicture"/> instead.
     /// </summary>
     /// <summary>
-    /// An inline VML WordArt shape (<c>v:textpath</c>) is drawn as its string
-    /// in the shape's font, sized so the longest line fits the shape's width
-    /// and the lines its height. Word and LibreOffice stretch each glyph to the
-    /// path instead; the text at least lands where their ink is.
+    /// An inline VML WordArt shape (<c>v:textpath</c>) stands in its line as a
+    /// box of the shape's size, as LibreOffice imports it: a drawing set as a
+    /// character. The page draws the string into the box with its glyphs
+    /// fitted to the shape's envelope (<see cref="InlineWordArt"/>), sheared
+    /// with the edges of a slanted one.
     /// </summary>
     private static bool ReadVmlWordArt(XElement picture, DocxReadContext context, InlineStyle style)
     {
@@ -1859,13 +1860,19 @@ internal static class DocxReader
             ReadVmlTextPath(shape, width, height, style) is not { } wordArt)
             return false;
 
-        context.Builder.AppendText(string.Join((char)0x2028, wordArt.Lines), wordArt.Style with
+        BColor fill = DocxVml.TryColor((string?)shape.Attribute("fillcolor"), out BColor color) ? color : style.Foreground;
+        (WordArtSlant slant, double adjust) = ReadVmlTextSlant(shape);
+        var art = new InlineWordArt(wordArt.Lines, wordArt.Style.FontFamily ?? "Arial", wordArt.Style.Bold, wordArt.Style.Italic,
+            fill.IsEmpty ? InlineStyle.Default.Foreground : fill)
         {
-            Foreground = DocxVml.TryColor((string?)shape.Attribute("fillcolor"), out BColor color) ? color : style.Foreground,
-            IsShapeText = true,
-        });
+            Slant = slant,
+            SlantAdjust = adjust,
+        };
+        if (context.Images.AdmitWordArt(art, width, height, context.Builder) is not { } box)
+            return false;
+        context.Builder.AppendText(InlineImage.PlaceholderText, style with { Image = box });
         context.Builder.AddDiagnosticOnce("docx.shape.wordart",
-            "A VML WordArt shape was drawn as plain text in its box; its glyphs are not fitted to the text path.");
+            "A VML WordArt shape's glyphs were fitted to its box; they are not bent along a curved text path.");
         return true;
     }
 
@@ -3011,7 +3018,14 @@ internal static class DocxReader
     /// else its <c>v:shapetype</c>'s, else the number in Word's
     /// <c>#_x0000_tNNN</c> type reference.
     /// </summary>
-    private static bool IsVmlTextShapeType(XElement shape)
+    private static bool IsVmlTextShapeType(XElement shape) => VmlShapeTypeNumber(shape) is >= 136 and <= 175;
+
+    /// <summary>
+    /// A VML shape's type number (<c>o:spt</c>): its own, else its
+    /// <c>v:shapetype</c>'s, else the number in Word's <c>#_x0000_tNNN</c>
+    /// type reference. Null when none states one.
+    /// </summary>
+    private static double? VmlShapeTypeNumber(XElement shape)
     {
         XNamespace office = "urn:schemas-microsoft-com:office:office";
         string? typeId = ((string?)shape.Attribute("type"))?.TrimStart('#');
@@ -3020,8 +3034,35 @@ internal static class DocxReader
                 .FirstOrDefault(type => (string?)type.Attribute("id") == typeId)?.Attribute(office + "spt"));
         if (spt is null && typeId is not null && typeId.StartsWith("_x0000_t", StringComparison.Ordinal))
             spt = typeId["_x0000_t".Length..];
-        return double.TryParse(spt, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) &&
-            number is >= 136 and <= 175;
+        return double.TryParse(spt, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ? number : null;
+    }
+
+    /// <summary>
+    /// The envelope of a VML WordArt shape whose edges are straight lines that
+    /// are not level: slant up (<c>o:spt="172"</c>, <c>textSlantUp</c>) and
+    /// slant down (173). Their edges run from the adjust value to the top or
+    /// bottom corner (EnhancedCustomShapeGeometry's <c>mso_sptTextSlantUpVert</c>
+    /// and <c>mso_sptTextSlantDownVert</c>): slant up rises by the value over
+    /// 21600 of the height, slant down falls by the rest. The value is the
+    /// shape's <c>adj</c>, else its type's, else LibreOffice's default for
+    /// both, 12000. Every other type keeps its box as the envelope.
+    /// </summary>
+    private static (WordArtSlant Slant, double Adjust) ReadVmlTextSlant(XElement shape)
+    {
+        WordArtSlant slant = VmlShapeTypeNumber(shape) switch
+        {
+            172 => WordArtSlant.Up,
+            173 => WordArtSlant.Down,
+            _ => WordArtSlant.None,
+        };
+        if (slant == WordArtSlant.None)
+            return (slant, 0);
+        string? typeId = ((string?)shape.Attribute("type"))?.TrimStart('#');
+        string? adjust = (string?)shape.Attribute("adj") ?? (string.IsNullOrEmpty(typeId) ? null :
+            (string?)DocxVmlShapeWalker.FindShapeType(shape, typeId)?.Attribute("adj"));
+        double value = double.TryParse(adjust?.Split(',')[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double stated) &&
+            double.IsFinite(stated) ? Math.Clamp(stated, 0, 21600) : 12000;
+        return (slant, slant == WordArtSlant.Up ? value / 21600 : 1 - value / 21600);
     }
 
     private static double[]? ReadVmlSegmentPoints(XElement shape)

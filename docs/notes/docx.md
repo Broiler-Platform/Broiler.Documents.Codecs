@@ -708,11 +708,21 @@ page 2.
 
 An inline VML WordArt shape (`v:shape` whose `v:textpath`, or the
 `v:shapetype` it names, is `on`; `testWordArtWithinDraingtool.docx`) was read
-as an unrenderable freeform path and drew nothing. It is now read as its
-`string`, line by line, in the text path's font and the shape's fill colour,
-sized so the longest line fits the shape's width. Glyphs are not stretched to
-the path (`docx.shape.wordart`). The sample's centred footer frame
-(`w:framePr w:xAlign="center"` in a footer) is still drawn at the left margin.
+as an unrenderable freeform path and drew nothing, and later as its `string`
+set as small text lines. LibreOffice imports it as a drawing set as a
+character, the shape's size, with Fontwork fitting the glyphs to the shape.
+It is now read so: a box of the shape's size in its line (a picture with no
+payload of its own that marks nothing, carrying `InlineImage.WordArt`), into
+which the page fits the string in the text path's font and the shape's fill
+colour. The lines are set one em apart, each line's ink is stretched to the
+box's width, the ink of all of them to its height, and every glyph point is
+carried into the envelope. Slant up (`o:spt="172"`) and slant down (173) have
+straight edges that rise or fall by the adjust value (`adj`, default 12000,
+EnhancedCustomShapeGeometry's `mso_sptTextSlantUpVert`), so their glyphs are
+sheared with them, as LibreOffice shears them; every other type fits the box
+(`docx.shape.wordart`), and curved paths are not followed. The string is
+not paragraph text, so the text dump leaves it out as LibreOffice's text
+export does. The sample went from 40.6% to a pass.
 
 The same applies inside a VML text box (`fdo78300.docx`): the box's
 `w:txbxContent` is read detached from the document, so the `v:shapetype`
