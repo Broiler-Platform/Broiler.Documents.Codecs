@@ -84,8 +84,6 @@ layout/data/tdf168873-paragraph-reflow.fodt
 layout/data/tdf169399.fodt
 layout/data/tdf169607-big-letters.fodt
 layout/data/tdf170477.docx
-layout/data/tdf170846_1.docx
-layout/data/tdf170846_2.docx
 layout/data/tdf171161.fodt
 layout/data/tdf171275-grid-no-extra-leading.fodt
 layout/data/tdf171708.docx
@@ -119,7 +117,6 @@ odfexport/data/tdf118502.odt
 odfexport/data/tdf130314.docx
 odfexport/data/tdf131025_noZerosInTable.odt
 odfexport/data/tdf131621.ott
-odfexport/data/tdf135144.docx
 odfexport/data/tdf136645.odt
 odfexport/data/tdf139126.odt
 odfexport/data/tdf152710.odt
@@ -146,7 +143,6 @@ odfimport/data/tdf75221.odt
 odfimport/data/tdf76322_columnBreakInHeader.docx
 ooxmlexport/data/128197_compat15.docx
 ooxmlexport/data/2129393649.docx
-ooxmlexport/data/AnchorId.docx
 ooxmlexport/data/CT-with-frame.docx
 ooxmlexport/data/FDO73546.docx
 ooxmlexport/data/FDO76248.docx
@@ -236,7 +232,6 @@ ooxmlexport/data/tdf118682.fodt
 ooxmlexport/data/tdf118812_tableStyles-comprehensive.docx
 ooxmlexport/data/tdf118947_tableStyle.docx
 ooxmlexport/data/tdf118947_tableStyle2.docx
-ooxmlexport/data/tdf119800.docx
 ooxmlexport/data/tdf119809.docx
 ooxmlexport/data/tdf119952_negativeMargins.docx
 ooxmlexport/data/tdf122648.docx
@@ -274,7 +269,6 @@ ooxmlexport/data/tdf136386_WrapPolygonLineShape.odt
 ooxmlexport/data/tdf136404.fodt
 ooxmlexport/data/tdf136441_commentInFootnote.odt
 ooxmlexport/data/tdf136850.docx
-ooxmlexport/data/tdf136929_framesOfParagraph.odt
 ooxmlexport/data/tdf137335_whitespaceLineHeight.docx
 ooxmlexport/data/tdf138739.docx
 ooxmlexport/data/tdf141966_chapterNumberTortureTest.docx
@@ -282,7 +276,6 @@ ooxmlexport/data/tdf142361ShadowDirection.odt
 ooxmlexport/data/tdf142486_FrameShadow.odt
 ooxmlexport/data/tdf143269_missingEmbeddings.odt
 ooxmlexport/data/tdf143269_zeroSizeEmbeddings.docx
-ooxmlexport/data/tdf145998_unnecessaryPageStyles.odt
 ooxmlexport/data/tdf146491.odt
 ooxmlexport/data/tdf146515.odt
 ooxmlexport/data/tdf146973_arabicDateField.docx
@@ -295,7 +288,6 @@ ooxmlexport/data/tdf148132.docx
 ooxmlexport/data/tdf148273_sectionBulletFormatLeak.docx
 ooxmlexport/data/tdf148380_modifiedField.docx
 ooxmlexport/data/tdf148380_printField.docx
-ooxmlexport/data/tdf149546.docx
 ooxmlexport/data/tdf149649.docx
 ooxmlexport/data/tdf153891.docx
 ooxmlexport/data/tdf153964_firstIndentAfterBreak14.docx
@@ -430,7 +422,6 @@ rtfimport/data/tdf169298.rtf
 rtfimport/data/tdf59454.rtf
 rtfimport/data/tdf59699.rtf
 tiledrendering/data/comments-on-load.docx
-uiwriter/data/AsCharTxBxTest.docx
 uiwriter/data/FrameInHiddenSection.fodt
 uiwriter/data/draw-anchor-undo.odt
 uiwriter/data/fdo114306_2.odt
