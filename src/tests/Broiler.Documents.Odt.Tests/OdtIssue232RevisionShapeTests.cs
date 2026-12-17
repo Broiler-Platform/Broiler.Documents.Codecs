@@ -63,12 +63,34 @@ public sealed class OdtIssue232RevisionShapeTests
         Assert.Equal(BColor.FromArgb((byte)(line >> 16), (byte)(line >> 8), (byte)line), shape.Outline);
     }
 
-    [Fact]
-    public void A_Shape_From_A_Current_Producer_Keeps_Todays_Reading()
+    [Theory]
+    [InlineData(Rect)]
+    [InlineData("<text:p><draw:rect text:anchor-type=\"paragraph\" svg:width=\"3cm\" svg:height=\"2cm\" svg:x=\"1cm\" svg:y=\"1cm\"/></text:p>")]
+    [InlineData("<text:p><draw:custom-shape text:anchor-type=\"char\" draw:style-name=\"gr1\" svg:width=\"3cm\" svg:height=\"2cm\">" +
+        "<draw:enhanced-geometry draw:type=\"rectangle\"/></draw:custom-shape></text:p>")]
+    public void A_Shape_From_A_Current_Producer_Stating_No_Colours_Takes_The_Drawing_Defaults(string body)
     {
-        // Unchanged: a shape stating no paint is not drawn at all.
-        Assert.Empty(Read(Rect, RectStyle,
+        // layout/data/tdf167326.fodt: with no default graphic style to state
+        // colours, LibreOffice draws a shape - styled or not - in the drawing
+        // layer's pool defaults, #729FCF filled with a #3465A4 line.
+        DocumentShape shape = Assert.Single(Read(body, RectStyle,
             extraParts: Meta("LibreOffice/24.2.7.2$Linux_X86_64 LibreOffice_project/ee3885777aa7032db5a9b65deec9457448a91162")).Shapes);
+
+        Assert.Equal(BColor.FromArgb(0x72, 0x9F, 0xCF), shape.Fill?.Start);
+        Assert.Equal(BColor.FromArgb(0x34, 0x65, 0xA4), shape.Outline);
+    }
+
+    [Fact]
+    public void A_Text_Frame_Stating_No_Colours_Stays_Unpainted()
+    {
+        string body = "<text:p><draw:frame text:anchor-type=\"paragraph\" draw:style-name=\"gr1\" svg:width=\"3cm\" svg:height=\"2cm\">" +
+            "<draw:text-box><text:p>framed</text:p></draw:text-box></draw:frame></text:p>";
+
+        RichTextDocument document = Read(body, RectStyle);
+
+        DocumentShape frame = Assert.Single(document.Shapes);
+        Assert.True(frame.Fill is null || frame.Fill.Start.IsEmpty);
+        Assert.True(frame.Outline.IsEmpty);
     }
 
     [Fact]

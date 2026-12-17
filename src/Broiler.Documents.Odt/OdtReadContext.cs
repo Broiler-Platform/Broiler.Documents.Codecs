@@ -44,6 +44,12 @@ internal sealed record OdtReadContext(
     public int? SoftTableStart { get; set; }
     public int HiddenSectionDepth { get; set; }
 
+    /// <summary>
+    /// True while the paragraph being read is a list item or a list header,
+    /// as a deletion put back into it may have made it (<c>ReadDeletion</c>).
+    /// </summary>
+    public bool ParagraphInList { get; set; }
+
     /// <summary>True for the document body's own flow: not a header, footer, note or shape's text.</summary>
     public bool IsBody { get; init; }
     public SectionFootnotes? SectionFootnotes { get; set; }

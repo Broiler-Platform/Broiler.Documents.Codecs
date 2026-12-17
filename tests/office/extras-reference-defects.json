@@ -674,6 +674,25 @@
       ],
       "evidence": "A hyperlink field begun on page 1 ends after the page break that opens the second paragraph, which has 25 pt above it, in a compatibility mode 14 document. writerfilter keeps the space above after a leading page break in that mode, but Word counts the field's end as a run before the break and keeps none. The fix ('tdf#166544 writerfilter page break: field-end counts as a character run', master 2025-05-16, backported to libreoffice-25-2 and first released in 25.2.4) does the same; the upstream test expects page 2's text 269 twips tall where it was 569 with the space above. The office-references-v4 PDF, made by LibreOffice 24.2.7.2, starts 'Page 2' 25 pt below the top margin. Local LibreOffice 26.8.3.1 starts it on the top margin, as broilerdoc does with the DOCX reader's field-end rule. The text export is the same either way.",
       "reference": "docs/notes/office-codecs-issue-62.md"
+    },
+    {
+      "id": "tdf145689-nested-table-page-style",
+      "bug": "tdf#145689",
+      "fixedIn": "26.2",
+      "fixCommits": [
+        "6ef29b80c973d197f2ffeb05f0ace78369893fe7"
+      ],
+      "upstreamTests": [
+        "sw/qa/extras/htmlimport/htmlimport.cxx testTdf155011"
+      ],
+      "axes": [
+        "pixel"
+      ],
+      "samples": [
+        "htmlimport/data/tdf155011.html"
+      ],
+      "evidence": "The sample's first paragraph is in a table nested at the start of the first cell of a table that is itself nested at the start of the opening table's first cell. Writer's layout takes a page's style from the innermost table holding the page's first paragraph (SwPageFrame::FindPageDesc, FindTabFrame), and the HTML import gives the HTML page style to the opening table only, so before the fix the page fell back to the default page style (A4, 2 cm margins) and the content sat 1 cm lower than on the HTML page (1 cm top margin). 'tdf#145689 sw: transfer breaks to table-in-table' (master 2025-09-17, first released in 26.2) copies the page style and break of a table to a table inserted at the start of its first cell; its test, added to testTdf155011, expects the page style HTML. The office-references-v4 PDF, made by LibreOffice 24.2.7.2, draws the radio button's circle at y 62.3 pt; soffice 24.2.7.2, 25.2.7.2 and 25.8.7.3 put the cut-down <table><tr><td><table><tr><td>Z 29.75 pt lower than one table alone (Z at 70.7 against 40.95), and 26.2.7.3 and 26.8.3.1 1.4 pt lower (Z at 42.35), with the circle at 32.6 pt. LibreOffice's text export is the same either way.",
+      "reference": "docs/notes/office-codecs-issue-64.md"
     }
   ]
 }

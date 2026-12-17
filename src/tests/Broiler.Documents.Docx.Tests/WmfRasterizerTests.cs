@@ -71,6 +71,16 @@ public sealed class WmfRasterizerTests
     }
 
     [Fact]
+    public void Ansi_Text_Is_Read_In_The_Code_Page_Of_Its_Fonts_Character_Set()
+    {
+        // An equation preview (fdo58949.docx): Cyrillic names in a RUSSIAN_CHARSET
+        // Times New Roman, which read as Latin-1 came out as accented letters.
+        Assert.Equal("Кинд", EmfRasterizer.DecodeAnsi([0xCA, 0xE8, 0xED, 0xE4], 204));
+        Assert.Equal("ÊèíÄ", EmfRasterizer.DecodeAnsi([0xCA, 0xE8, 0xED, 0xC4], 0));
+        Assert.Equal("Ωλ", EmfRasterizer.DecodeAnsi([0xD9, 0xEB], 161));
+    }
+
+    [Fact]
     public void Data_That_Is_Not_A_Metafile_Is_Refused()
     {
         Assert.False(WmfRasterizer.IsWmf(new byte[64]));

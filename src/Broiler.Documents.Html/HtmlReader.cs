@@ -153,6 +153,9 @@ internal static class HtmlReader
         return new DocumentReadResult(document, diagnostics, DocumentReadResult.StatusFrom(diagnostics), resources.Build());
     }
 
+    /// <summary>Writer's MIN_BORDER_DIST: 28 twips, in points.</summary>
+    private const double MinimumCellPadding = 1.4;
+
     private static bool ExceedsElementDepth(DomNode root, int limit)
     {
         var pending = new Stack<(DomNode Node, int ChildIndex)>();
@@ -663,6 +666,13 @@ internal static class HtmlReader
             return;
         }
 
+        if (tag.Equals("input", StringComparison.OrdinalIgnoreCase) &&
+            HtmlFormControl.Read(element, builder.Resources) is InlineImage control)
+        {
+            builder.AppendImage(control, inlineStyle, paragraphStyle);
+            return;
+        }
+
         if (SkippedElements.Contains(tag))
         {
             if (tag is "object" or "embed" or "iframe")
@@ -797,7 +807,12 @@ internal static class HtmlReader
         var occupied = new Dictionary<int, int>();
         double borderWidth = AttributeNumber(element, "border", 0) * .75;
         var borders = CellBorders.All(new TableBorder(BColor.FromName("black"), borderWidth));
-        double padding = AttributeNumber(element, "cellpadding", 1) * .75;
+        // Writer keeps text at least MIN_BORDER_DIST (28 twips, 1.4 pt) from a
+        // cell's edges, which is also its padding where the table states none.
+        // Only cellpadding="0" on a table without borders sets text against the
+        // edge (htmltab.cxx: HTMLTable::InitCtor and SetBoxAttributes).
+        double padding = AttributeNumber(element, "cellpadding", double.NaN) * .75;
+        padding = padding == 0 && borderWidth == 0 ? 0 : double.IsNaN(padding) ? MinimumCellPadding : Math.Max(padding, MinimumCellPadding);
         foreach (DomElement row in TableRows(element))
         {
             var cells = new List<TableCell>();

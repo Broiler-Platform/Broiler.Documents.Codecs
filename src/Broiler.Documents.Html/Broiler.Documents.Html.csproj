@@ -14,6 +14,9 @@
     <InternalsVisibleTo Include="Broiler.Documents.Html.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Broiler.Dom" />
     <PackageReference Include="Broiler.Dom.Html" />
     <PackageReference Include="Broiler.Documents" />

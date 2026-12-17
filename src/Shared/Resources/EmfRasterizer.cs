@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using Broiler.Documents.Model.Text;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
@@ -49,7 +50,7 @@ internal static class EmfRasterizer
     private readonly record struct GdiObject(bool IsBrush, BColor Color, double Width, EmfFont? Font = null);
 
     /// <summary>A LOGFONTW as EXTCREATEFONTINDIRECTW states it, in logical units.</summary>
-    private sealed record EmfFont(string Family, int Height, int Escapement, bool Bold, bool Italic);
+    private sealed record EmfFont(string Family, int Height, int Escapement, bool Bold, bool Italic, byte Charset = 0);
 
     public static bool IsEmf(ReadOnlySpan<byte> data) =>
         data.Length >= 88 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 1 &&
@@ -531,9 +532,12 @@ internal static class EmfRasterizer
             // Glyph indices name glyphs of a face this rasterizer cannot see: there are no characters to draw.
             if ((options & EtoGlyphIndex) != 0)
                 return;
-            string text = wide
+            (string text, string family) = StandIn(wide
                 ? Encoding.Unicode.GetString(r.Slice(offString, count * 2))
-                : Encoding.Latin1.GetString(r.Slice(offString, count));
+                : DecodeAnsi(r.Slice(offString, count), font.Charset), font);
+            // A double-byte code page can give fewer characters than bytes.
+            if (!wide && text.Length != count)
+                offDx = 0;
 
             // ETO_PDY interleaves a vertical offset after each horizontal one.
             int dxStride = (options & EtoPdy) != 0 ? 8 : 4;
@@ -559,7 +563,7 @@ internal static class EmfRasterizer
                 return;
             (double ux, double uy) = (ax / alongScale, ay / alongScale);
 
-            var style = new BFontStyle(font.Family, sizePx, font.Bold ? BFontWeight.Bold : BFontWeight.Normal,
+            var style = new BFontStyle(family, sizePx, font.Bold ? BFontWeight.Bold : BFontWeight.Normal,
                 font.Italic ? BFontSlant.Italic : BFontSlant.Normal);
             double[]? offsets = null;
             double width;
@@ -613,7 +617,7 @@ internal static class EmfRasterizer
     private static EmfFont ReadFont(ReadOnlySpan<byte> r)
     {
         // LOGFONTW at 12: lfHeight, lfWidth, lfEscapement, lfOrientation, lfWeight,
-        // then lfItalic (32) and, from 40, a 32-character face name.
+        // then lfItalic (32), lfCharSet (35) and, from 40, a 32-character face name.
         var face = new StringBuilder();
         for (int at = 40; at + 1 < 104 && face.Length < 32; at += 2)
         {
@@ -623,8 +627,53 @@ internal static class EmfRasterizer
             face.Append(c);
         }
         string family = face.ToString().Trim();
-        return new EmfFont(family.Length == 0 ? "Arial" : family, I32(r, 12), I32(r, 20), I32(r, 28) >= 600, r[32] != 0);
+        return new EmfFont(family.Length == 0 ? "Arial" : family, I32(r, 12), I32(r, 20), I32(r, 28) >= 600, r[32] != 0, r[35]);
     }
+
+    private const byte SymbolCharset = 2;
+
+    /// <summary>
+    /// The characters of an EXTTEXTOUTA string: its bytes in the code page of
+    /// the font's character set, as GDI reads them. An equation editor's
+    /// preview sets Cyrillic names in a RUSSIAN_CHARSET font (Windows-1251) and
+    /// its operators in Symbol, whose bytes are Symbol's own encoding; read as
+    /// Latin-1 they came out as accented Latin letters.
+    /// </summary>
+    internal static string DecodeAnsi(ReadOnlySpan<byte> text, byte charset)
+    {
+        int codePage = charset switch
+        {
+            128 => 932, // SHIFTJIS_CHARSET
+            129 => 949, // HANGUL_CHARSET
+            130 => 1361, // JOHAB_CHARSET
+            134 => 936, // GB2312_CHARSET
+            136 => 950, // CHINESEBIG5_CHARSET
+            161 => 1253, // GREEK_CHARSET
+            162 => 1254, // TURKISH_CHARSET
+            163 => 1258, // VIETNAMESE_CHARSET
+            177 => 1255, // HEBREW_CHARSET
+            178 => 1256, // ARABIC_CHARSET
+            186 => 1257, // BALTIC_CHARSET
+            204 => 1251, // RUSSIAN_CHARSET
+            222 => 874, // THAI_CHARSET
+            238 => 1250, // EASTEUROPE_CHARSET
+            _ => 0,
+        };
+        // The code-page data is asked for directly: registering the provider
+        // would be process-wide state (ADR 0003).
+        if (codePage != 0 && CodePagesEncodingProvider.Instance.GetEncoding(codePage) is Encoding encoding)
+            return encoding.GetString(text);
+        return Encoding.Latin1.GetString(text);
+    }
+
+    /// <summary>
+    /// The characters a string set in <paramref name="font"/> stands for. Text
+    /// in Symbol is recoded to the characters its slots draw and set in the
+    /// default serif face, as LibreOffice draws it where Symbol is replaced (and
+    /// as the layout draws a run set in Symbol).
+    /// </summary>
+    private static (string Text, string Family) StandIn(string text, EmfFont font) =>
+        SymbolFontText.IsSymbolFamily(font.Family) ? (SymbolFontText.Recode(text), "serif") : (text, font.Family);
 
     internal static void DrawText(BRenderList list, TextDraw text)
     {

@@ -83,4 +83,37 @@ public sealed class OdtHiddenSectionTests
             "<style:style style:name='break' style:family='paragraph'><style:paragraph-properties fo:break-after='page'/></style:style>").Document;
         Assert.True(document.Paragraphs[^1].Style.PageBreakBefore);
     }
+
+    [Fact]
+    public void An_Empty_Section_Holds_One_Empty_Paragraph()
+    {
+        // Writer gives a section with no content node one empty paragraph, a
+        // line tall (FrameInHiddenSection.fodt: two empty sections put the
+        // only visible word two lines down).
+        var document = OdtTestPackage.ReadBody("<text:p>before</text:p><text:section text:name='S1'/>" +
+            "<text:section text:name='S2'> </text:section><text:p>after</text:p>").Document;
+        Assert.Equal("before\n\n\nafter", document.PlainText);
+    }
+
+    [Fact]
+    public void A_Section_Holding_Only_A_Table_Or_A_Section_Adds_No_Empty_Paragraph()
+    {
+        var document = OdtTestPackage.ReadBody("<text:section text:name='S1'><table:table><table:table-row><table:table-cell>" +
+            "<text:p>cell</text:p></table:table-cell></table:table-row></table:table></text:section>" +
+            "<text:section text:name='S2'><text:section text:name='S3'/></text:section><text:p>after</text:p>").Document;
+        Assert.Equal(3, document.ParagraphCount);
+        Assert.Equal("cell", document.Paragraphs[0].Text);
+        Assert.Equal(string.Empty, document.Paragraphs[1].Text);
+    }
+
+    [Fact]
+    public void An_Empty_Hidden_Section_Keeps_Its_Paragraph_Hidden()
+    {
+        var document = OdtTestPackage.ReadBody("<text:p>before</text:p><text:section text:name='S1' text:display='none'/>" +
+            "<text:p>after</text:p>").Document;
+        var hidden = Assert.Single(document.Sections);
+        Assert.True(hidden.Hidden);
+        Assert.Equal(1, hidden.ParagraphIndex);
+        Assert.Equal(1, hidden.ParagraphCount);
+    }
 }

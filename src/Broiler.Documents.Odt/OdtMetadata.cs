@@ -108,7 +108,7 @@ internal static class OdtMetadata
     /// <c>#CFE7F5</c> with a grey <c>#808080</c> line, and OpenOffice.org before
     /// 3.4 and LibreOffice before 4.1 drew <c>#99CCFF</c> with a black line.
     /// Null for every other document - including one that names no producer -
-    /// whose defaults this reader leaves as they are.
+    /// which takes today's defaults, <c>#729FCF</c> with a <c>#3465A4</c> line.
     /// </remarks>
     public static (BColor Fill, BColor Line)? LegacyShapeColors(string? generator)
     {

@@ -92,6 +92,52 @@ public sealed class DocxOfficeIssue238Tests
     }
 
     [Fact]
+    public void A_Header_Frame_That_Names_No_Anchor_Is_Measured_From_The_Margin()
+    {
+        // fdo76979.docx: a frame with no w:vAnchor at y="3403" in the header;
+        // writerfilter defaults the anchor to the margin, so LibreOffice draws
+        // it 170 points below the body's top margin, not as a header line.
+        RichTextDocument document = DocxRunningContentTests.ReadWithHeader(
+            FramedParagraph("w:w=\"851\" w:h=\"1701\" w:hRule=\"exact\" w:wrap=\"around\" w:hAnchor=\"margin\" w:x=\"7939\" w:y=\"3403\"", "Outcome") +
+            DocxTestPackage.Paragraph("after")).Document;
+
+        DocumentShape frame = Assert.Single(document.RunningContent.HeaderShapes(PageSelection.Default));
+        Assert.Equal("Outcome", Assert.Single(frame.Paragraphs).Text);
+        Assert.Equal(document.PageGeometry!.MarginTop + 3403 / 20d, frame.OffsetY, 3);
+        Assert.True(frame.OffsetFromPage);
+        Assert.Equal("after", Assert.Single(document.RunningContent.Header(PageSelection.Default)).Text);
+    }
+
+    [Theory]
+    [InlineData("w:hAnchor=\"margin\" w:xAlign=\"right\"")]
+    [InlineData("w:hAnchor=\"margin\" w:xAlign=\"right\" w:y=\"0\"")]
+    public void A_Header_Frame_That_Names_No_Anchor_At_The_Top_Hangs_From_Its_Paragraph(string framePr)
+    {
+        // With y 0 and no alignment writerfilter anchors the frame to its
+        // paragraph instead, which in a running band stays a line of it.
+        RichTextDocument document = DocxRunningContentTests.ReadWithHeader(FramedParagraph(framePr, "7")).Document;
+
+        Assert.Empty(document.RunningContent.HeaderShapes(PageSelection.Default));
+        Assert.Equal("7", Assert.Single(document.RunningContent.Header(PageSelection.Default)).Text);
+    }
+
+    [Theory]
+    [InlineData("btLr", ShapeTextFlow.BottomToTop)] // fdo76979.docx
+    [InlineData("tbRl", ShapeTextFlow.TopToBottom)] // tdf154703_framePrTextDirection.docx
+    [InlineData("tbRlV", ShapeTextFlow.TopToBottom)]
+    [InlineData("lrTb", ShapeTextFlow.Horizontal)]
+    public void A_Framed_Paragraphs_Text_Direction_Turns_Its_Frame(string direction, ShapeTextFlow expected)
+    {
+        // writerfilter makes a framed paragraph's w:textDirection the frame's
+        // own writing mode.
+        DocumentShape frame = Assert.Single(DocxTestPackage.ReadBody(
+            "<w:p><w:pPr><w:framePr w:w=\"432\" w:h=\"2326\" w:hRule=\"exact\" w:vAnchor=\"page\" w:hAnchor=\"page\" " +
+            "w:x=\"3979\" w:y=\"1813\"/><w:textDirection w:val=\"" + direction + "\"/></w:pPr><w:r><w:t>framePr</w:t></w:r></w:p>").Document.Shapes);
+
+        Assert.Equal(expected, frame.TextFlow);
+    }
+
+    [Fact]
     public void A_Frames_Own_Position_Replaces_The_Alignment_Its_Style_Gives()
     {
         // tdf112446_frameStyle.docx: the style says xAlign="right", the

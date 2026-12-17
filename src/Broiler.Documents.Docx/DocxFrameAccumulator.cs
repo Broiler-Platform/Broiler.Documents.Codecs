@@ -34,11 +34,20 @@ internal sealed class DocxFrameAccumulator
     public DocxDocumentBuilder? ActiveBuilder { get; private set; }
     public int AnchorParagraphIndex { get; private set; }
 
-    public void StartOrContinue(DocxFrameProperties properties, DocxReadContext context)
+    /// <summary>
+    /// Which way the frame's text runs: the <c>w:textDirection</c> of its first
+    /// paragraph. writerfilter turns a framed paragraph's text direction into
+    /// the frame's own (<c>SetFrameDirection</c>, popped as the frame is made),
+    /// so <c>btLr</c> stands the frame's lines on end, read bottom to top.
+    /// </summary>
+    public ShapeTextFlow TextFlow { get; private set; }
+
+    public void StartOrContinue(DocxFrameProperties properties, DocxReadContext context, ShapeTextFlow textFlow = ShapeTextFlow.Horizontal)
     {
         if (ActiveBuilder is null)
         {
             ActiveProperties = properties;
+            TextFlow = textFlow;
             AnchorParagraphIndex = context.Builder.CurrentParagraphIndex;
             ActiveBuilder = new DocxDocumentBuilder(
                 context.Builder.Limits,
@@ -60,15 +69,17 @@ internal sealed class DocxFrameAccumulator
         DocxFrameProperties props = ActiveProperties.Value;
         int anchorIndex = Math.Min(AnchorParagraphIndex, lastAnchorInSection ?? AnchorParagraphIndex);
         RichTextDocument frameDoc = ActiveBuilder.Build();
+        ShapeTextFlow textFlow = TextFlow;
 
         ActiveBuilder = null;
+        TextFlow = ShapeTextFlow.Horizontal;
         ActiveProperties = null;
 
         if (frameDoc.ParagraphCount == 0 && (props.Height ?? 0) == 0)
             return;
 
         DocumentShape shape = CreateFrameShape(props, frameDoc.Paragraphs, anchorIndex, context.PlacementPage,
-            context.Sections?.CurrentColumns, frameDoc.Tables);
+            context.Sections?.CurrentColumns, frameDoc.Tables, textFlow);
         context.Builder.AddShape(shape);
 
         // Drawings read inside the frame's paragraphs (a VML group in a framed
@@ -112,8 +123,9 @@ internal sealed class DocxFrameAccumulator
     /// <c>w:vAnchor</c> of <c>page</c> or <c>margin</c>, which is where Word and
     /// LibreOffice draw it whatever the band holds, as <c>tdf112446_frameStyle.docx</c>'s
     /// page number 237 points down a 297-point page. A running band's frame
-    /// that hangs from its paragraph (<c>vAnchor="text"</c>, the usual page
-    /// number at the band's right) stays a paragraph of the band, as before.
+    /// that hangs from its paragraph (<c>vAnchor="text"</c>, or no anchor at
+    /// y 0; the usual page number at the band's right) stays a paragraph of
+    /// the band, as before.
     /// </remarks>
     public static DocxFrameProperties? ReadProperties(
         XElement? pPr,
@@ -206,6 +218,15 @@ internal sealed class DocxFrameAccumulator
 
         if (dropCap is "drop" or "margin" || width == 0 && height == 0 && heightRule == "exact")
             return null;
+
+        // A frame that names no w:vAnchor is measured from the margin, as
+        // writerfilter's MakeFrameProperties defaults it ("actual testing
+        // usually indicates margin", tdf#157572), unless it sits at y 0 with
+        // no alignment, which it hangs from its paragraph. fdo76979.docx's
+        // header frame at y="3403" stands 170 points below the body's top
+        // margin, a third of the way down the page.
+        vAnchor ??= y is 0 || y is null && yAlign is null ? "text" : "margin";
+
         if (context.Band != RunningBand.Body && (vAnchor is not ("page" or "margin") || yAlign == "inline"))
             return null;
 
@@ -234,6 +255,20 @@ internal sealed class DocxFrameAccumulator
         string? styleId = DocxValueReader.WordValue(pPr.Element(DocxNamespaces.Wordprocessing + "pStyle"));
         return ReadProperties(pPr, styleId, context);
     }
+
+    /// <summary>
+    /// The text flow a framed paragraph's own <c>w:textDirection</c> gives its
+    /// frame, mapped as writerfilter maps it (<c>tbRl</c> and <c>tbRlV</c> top to
+    /// bottom, <c>btLr</c> bottom to top). Only the paragraph's direct value
+    /// counts: writerfilter reads none from a style for a frame.
+    /// </summary>
+    public static ShapeTextFlow ReadTextFlow(XElement? pPr) =>
+        DocxValueReader.WordValue(pPr?.Element(DocxNamespaces.Wordprocessing + "textDirection")) switch
+        {
+            "tbRl" or "tbRlV" => ShapeTextFlow.TopToBottom,
+            "btLr" => ShapeTextFlow.BottomToTop,
+            _ => ShapeTextFlow.Horizontal,
+        };
 
     /// <summary>
     /// The drop cap a <c>w:dropCap</c> paragraph states for the paragraph it
@@ -290,7 +325,8 @@ internal sealed class DocxFrameAccumulator
         int anchorParagraphIndex,
         PageGeometry? page,
         DocxColumns? columns = null,
-        IReadOnlyList<DocumentTable>? tables = null)
+        IReadOnlyList<DocumentTable>? tables = null,
+        ShapeTextFlow textFlow = ShapeTextFlow.Horizontal)
     {
         double pageWidth = page?.Width ?? PageGeometry.A4.Width;
         double marginLeft = page?.MarginLeft ?? PageGeometry.A4.MarginLeft;
@@ -380,6 +416,7 @@ internal sealed class DocxFrameAccumulator
             tables: tables)
         {
             ShrinksWidthToText = shrinksToText,
+            TextFlow = textFlow,
         };
     }
 }
