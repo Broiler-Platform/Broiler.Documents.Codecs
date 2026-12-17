@@ -135,6 +135,10 @@ internal static class DocxReader
                 ProportionalSpacingRunsPastBottom = true,
                 IgnoresBlanksInLineHeight = compatibilityMode <= 14,
                 CollapsingTableBorders = true,
+                // Every compatibility mode is Writer's TabOverMargin or
+                // TabOverSpacing, which consolidate a page top's space above
+                // with the space below the paragraph before (tdf#165047).
+                ConsolidatesSpaceAboveAtPageTop = true,
             });
             document = document.WithNoteNumbering(notes.Numbering with { RaisedLabels = notes.LabelsRaised ?? false });
             document = document.WithShowsRevisions(DocxRevisions.Shown(settings.Root));
@@ -938,6 +942,15 @@ internal static class DocxReader
             // different page with different geometry.
             context.Frames?.Finish(context, context.Builder.CurrentParagraphIndex - 1);
             EndSection(context, markKept: false);
+
+            // The paragraph before a mark whose section starts a page takes
+            // the mark's space below, which the next page's space above is
+            // consolidated with (tdf#166510, tdf#167657;
+            // tdf166510_sectPr_bottomSpacing.docx keeps 200 points above
+            // "Page 2" because its mark has none below it).
+            if (context.Sections.CurrentStartsPage &&
+                paragraph.ElementsBeforeSelf().LastOrDefault()?.Name == DocxNamespaces.Wordprocessing + "p")
+                context.Builder.SetLastParagraphSpacingAfter(SectionMarkSpacingAfter(paragraph, context));
             return;
         }
 
@@ -1117,6 +1130,17 @@ internal static class DocxReader
         context.Sections.Advance(context.Builder.CurrentParagraphIndex);
         if (context.Sections.CurrentStartsPage)
             context.Builder.HoldPageBreak(keepsSpaceAbove: markKept || context.Builder.WordCompatibilityMode < 15);
+    }
+
+    /// <summary>The space below a dropped section mark, from its style chain and its own properties.</summary>
+    private static float SectionMarkSpacingAfter(XElement paragraph, DocxReadContext context)
+    {
+        XElement? pPr = paragraph.Element(DocxNamespaces.Wordprocessing + "pPr");
+        string? styleId = DocxValueReader.WordValue(pPr?.Element(DocxNamespaces.Wordprocessing + "pStyle"));
+        ParagraphStyle style = ParagraphStyle.Default;
+        foreach (XElement properties in context.Styles.ParagraphProperties(styleId, context.TableStyle, context.TableConditions))
+            style = ApplyParagraphProperties(properties, context.Numbering, style, context.Styles.Theme);
+        return ApplyParagraphProperties(pPr, context.Numbering, style, context.Styles.Theme).SpacingAfter;
     }
 
     /// <summary>
@@ -1415,6 +1439,8 @@ internal static class DocxReader
                 // A page field Word saved no result for still shows a number.
                 bool inReference = builder.Fields.InReferenceResult;
                 (PageField? empty, string? fallbackText, bool ruby) = builder.Fields.Read(child, context.Styles, runStyle);
+                if ((string?)child.Attribute(DocxNamespaces.Wordprocessing + "fldCharType") == "end")
+                    builder.EndField();
                 if (!builder.Fields.InReferenceResult)
                     builder.EndReferenceResult();
                 else if (!inReference)

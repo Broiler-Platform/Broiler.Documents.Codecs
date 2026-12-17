@@ -1,7 +1,7 @@
 {
   "$schema": "extras-reference-defects.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "policy": {
     "records": "Samples of LibreOffice's sw/qa/extras corpus that the LibreOffice the references come from draws with a LibreOffice defect a later LibreOffice release fixed. The corpus is LibreOffice's master tree and the references come from the release reference-data workflow pins, which is older, so a sample added with an upstream fix tests that fix and the pinned release draws it the way the fix corrected.",
     "rule": "While the reference LibreOffice's major.minor is older than a row's fixedIn, the checks the row names (pixel, text) are not compared for its samples: each is reported as skipped with the bug and the note that shows it, and the sample is listed under Known Reference Defects. broilerdoc still reads, dumps and renders it and has to end each in a documented exit code, and every check the row does not name runs and ranks as usual. A row stops applying by itself once references come from a fixed release.",
@@ -629,6 +629,51 @@
       ],
       "evidence": "Each sample anchors a floating table near the foot of page 1 whose first row does not fit there: tdf170846_1's row states an 84.8 pt minimum height, and tdf170846_2's row is paragraphs that keep with the next and keep their lines. The upstream tests pin the fixed layout: no table on page 1, the whole table on page 2. The fix ('tdf#170846: Use InsertMovedFwdFrame to move floating table forward', master 2026-02-18, cherry-picked to libreoffice-26-2 and first released in 26.2.2) moves the frame forward with its anchor paragraph. The office-references-v4 PDFs, made by LibreOffice 24.2.7.2, show the defect: tdf170846_1 draws the first row at the foot of page 1 and loses rows A2 and A3 (page 2 holds only 'end'), and tdf170846_2 leaves the frame at its anchor, cut off at the foot of page 1. Local LibreOffice 26.8.3.1 draws page 1 blank and the table on page 2 with the text after it below, as broilerdoc does with Broiler.Documents' floating-table change. The text projections are not affected: LibreOffice's text export leaves the frames out.",
       "reference": "docs/notes/office-codecs-issue-57.md"
+    },
+    {
+      "id": "tdf165047-page-top-space-consolidated",
+      "bug": "tdf#165047",
+      "fixedIn": "25.2",
+      "fixCommits": [
+        "9a8eb2dc17435d290f482070dd5f20f538b5b68b",
+        "74f67cd1c3ef1bb38bf3de6b3a888d9c94227957",
+        "395c4f07a61bf607f3283d7a75be93c95a3571d7",
+        "be07e6e8bef7f594494a866e36e972a379aa0513"
+      ],
+      "upstreamTests": [
+        "sw/qa/extras/ooxmlexport/ooxmlexport22.cxx testTdf165047_consolidatedTopMargin",
+        "sw/qa/extras/ooxmlexport/ooxmlexport22.cxx testTdf165047_contextualSpacingTopMargin"
+      ],
+      "axes": [
+        "pixel"
+      ],
+      "samples": [
+        "ooxmlexport/data/tdf165047_consolidatedTopMargin.docx",
+        "ooxmlexport/data/tdf165047_contextualSpacingTopMargin.docx",
+        "ooxmlexport/data/tdf153964_topMarginAfterBreak14.docx"
+      ],
+      "evidence": "Each sample's first paragraph has 50 pt below it and a section break that starts a page; the paragraph opening page 2 has 60 pt above it (consolidatedTopMargin), or shares the first paragraph's style with contextual spacing and 100 pt above (contextualSpacingTopMargin). Word keeps the space above at a page top a break opens, less the space below the paragraph before, and none between same-style paragraphs with contextual spacing. LibreOffice does so since 'tdf#165047 sw mso-compat layout: always consolidate top margin' and 'tdf#165047 sw mso-compat layout: always honour contextualSpacing' (master 2025-04-03, backported to libreoffice-25-2 and first released in 25.2.3); the upstream tests expect 2 pages. The office-references-v4 PDFs, made by LibreOffice 24.2.7.2, keep the whole space above: page 2's text starts 60 and 100 pt below the top margin and each sample takes 3 pages. Local LibreOffice 26.8.3.1 draws 2 pages for each, page 2's text 10 pt below the top margin and on it, as broilerdoc does with Broiler.Documents' ConsolidatesSpaceAboveAtPageTop. tdf153964_topMarginAfterBreak14.docx (compatibility mode 14) has the same shape at four page and column starts after paragraphs with space below them: its 24.2 reference takes 7 pages, LibreOffice 26.8.3.1 takes 5, and broilerdoc's pages match 26.8's line for line once the rule applies; its upstream test (ooxmlexport18.cxx testTdf153964_topMarginAfterBreak14) checks the paragraphs' top margins, which the fix leaves unchanged. The text exports hold the same text either way, so only the pixel check is affected.",
+      "reference": "docs/notes/office-codecs-issue-62.md"
+    },
+    {
+      "id": "tdf166544-field-end-before-page-break-text",
+      "bug": "tdf#166544",
+      "fixedIn": "25.2",
+      "fixCommits": [
+        "5c7b3f5dc1f14081eed380999dc029a500784d55",
+        "a993c7849f0cc43c05ea8a505e38b44badc7539c"
+      ],
+      "upstreamTests": [
+        "sw/qa/extras/ooxmlexport/ooxmlexport25.cxx testTdf166544_noTopMargin_fields"
+      ],
+      "axes": [
+        "pixel"
+      ],
+      "samples": [
+        "ooxmlexport/data/tdf166544_noTopMargin_fields.docx"
+      ],
+      "evidence": "A hyperlink field begun on page 1 ends after the page break that opens the second paragraph, which has 25 pt above it, in a compatibility mode 14 document. writerfilter keeps the space above after a leading page break in that mode, but Word counts the field's end as a run before the break and keeps none. The fix ('tdf#166544 writerfilter page break: field-end counts as a character run', master 2025-05-16, backported to libreoffice-25-2 and first released in 25.2.4) does the same; the upstream test expects page 2's text 269 twips tall where it was 569 with the space above. The office-references-v4 PDF, made by LibreOffice 24.2.7.2, starts 'Page 2' 25 pt below the top margin. Local LibreOffice 26.8.3.1 starts it on the top margin, as broilerdoc does with the DOCX reader's field-end rule. The text export is the same either way.",
+      "reference": "docs/notes/office-codecs-issue-62.md"
     }
   ]
 }

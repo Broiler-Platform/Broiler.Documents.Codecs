@@ -28,6 +28,7 @@ internal sealed class DocxDocumentBuilder(
     private ParagraphStyle _paragraphStyle = ParagraphStyle.Default;
     private InlineStyle _markStyle = InlineStyle.Default;
     private bool _pageBreakSeen;
+    private bool _fieldEndAfterLeadingBreak;
     private bool _cellSplitPending;
     private bool _pageBreakLeadsParagraph;
     private bool _pageBreakStartsNextParagraph;
@@ -243,6 +244,7 @@ internal sealed class DocxDocumentBuilder(
 
         _pageBreakSeen = true;
         _pageBreakLeadsParagraph = _segments.Count == 0;
+        _fieldEndAfterLeadingBreak = false;
         _breakIsColumn = column;
         _breakKeepsLeadingLabel = sourceColumn;
     }
@@ -565,7 +567,20 @@ internal sealed class DocxDocumentBuilder(
     /// and later (tdf#153964): <c>tdf153964_topMarginAfterBreak14.docx</c>'s
     /// "column break2" keeps its 60 points, its mode 15 twin's does not.
     /// </summary>
-    private bool KeepsSpaceAboveLeadingBreak => WordCompatibilityMode < 15;
+    private bool KeepsSpaceAboveLeadingBreak => WordCompatibilityMode < 15 && !_fieldEndAfterLeadingBreak;
+
+    /// <summary>
+    /// Notes the end of a field. One that ends after a break that opened its
+    /// paragraph, before any text, counts as a run before the break, so the
+    /// break no longer keeps the paragraph's space above (tdf#166544:
+    /// writerfilter's <c>PopFieldContext</c> ends the first run there;
+    /// <c>tdf166544_noTopMargin_fields.docx</c>, a hyperlink that ends on page 2).
+    /// </summary>
+    public void EndField()
+    {
+        if (_pageBreakSeen && _pageBreakLeadsParagraph && _segments.Count == 0)
+            _fieldEndAfterLeadingBreak = true;
+    }
 
     /// <summary>Preserves an inline boundary as two paragraph fragments.
     /// Ordinary continuations have no repeated label or first-line indent;
@@ -747,6 +762,13 @@ internal sealed class DocxDocumentBuilder(
             _paragraphStyle = _paragraphStyle with { SpacingBefore = 0 };
         if (before.Contextual)
             _paragraphs[index - 1] = _paragraphs[index - 1].WithParagraphStyle(_paragraphs[index - 1].Style with { SpacingAfter = 0 });
+    }
+
+    /// <summary>Gives the paragraph read last <paramref name="spacingAfter"/> below it.</summary>
+    public void SetLastParagraphSpacingAfter(float spacingAfter)
+    {
+        if (_paragraphs.Count > 0 && _paragraphs[^1].Style.SpacingAfter != spacingAfter)
+            _paragraphs[^1] = _paragraphs[^1].WithParagraphStyle(_paragraphs[^1].Style with { SpacingAfter = spacingAfter });
     }
 
     public void FinishParagraph()

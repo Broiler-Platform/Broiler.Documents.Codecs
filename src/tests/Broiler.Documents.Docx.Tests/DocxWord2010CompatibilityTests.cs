@@ -90,6 +90,38 @@ public sealed class DocxWord2010CompatibilityTests
         Assert.Equal(overMargin, Read(DocxTestPackage.Paragraph("x"), mode).Document.StyleDefaults.TabsOverMargin);
     }
 
+    [Theory]
+    [InlineData("14")]
+    [InlineData(null)]
+    [InlineData("15")]
+    public void Every_Mode_Consolidates_The_Space_Above_At_A_Page_Top(string? mode)
+    {
+        // Writer reads each mode as TabOverMargin or TabOverSpacing, and both
+        // take the space below the paragraph before off a page top's space
+        // above (tdf#165047).
+        Assert.True(Read(DocxTestPackage.Paragraph("x"), mode).Document.StyleDefaults.ConsolidatesSpaceAboveAtPageTop);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void A_Field_That_Ends_After_A_Leading_Page_Break_Takes_Its_Space_Above(bool fieldEnds, bool keeps)
+    {
+        // tdf166544_noTopMargin_fields.docx: a hyperlink begun on page 1 ends
+        // after the page break that opens the next paragraph. Its end counts
+        // as a run before the break, so the page keeps no space above.
+        string end = fieldEnds ? "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>" : string.Empty;
+        string body =
+            "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>HYPERLINK \"http://example.org\"</w:instrText></w:r>" +
+            "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>link</w:t></w:r></w:p>" +
+            "<w:p><w:pPr><w:spacing w:before=\"500\"/></w:pPr><w:r><w:br w:type=\"page\"/></w:r>" + end + "<w:r><w:t>two</w:t></w:r></w:p>";
+
+        ParagraphStyle opened = Read(body, "14").Document.Paragraphs.Single(p => p.Text == "two").Style;
+
+        Assert.True(opened.PageBreakBefore);
+        Assert.Equal(keeps, opened.PageBreakKeepsSpaceAbove);
+    }
+
     [Fact]
     public void A_Section_Restarting_The_Page_Count_Is_Read_And_Written()
     {

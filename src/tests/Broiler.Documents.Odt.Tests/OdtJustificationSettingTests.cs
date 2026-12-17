@@ -58,6 +58,17 @@ public sealed class OdtJustificationSettingTests
         Assert.Equal(overMargin, Read(Settings("ooo:configuration-settings", "TabOverMargin", value)).StyleDefaults.TabsOverMargin);
     }
 
+    [Theory]
+    [InlineData("TabOverMargin", "true", true)]
+    [InlineData("TabOverSpacing", "true", true)]
+    [InlineData("TabOverSpacing", "false", false)]
+    public void A_Word_Layout_Setting_Consolidates_The_Space_Above_At_A_Page_Top(string name, string value, bool consolidates)
+    {
+        Assert.Equal(consolidates,
+            Read(Settings("ooo:configuration-settings", name, value)).StyleDefaults.ConsolidatesSpaceAboveAtPageTop);
+        Assert.False(OdtTestPackage.ReadBody(OdtTestPackage.Paragraph("x")).Document.StyleDefaults.ConsolidatesSpaceAboveAtPageTop);
+    }
+
     [Fact]
     public void Both_Layout_Settings_Are_Written_Back_Together()
     {
