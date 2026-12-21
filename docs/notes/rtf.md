@@ -526,22 +526,31 @@ mode, so `AsciiOnly=false` is reported once as
   points gets that size stated explicitly, in body, header/footer and shape
   text (issue #180); explicit run sizes take precedence. It reads back as a run
   property rather than a document default, at RTF's half-point precision.
+- **Paragraph marks.** A mark's own formatting is written before its `\par` or
+  `\cell`, or a blank line would come back in `\plain`'s 12 points
+  (`tdf158978.rtf`).
+- **Paragraph spacing.** `\htmautsp` is written when the space between two
+  paragraphs is the larger of theirs
+  (`DocumentStyleDefaults.CollapsesParagraphSpacing`).
+- **Running shapes.** Header and footer shapes are written like the body's.
 - **Page breaks** are written as `\page` at the head of the paragraph: `\page`
   is in the character stream every reader walks, while a simpler reader steps
   over `\pagebb` silently, and writing both would make a reader that honours
   both break twice. The document's first paragraph takes `\pagebb` instead: a
   leading `\page` makes Writer draw a blank first page, while a break before the
   first paragraph is already satisfied (this codec's layout ignores it there
-  too). Either word reads back, so the flag round-trips. A page or column break
+  too). So does a paragraph that only anchors shapes: a `\page` waits for text,
+  and would leave the shapes on the page before the break (`n818997.rtf`). Either word reads back, so the flag round-trips. A page or column break
   on a header, footer or shape paragraph is not written (`rtf.pagebreak.dropped`).
 - **Pictures** are written as a `\pict` destination - `\pngblip` or
   `\jpegblip`, sized with `\picw`/`\pich` source dimensions and
   `\picwgoal`/`\pichgoal` target dimensions - so they survive into Word
-  and WordPad. Other image formats are dropped (`rtf.image.format`); a picture
+  and WordPad. A raster picture the host can convert is written as a PNG in
+  `{\*\shppict}` with its original bytes in `{\nonshppict}`; the reader prefers
+  the original, so a GIF comes back as one (`tdf77349.rtf`). Other image formats
+  are dropped (`rtf.image.format`); a picture
   the caller's resource policy keeps out of the output is left out
-  (`rtf.image.omitted`, naming the denial). Because the reader skips `\pict`,
-  an image does **not** survive a model → RTF → model round trip; DOCX is the
-  format that round-trips pictures.
+  (`rtf.image.omitted`, naming the denial).
 - **Tables** are written natively (`\trowd ... \cell ... \row`), preserving the
   cell grid, column widths, borders, shading, cell padding, horizontal and
   vertical merges, and floating table positioning. A table nested in a cell
