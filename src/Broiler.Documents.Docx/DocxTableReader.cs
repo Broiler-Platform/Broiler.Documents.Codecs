@@ -12,6 +12,29 @@ namespace Broiler.Documents.Docx;
 internal static class DocxTableReader
 {
     /// <summary>
+    /// The paragraph the writer closes a cell with where the model's ends on a
+    /// nested table: hidden, one point high and exactly spaced, so it takes no
+    /// room in Word either.
+    /// </summary>
+    internal static XElement CellClosingParagraph()
+    {
+        XNamespace w = DocxNamespaces.Wordprocessing;
+        return new XElement(w + "p",
+            new XElement(w + "pPr",
+                new XElement(w + "spacing",
+                    new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0"),
+                    new XAttribute(w + "line", "20"), new XAttribute(w + "lineRule", "exact")),
+                new XElement(w + "rPr", new XElement(w + "vanish"), new XElement(w + "sz", new XAttribute(w + "val", "2")))));
+    }
+
+    /// <summary>Whether a paragraph is a <see cref="CellClosingParagraph"/>, still where it was written.</summary>
+    internal static bool IsCellClosingParagraph(XElement paragraph) =>
+        paragraph.Parent?.Name == DocxNamespaces.Wordprocessing + "tc" &&
+        paragraph.ElementsBeforeSelf().LastOrDefault()?.Name == DocxNamespaces.Wordprocessing + "tbl" &&
+        !paragraph.ElementsAfterSelf().Any() &&
+        XNode.DeepEquals(new XElement(paragraph.Name, paragraph.Elements()), CellClosingParagraph());
+
+    /// <summary>
     /// Reads a table: its cells' paragraphs into the body, left-to-right and
     /// top-to-bottom, and the grid they are arranged in into a
     /// <see cref="DocumentTable"/> over the range they occupy.

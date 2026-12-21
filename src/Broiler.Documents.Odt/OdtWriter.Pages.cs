@@ -110,19 +110,14 @@ public static partial class OdtWriter
 
         if (!changed)
             return document;
-        return RichTextDocument.FromParagraphs(paragraphs)
-            .WithRunningContent(document.RunningContent)
-            .WithShapes(document.Shapes)
-            .WithPageGeometry(document.PageGeometry)
-            .WithTables(document.Tables)
-            .WithStyleDefaults(document.StyleDefaults)
-            .WithSections(document.Sections)
-            .WithPageBackground(document.PageBackground)
-            .WithNoteNumbering(document.NoteNumbering)
-            .WithShowsRevisions(document.ShowsRevisions);
+        return WithParagraphs(document, paragraphs);
 
         void Start(int index, PageStart start)
         {
+            // A deleted stretch is out of the body: its page opens with the
+            // paragraph its mark is in.
+            if (context.DeletedStretches.TryGetValue(index, out DeletedStretch? stretch))
+                index = stretch.End;
             if (index >= paragraphs.Length)
                 return;
             if (DocumentTable.StartingAt(document.Tables, index) is DocumentTable table)

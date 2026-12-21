@@ -69,8 +69,10 @@ public static partial class OdtWriter
         {
             Notes = new NoteNumberer(document.NoteNumbering),
             CancellationToken = cancellationToken,
+            StyleDefaults = document.StyleDefaults,
         };
         document = RecordJoinedParts(unjoined, document, context);
+        document = PlanDeletedStretches(unjoined, document, context);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddNamedParagraphStyle(style);
         // Deleted headings count: a document whose numbered headings were all
@@ -79,6 +81,7 @@ public static partial class OdtWriter
         context.Outline = OutlineDefinition(unjoined.Paragraphs);
 
         document = PlanPages(document, context);
+        context.BodyTables = document.Tables;
 
         // The caller's metadata, never the source document's.
         DocumentMetadata metadata = writeOptions.Metadata;
@@ -112,12 +115,11 @@ public static partial class OdtWriter
                 // states it.
                 bool continuousEndnotes = !document.NoteNumbering.EndnotesStartOnNewPage &&
                     DocumentNote.CitedIn(document.Paragraphs).Any(note => note.Kind == NoteKind.Endnote);
-                if (!document.ShowsRevisions || document.StyleDefaults.ShrinksJustifiedLines || document.StyleDefaults.TabsOverMargin ||
-                    continuousEndnotes)
+                XDocument settings = BuildSettings(!document.ShowsRevisions, document.StyleDefaults, continuousEndnotes);
+                if (settings.Descendants(OdtNamespaces.Config + "config-item").Any())
                 {
                     context.HasSettings = true;
-                    AddXmlEntry(archive, OdtNamespaces.SettingsPart,
-                        BuildSettings(!document.ShowsRevisions, document.StyleDefaults, continuousEndnotes));
+                    AddXmlEntry(archive, OdtNamespaces.SettingsPart, settings);
                 }
 
                 foreach (OdtPicturePart picture in context.Pictures)
@@ -534,22 +536,20 @@ public static partial class OdtWriter
         {
             if (DeletedBeforeFirstBreak(paragraphs[index]))
             {
-                paragraphs[index] = paragraphs[index].WithParagraphStyle(styles[^1]);
+                // The breaks a reader leaves with the paragraph it finds.
+                paragraphs[index] = paragraphs[index].WithParagraphStyle(styles[^1] with
+                {
+                    PageBreakBefore = styles[0].PageBreakBefore,
+                    ColumnBreakBefore = styles[0].ColumnBreakBefore,
+                    PageBreakBeforeInDeletion = styles[0].PageBreakBeforeInDeletion,
+                    SoftPageBreakBefore = styles[0].SoftPageBreakBefore,
+                });
                 restyled = true;
             }
             context.JoinedParts[paragraphs[index]] = styles;
         }
 
-        return !restyled ? joined : RichTextDocument.FromParagraphs(paragraphs)
-            .WithRunningContent(joined.RunningContent)
-            .WithShapes(joined.Shapes)
-            .WithPageGeometry(joined.PageGeometry)
-            .WithTables(joined.Tables)
-            .WithStyleDefaults(joined.StyleDefaults)
-            .WithSections(joined.Sections)
-            .WithPageBackground(joined.PageBackground)
-            .WithNoteNumbering(joined.NoteNumbering)
-            .WithShowsRevisions(joined.ShowsRevisions);
+        return restyled ? WithParagraphs(joined, paragraphs) : joined;
     }
 
     /// <summary>True when every character before the paragraph's first deleted break was deleted.</summary>
@@ -572,7 +572,8 @@ public static partial class OdtWriter
     /// The settings part, written only to say what LibreOffice keeps there:
     /// that the document's changes are not shown (<c>ShowRedlineChanges</c> in
     /// the view settings) or that its justified lines shrink their spaces
-    /// (<c>JustifyLinesWithShrinking</c> in the configuration settings).
+    /// (<c>JustifyLinesWithShrinking</c> in the configuration settings), or how
+    /// the space above and below paragraphs is counted.
     /// </summary>
     private static XDocument BuildSettings(bool hideRevisions, DocumentStyleDefaults defaults, bool continuousEndnotes)
     {
@@ -598,6 +599,13 @@ public static partial class OdtWriter
             configuration.Add(Flag("JustifyLinesWithShrinking", true));
         if (defaults.TabsOverMargin)
             configuration.Add(Flag("TabOverMargin", true));
+        // Off is the statement here: both are on where a document says nothing.
+        if (!defaults.IsDefault && !defaults.PreserveOpeningParagraphSpacing)
+            configuration.Add(Flag("AddParaTableSpacingAtStart", false));
+        if (defaults.CollapsesParagraphSpacing)
+            configuration.Add(Flag("AddParaTableSpacing", false));
+        if (defaults.ConsolidatesSpaceAboveAtPageTop && !defaults.TabsOverMargin)
+            configuration.Add(Flag("TabOverSpacing", true));
         if (continuousEndnotes)
             configuration.Add(Flag("ContinuousEndnotes", true));
         if (configuration.Count > 0)
@@ -752,6 +760,25 @@ public static partial class OdtWriter
         while (index < end)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
+            if (ReferenceEquals(tables, context.BodyTables) && context.DeletedStretches.TryGetValue(index, out DeletedStretch? stretch) &&
+                stretch.End < end)
+            {
+                List<XElement> changes = BuildDeletedStretch(stretch, context);
+                XElement? host = null;
+                foreach (XElement block in BuildBlocks(document, tables, stretch.End, stretch.End + 1, context, bodyFlow))
+                {
+                    if (host is null)
+                    {
+                        host = block.DescendantsAndSelf().First(element =>
+                            element.Name == OdtNamespaces.Text + "p" || element.Name == OdtNamespaces.Text + "h");
+                        host.AddFirst(changes);
+                    }
+                    yield return block;
+                }
+                index = stretch.End + 1;
+                continue;
+            }
+
             if (DocumentTable.StartingAt(tables, index) is DocumentTable table)
             {
                 bool tableFlow = bodyFlow && table.Position is null;
@@ -774,7 +801,7 @@ public static partial class OdtWriter
                     definedEnd++;
                 }
 
-                yield return BuildDefinedList(paragraphs, index, definedEnd, defined.Definition, context, bodyFlow, softTableStart);
+                yield return BuildDefinedList(document, index, definedEnd, defined.Definition, context, bodyFlow, softTableStart);
                 index = definedEnd;
                 continue;
             }
@@ -784,11 +811,7 @@ public static partial class OdtWriter
             {
                 string? headerStyle = ListHeaderStyle(paragraphs[index].Style, context);
                 XElement element = BuildParagraph(paragraphs[index], context, inList: headerStyle is not null, bodyFlow, headerStyle);
-                // ODF anchors a shape to a paragraph by putting it inside one, so
-                // it goes first and the text follows it.
-                foreach (DocumentShape shape in ShapesAnchoredTo(document, index).Reverse())
-                    element.AddFirst(BuildShape(shape, context));
-
+                AddAnchoredShapes(element, document, index, context);
                 if (bodyFlow)
                     AddSoftPageBreak(element, paragraphs[index], context,
                         allowLeading: softTableStart is null || index == softTableStart,
@@ -805,7 +828,7 @@ public static partial class OdtWriter
                 !context.IsOutlineHeading(paragraphs[listEnd]))
                 listEnd++;
 
-            yield return BuildList(paragraphs, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart);
+            yield return BuildList(document, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart);
             index = listEnd;
         }
     }
@@ -1033,6 +1056,17 @@ public static partial class OdtWriter
     /// - a document edited after it was read - is dropped rather than moved onto
     /// a paragraph it does not belong to.
     /// </summary>
+    /// <summary>
+    /// Writes the shapes anchored to a paragraph into it. ODF anchors a shape
+    /// to a paragraph by putting it inside one, so they go first and the text
+    /// follows them.
+    /// </summary>
+    private static void AddAnchoredShapes(XElement paragraph, RichTextDocument document, int index, OdtWriteContext context)
+    {
+        foreach (DocumentShape shape in ShapesAnchoredTo(document, index).Reverse())
+            paragraph.AddFirst(BuildShape(shape, context));
+    }
+
     private static IEnumerable<DocumentShape> ShapesAnchoredTo(RichTextDocument document, int paragraphIndex)
     {
         foreach (DocumentShape shape in document.Shapes)
@@ -1055,7 +1089,7 @@ public static partial class OdtWriter
     /// where (<c>text:start-value</c>).
     /// </summary>
     private static XElement BuildDefinedList(
-        IReadOnlyList<RichTextParagraph> paragraphs,
+        RichTextDocument document,
         int start,
         int end,
         ListDefinition definition,
@@ -1064,7 +1098,7 @@ public static partial class OdtWriter
         int? softTableStart)
     {
         bool continues = context.HasListStyle(definition);
-        XElement list = BuildList(paragraphs, start, end, context.UseListStyle(definition), context, bodyFlow, softTableStart,
+        XElement list = BuildList(document, start, end, context.UseListStyle(definition), context, bodyFlow, softTableStart,
             continueNestedAtStart: continues);
         if (continues)
             list.Add(new XAttribute(OdtNamespaces.Text + "continue-numbering", "true"));
@@ -1073,7 +1107,7 @@ public static partial class OdtWriter
     }
 
     private static XElement BuildList(
-        IReadOnlyList<RichTextParagraph> paragraphs,
+        RichTextDocument document,
         int start,
         int end,
         string styleName,
@@ -1089,7 +1123,7 @@ public static partial class OdtWriter
         var open = new List<XElement> { root };
         for (int i = start; i < end; i++)
         {
-            RichTextParagraph paragraph = paragraphs[i];
+            RichTextParagraph paragraph = document.Paragraphs[i];
             int level = Math.Clamp(
                 paragraph.Style.List is ListReference reference ? reference.Level + 1 : Math.Max(1, paragraph.Style.IndentLevel),
                 1,
@@ -1123,6 +1157,7 @@ public static partial class OdtWriter
                 context.RecordListLevelIndent(styleName, level, paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent);
 
             XElement text = BuildParagraph(paragraph, context, inList: true, bodyFlow, styleName);
+            AddAnchoredShapes(text, document, i, context);
             if (bodyFlow)
                 AddSoftPageBreak(text, paragraph, context, allowLeading: softTableStart is null || i == softTableStart);
             var item = new XElement(
@@ -1285,6 +1320,8 @@ public static partial class OdtWriter
         if (inList && !matchesListIndent && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
             context.AddDiagnosticOnce("odt.list.indent", "Exact list offsets were written using the list level's default positioning; non-list paragraph indents are preserved.");
         XElement paragraphProperties = BuildParagraphProperties(paragraph.Style, inList);
+        if (context.BreaksAfter.Contains(paragraph))
+            paragraphProperties.Add(new XAttribute(OdtNamespaces.Fo + "break-after", "page"));
         if (context.PageStarts.TryGetValue(paragraph, out PageStart? pageStart))
             pageStart.Describe(paragraphProperties);
         string? styleName = context.GetParagraphStyleName(paragraphProperties, paragraph.Style.StyleName, pageStart?.MasterPage,
@@ -1436,6 +1473,11 @@ public static partial class OdtWriter
         context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? partStyles);
         int firstPart = paragraph.Text.AsSpan(0, offset).Count(DeletedBreak);
 
+        // An item whose text is all deleted is empty in the body, and a reader
+        // gives it the formatting of what was deleted: the item it was.
+        if (partStyles is null && AllDeleted(paragraph) && paragraph.Style.ListKind != ListKind.None)
+            partStyles = [paragraph.Style];
+
         // A part's runs are written against its own named style, as a body
         // paragraph's are: a run that is not bold in a bold heading's style
         // says so, where it came back bold.
@@ -1458,7 +1500,7 @@ public static partial class OdtWriter
 
             ParagraphStyle style = partStyles[index];
             bool heading = style.HeadingLevel is >= 1 and <= 9;
-            string? listStyle = heading ? null
+            string? listStyle = heading && (context.IsOutlineHeading(style) || style.ListKind == ListKind.None) ? null
                 : style.List is ListReference reference ? context.UseListStyle(reference.Definition)
                 : style.ListKind != ListKind.None ? context.UseListStyle(style.ListKind)
                 : null;
@@ -1467,8 +1509,11 @@ public static partial class OdtWriter
             // another level.
             string? headerStyle = heading || listStyle is not null ? null : ListHeaderStyle(style, context);
             context.ActiveParagraphStyle = context.FindNamedParagraphStyle(style.StyleName);
-            string? partStyleName = context.GetParagraphStyleName(
-                BuildParagraphProperties(style, listStyle is not null || headerStyle is not null), style.StyleName) ??
+            XElement properties = BuildParagraphProperties(style, listStyle is not null || headerStyle is not null);
+            // A page break between deleted paragraphs is read from the one above it.
+            if (index + 1 < partStyles.Length && partStyles[index + 1].PageBreakBefore)
+                properties.Add(new XAttribute(OdtNamespaces.Fo + "break-after", "page"));
+            string? partStyleName = context.GetParagraphStyleName(properties, style.StyleName) ??
                 context.NoteDefaultStyleName;
 
             XElement text = heading
@@ -1476,7 +1521,7 @@ public static partial class OdtWriter
                 : new XElement(OdtNamespaces.Text + "p");
             if (partStyleName is not null)
                 text.Add(new XAttribute(OdtNamespaces.Text + "style-name", partStyleName));
-            if (heading && context.Outline is not null)
+            if (heading && listStyle is null && context.Outline is not null)
                 AddOutlineNumbering(text, style, context);
             if (headerStyle is not null)
             {
@@ -1485,6 +1530,8 @@ public static partial class OdtWriter
             }
             if (listStyle is null)
             {
+                if (!heading && WithBreaks(style, paragraph.Style) != paragraph.Style)
+                    StateFormatting(text, style.StyleName, context);
                 written.Add(text);
                 return text;
             }
@@ -2071,6 +2118,10 @@ public static partial class OdtWriter
             properties.Add(new XAttribute(OdtNamespaces.Fo + "orphans", Math.Max(0, orphanLines)));
         if (style.WidowLines is int widowLines)
             properties.Add(new XAttribute(OdtNamespaces.Fo + "widows", Math.Max(0, widowLines)));
+        if (style.RegisterTrue)
+            properties.Add(new XAttribute(OdtNamespaces.Style + "register-true", "true"));
+        if (style.IgnoresTextGrid)
+            properties.Add(new XAttribute(OdtNamespaces.Style + "snap-to-layout-grid", "false"));
 
 
         if (style.Alignment == TextAlignment.Center)
@@ -2796,7 +2847,7 @@ public static partial class OdtWriter
             context.PatternDefinitions.Add(new XElement(OdtNamespaces.Draw + "hatch", new XAttribute(OdtNamespaces.Draw + "name", name),
                 new XAttribute(OdtNamespaces.Draw + "style", hatch.Directions switch { 2 => "double", 3 => "triple", _ => "single" }),
                 new XAttribute(OdtNamespaces.Draw + "color", OdtUnits.FormatColor(hatch.Color)),
-                new XAttribute(OdtNamespaces.Draw + "distance", OdtUnits.FormatPoints(hatch.Distance)),
+                new XAttribute(OdtNamespaces.Draw + "distance", OdtUnits.FormatExactPoints(hatch.Distance)),
                 new XAttribute(OdtNamespaces.Draw + "rotation", OdtUnits.FormatAngle(-hatch.AngleDegrees))));
             properties.SetAttributeValue(OdtNamespaces.Draw + "fill", "hatch");
             properties.SetAttributeValue(OdtNamespaces.Draw + "fill-hatch-name", name);
@@ -2804,7 +2855,7 @@ public static partial class OdtWriter
             properties.SetAttributeValue(OdtNamespaces.Draw + "fill-color", OdtUnits.FormatColor(fill.Start));
             return;
         }
-        properties.SetAttributeValue(OdtNamespaces.Draw + "fill", fill.IsGradient ? "gradient" : fill.Start.A == 0 ? "none" : "solid");
+        properties.SetAttributeValue(OdtNamespaces.Draw + "fill", fill.IsGradient ? "gradient" : fill.Start.IsEmpty ? "none" : "solid");
         if (fill.IsGradient)
         {
             if (gradientName is null)
@@ -2815,6 +2866,27 @@ public static partial class OdtWriter
             properties.SetAttributeValue(OdtNamespaces.Draw + "fill-gradient-name", gradientName);
         }
         else properties.SetAttributeValue(OdtNamespaces.Draw + "fill-color", OdtUnits.FormatColor(fill.Start));
+    }
+
+    /// <summary>
+    /// The paragraph family's <c>style:default-style</c>, or null where the
+    /// document's fallback font is the one a reader supplies anyway.
+    /// </summary>
+    private static XElement? BuildDefaultStyle(DocumentStyleDefaults defaults)
+    {
+        const string ReaderFamily = "Liberation Serif";
+        bool family = !string.IsNullOrWhiteSpace(defaults.FontFamily) && defaults.FontFamily != ReaderFamily;
+        bool size = Math.Abs(defaults.FontSizePoints - DocumentStyleDefaults.FallbackFontSizePoints) > 0.001f;
+        if (defaults.IsDefault || (!family && !size))
+            return null;
+
+        return new XElement(
+            OdtNamespaces.Style + "default-style",
+            new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
+            new XElement(
+                OdtNamespaces.Style + "text-properties",
+                family ? new XAttribute(OdtNamespaces.Fo + "font-family", QuoteFontFamily(defaults.FontFamily!)) : null,
+                size ? new XAttribute(OdtNamespaces.Fo + "font-size", OdtUnits.FormatPoints(defaults.FontSizePoints)) : null));
     }
 
     private static XDocument BuildStyles(
@@ -2924,6 +2996,12 @@ public static partial class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "name", "Standard"),
                     new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
+                BuildDefaultStyle(context.StyleDefaults),
+                context.HasTextFrames
+                    ? new XElement(OdtNamespaces.Style + "style",
+                        new XAttribute(OdtNamespaces.Style + "name", OdtWriteContext.TextFrameStyle),
+                        new XAttribute(OdtNamespaces.Style + "family", "graphic"))
+                    : null,
                 pageGradients,
                 context.NamedParagraphStyleElements,
                 registerStyles,
@@ -3026,6 +3104,22 @@ public static partial class OdtWriter
 
     private sealed class OdtWriteContext(DocumentConversionContext resources)
     {
+        public DocumentStyleDefaults StyleDefaults { get; init; } = DocumentStyleDefaults.Default;
+        /// <summary>The deleted stretches holding tables, by the body paragraph each starts at.</summary>
+        public Dictionary<int, DeletedStretch> DeletedStretches { get; } = [];
+
+        /// <summary>The tables of the body being written, whose paragraph indexes <see cref="DeletedStretches"/> uses.</summary>
+        public IReadOnlyList<DocumentTable>? BodyTables { get; set; }
+
+        /// <summary>The deleted paragraphs the next deleted one starts a page after.</summary>
+        public HashSet<RichTextParagraph> BreaksAfter { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Writer's own style for text frames.</summary>
+        public const string TextFrameStyle = "Frame";
+
+        /// <summary>Whether a style written derives from <see cref="TextFrameStyle"/>.</summary>
+        public bool HasTextFrames { get; private set; }
+
         public int SoftPageNumber { get; set; } = 1;
         public int WrittenSoftHints { get; set; }
         public System.Threading.CancellationToken CancellationToken { get; init; }
@@ -3257,6 +3351,15 @@ public static partial class OdtWriter
                     _ => "run-through",
                 }));
 
+            TableCellPadding margins = shape.WrapMargins ??
+                (shape.Wrap == ShapeWrap.None ? default : new TableCellPadding(shape.WrapDistance, 0, shape.WrapDistance, 0));
+            foreach ((string side, double margin) in new[]
+                { ("left", margins.Left), ("top", margins.Top), ("right", margins.Right), ("bottom", margins.Bottom) })
+            {
+                if (margin > 0)
+                    properties.Add(new XAttribute(OdtNamespaces.Fo + "margin-" + side, OdtUnits.FormatPoints(margin)));
+            }
+
             if (!shape.Printable)
                 properties.Add(new XAttribute(OdtNamespaces.Style + "print-content", "false"));
             if (shape.Image is { } image)
@@ -3301,6 +3404,8 @@ public static partial class OdtWriter
             if (shape.Outline.IsEmpty)
             {
                 properties.Add(new XAttribute(OdtNamespaces.Draw + "stroke", "none"));
+                if (shape.IsTextFrame)
+                    properties.Add(new XAttribute(OdtNamespaces.Fo + "border", "none"));
             }
             else
             {
@@ -3326,7 +3431,11 @@ public static partial class OdtWriter
                 OdtNamespaces.Style + "style",
                 new XAttribute(OdtNamespaces.Style + "name", name),
                 new XAttribute(OdtNamespaces.Style + "family", "graphic"),
+                // Without a parent it is a drawing object to Writer, not a
+                // text frame of the text's own.
+                shape.IsTextFrame ? new XAttribute(OdtNamespaces.Style + "parent-style-name", TextFrameStyle) : null,
                 properties));
+            HasTextFrames |= shape.IsTextFrame;
             return name;
         }
 
@@ -3625,6 +3734,18 @@ public static partial class OdtWriter
                     ? new XAttribute(OdtNamespaces.Style + "default-outline-level", definition.Paragraph.HeadingLevel.Value) : null,
                 paragraph, BuildTextProperties(definition.Text, this)));
         }
+
+        /// <summary>
+        /// An automatic style that adds nothing to the named one: it states a
+        /// default, which marks the paragraph as formatted itself.
+        /// </summary>
+        public string? GetStatedParagraphStyleName(string? namedStyle) =>
+            GetStyleName(
+                new XElement(OdtNamespaces.Style + "paragraph-properties", new XAttribute(OdtNamespaces.Style + "justify-single-word", "false")),
+                _paragraphStyleNames, "P", OdtStyles.ParagraphFamily,
+                namedStyle is not null && _namedParagraphStyles.TryGetValue(namedStyle, out var entry) ? entry.Id : "Standard");
+
+        public bool IsNamedParagraphStyle(string id) => _namedParagraphStyles.Values.Any(entry => entry.Id == id);
 
         public string? GetParagraphStyleName(XElement properties, string? namedStyle = null, string? masterPage = null,
             XElement? text = null)

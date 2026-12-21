@@ -241,6 +241,8 @@ internal static class DocxReader
 
             if (name == DocxNamespaces.Wordprocessing + "p")
             {
+                if (DocxTableReader.IsCellClosingParagraph(element))
+                    continue;
                 ReadParagraph(element, context);
                 continue;
             }

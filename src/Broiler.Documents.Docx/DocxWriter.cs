@@ -14,7 +14,7 @@ using Broiler.Graphics.Color;
 namespace Broiler.Documents.Docx;
 
 /// <summary>Serializes the rich-text document model to a minimal DOCX package.</summary>
-public static class DocxWriter
+public static partial class DocxWriter
 {
     /// <summary>The size an image with no stated display size is written at: one inch square.</summary>
     private const double DefaultImagePoints = 72.0;
@@ -29,11 +29,13 @@ public static class DocxWriter
             (options ?? DocumentWriteOptions.Default).Resources);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddParagraphStyle(style);
+        context.DocumentDefaults = BuildDocumentDefaults(document.StyleDefaults);
+        context.DefaultParagraphStyle = BuildDefaultParagraphStyle(document.StyleDefaults, context);
         if (document.Sections.Any(section => section.Hidden))
             context.AddDiagnosticOnce("docx.section.hidden", "Hidden section visibility was not written; its retained content is exported as visible paragraphs.");
         BuildRunningParts(document, context);
         context.EndLegacyList();
-        if (document.PageBackground?.HasExtendedPaint == true || document.Shapes.Any(shape => shape.Fill?.HasExtendedPaint == true))
+        if (document.PageBackground is { HasExtendedPaint: true, Image: null } || document.Shapes.Any(shape => shape.Fill?.HasExtendedPaint == true))
             context.AddDiagnosticOnce("docx.fill.extended", "Bitmap and hatch fills, centred gradient geometry, gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
         if (document.Sections.Any(section => section.PageStyles is not null))
             context.AddDiagnosticOnce("docx.section.page-sequence", "An automatic page-style sequence was written using the first style of each section; subsequent alternating paper and margins were not written.");
@@ -49,8 +51,7 @@ public static class DocxWriter
             context.AddSettings(noteNumbering: document.NoteNumbering);
         if (!document.ShowsRevisions)
             context.AddSettings(hideRevisions: true);
-        if (document.StyleDefaults.ShrinksJustifiedLines)
-            context.AddSettings(shrinksJustifiedLines: true);
+        AddCompatibility(document, context);
 
         // The caller's metadata, never the source document's: this writer is
         // given an envelope or it emits no properties at all.
@@ -78,7 +79,7 @@ public static class DocxWriter
             if (context.HasStyles)
                 AddXmlEntry(archive, "word/styles.xml", new XDocument(new XElement(
                     DocxNamespaces.Wordprocessing + "styles",
-                    paragraphStyles, context.CharacterStyles.Select(pair => new XElement(DocxNamespaces.Wordprocessing + "style",
+                    context.DocumentDefaults, context.DefaultParagraphStyle, paragraphStyles, context.CharacterStyles.Select(pair => new XElement(DocxNamespaces.Wordprocessing + "style",
                         WordAttribute("type", "character"), WordAttribute("styleId", pair.Value),
                         new XElement(DocxNamespaces.Wordprocessing + "name", WordAttribute("val", pair.Key)))))));
             if (context.HasDocumentRelationships)
@@ -177,7 +178,9 @@ public static class DocxWriter
     /// different sets, a type one set has and another lacks is written for the
     /// other as an empty part: ECMA-376 §17.10.5 continues a type a section does
     /// not name from the section before it, so leaving it out would hand the
-    /// section a header it did not have.
+    /// section a header it did not have. The set the document opens with has
+    /// nothing before it to continue, and an empty part takes a line's room, so
+    /// it leaves the type out (tdf81345.docx).
     /// </remarks>
     private static void BuildRunningParts(RichTextDocument document, DocxWriteContext context)
     {
@@ -206,6 +209,11 @@ public static class DocxWriter
             }
         }
 
+        RunningContent[] used = [.. document.Sections.Select(section => section.RunningContent ?? document.RunningContent)];
+        RunningContent? opening = used.FirstOrDefault();
+        if (used.SkipWhile(running => ReferenceEquals(running, opening)).Contains(opening, ReferenceEqualityComparer.Instance))
+            opening = null;
+
         foreach (RunningContent running in sets)
         {
             var parts = new List<DocxRunningPart>();
@@ -224,6 +232,8 @@ public static class DocxWriter
                         (isHeader ? running.Header(selection).Count + running.HeaderShapes(selection).Count + running.HeaderTables(selection).Count
                                   : running.Footer(selection).Count + running.FooterShapes(selection).Count + running.FooterTables(selection).Count) == 0;
                     if (missing && selection == PageSelection.First && !running.DifferentFirstPage)
+                        missing = false;
+                    if (missing && selection != PageSelection.Even && ReferenceEquals(running, opening))
                         missing = false;
                     if (missing && selection == PageSelection.Even)
                         source = PageSelection.Default;
@@ -271,22 +281,18 @@ public static class DocxWriter
             new XAttribute(XNamespace.Xmlns + "w", DocxNamespaces.Wordprocessing.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "r", DocxNamespaces.Relationships.NamespaceName));
 
-        if (paragraphs.Count > 0)
-        {
-            RichTextDocument partDocument = RichTextDocument.FromParagraphs(paragraphs).WithTables(tables);
-            foreach (XElement block in BuildBlocks(partDocument, tables, 0, partDocument.ParagraphCount, context))
-                root.Add(block);
-        }
-
-        if (!root.HasElements || (shapes.Count > 0 && root.Element(DocxNamespaces.Wordprocessing + "p") is null))
-            root.AddFirst(new XElement(DocxNamespaces.Wordprocessing + "p"));
-
-        if (shapes.Count > 0)
-        {
-            XElement first = root.Element(DocxNamespaces.Wordprocessing + "p")!;
-            foreach (DocumentShape shape in shapes)
-                first.AddFirst(BuildShapeRun(shape, context, pageAnchored: true));
-        }
+        // A shape rides in its own paragraph where the part has it, whose place
+        // in the band an offset stated against it is measured from.
+        int count = Math.Max(1, paragraphs.Count);
+        RichTextDocument partDocument = RichTextDocument
+            .FromParagraphs(paragraphs.Count > 0 ? paragraphs : [RichTextParagraph.Empty])
+            .WithTables(tables);
+        DocumentShape[] placed = [.. shapes.Select(shape =>
+            shape.ParagraphIndex >= 0 && shape.ParagraphIndex < count ? shape : shape.WithParagraphIndex(0))];
+        context.InBand = true;
+        foreach (XElement block in BuildBlocks(partDocument.WithShapes(placed), tables, 0, count, context))
+            root.Add(block);
+        context.InBand = false;
 
         parts.Add(context.AddRunningPart(isHeader, selection, new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root)));
     }
@@ -366,7 +372,7 @@ public static class DocxWriter
                 WordAttribute("header", Twips(geometry.HeaderDistance)),
                 WordAttribute("footer", Twips(geometry.FooterDistance)),
                 WordAttribute("gutter", "0")));
-
+            sectPr.Add(BuildLineNumbering(geometry.LineNumbering));
         }
 
         if (pageNumberStart is not null || pageNumberFormat is not null)
@@ -388,6 +394,10 @@ public static class DocxWriter
 
         if (hasFirst || running.DifferentFirstPage)
             sectPr.Add(new XElement(DocxNamespaces.Wordprocessing + "titlePg"));
+        if (geometry is { IsUsable: true, VerticalWriting: true })
+            sectPr.Add(new XElement(DocxNamespaces.Wordprocessing + "textDirection", WordAttribute("val", "tbRl")));
+        if (geometry is { IsUsable: true })
+            sectPr.Add(BuildDocumentGrid(geometry.TextGrid));
 
         return sectPr;
     }
@@ -437,7 +447,7 @@ public static class DocxWriter
         // to display is one it keeps and does not draw.
         if (document.PageBackground is ShapeFill background)
         {
-            root.Add(BuildBackground(background, root));
+            root.Add(BuildBackground(background, root, context));
             context.AddSettings(displayBackgroundShape: true);
         }
 
@@ -456,27 +466,25 @@ public static class DocxWriter
     /// 50% mirrors it with <c>fillcolor</c> at the edges, and the angle runs
     /// counter-clockwise from the bottom, a quarter turn from the model's.
     /// </remarks>
-    private static XElement BuildBackground(ShapeFill fill, XElement root)
+    private static XElement BuildBackground(ShapeFill fill, XElement root, DocxWriteContext context)
     {
         var background = new XElement(
             DocxNamespaces.Wordprocessing + "background",
             new XAttribute(DocxNamespaces.Wordprocessing + "color", HexColor(fill.ColorAt(0.5))));
+        if (BuildVmlPictureFill(fill, context) is XElement picture)
+        {
+            root.Add(new XAttribute(XNamespace.Xmlns + "v", DocxNamespaces.Vml.NamespaceName));
+            background.Add(new XElement(DocxNamespaces.Vml + "background", new XAttribute("id", "_x0000_s1025"), picture));
+            return background;
+        }
         if (!fill.IsGradient)
             return background;
 
         root.Add(new XAttribute(XNamespace.Xmlns + "v", DocxNamespaces.Vml.NamespaceName));
-        double vmlAngle = ((90 - fill.AngleDegrees) % 360 + 360) % 360;
-        var vmlFill = new XElement(
-            DocxNamespaces.Vml + "fill",
-            new XAttribute("color2", "#" + HexColor(fill.Axial ? fill.End : fill.Start)),
-            new XAttribute("angle", Math.Round(vmlAngle, 3).ToString(CultureInfo.InvariantCulture)),
-            new XAttribute("type", "gradient"));
-        if (fill.Axial)
-            vmlFill.Add(new XAttribute("focus", "50%"));
-
+        (string color, XElement vmlFill) = BuildVmlGradient(fill);
         background.Add(new XElement(
             DocxNamespaces.Vml + "background",
-            new XAttribute("fillcolor", "#" + HexColor(fill.Axial ? fill.Start : fill.End)),
+            new XAttribute("fillcolor", color),
             vmlFill));
         return background;
     }
@@ -510,6 +518,28 @@ public static class DocxWriter
                         DocxNamespaces.Wordprocessing + "p",
                         new XElement(DocxNamespaces.Wordprocessing + "pPr", SectionBreak(document, index - 1, context)));
                 }
+                else if (ReferenceEquals(tables, document.Tables) && document.Sections.Count == 0 && index < to &&
+                    !context.InBand && !context.InNote &&
+                    DocumentTable.StartingAt(tables, index) is { PageBreakBefore: true } next &&
+                    !document.Paragraphs[index].Style.PageBreakBefore)
+                {
+                    // A table on a new page straight after another: there is no
+                    // paragraph to end in a break, and two w:tbl in a row are
+                    // one table to Word. The empty paragraph of a section break
+                    // is what the reader takes such a pair from (fdo75431.docx).
+                    yield return new XElement(
+                        DocxNamespaces.Wordprocessing + "p",
+                        new XElement(DocxNamespaces.Wordprocessing + "pPr", BuildSectionProperties(
+                            context,
+                            RunningAt(document, index - 1),
+                            PageAt(document, index - 1),
+                            null,
+                            breakType: null,
+                            continuous: false,
+                            pageNumberStart: null,
+                            pageNumberFormat: null)));
+                    context.WrittenTableBreaks.Add(next);
+                }
 
                 continue;
             }
@@ -520,7 +550,18 @@ public static class DocxWriter
                 continue;
             }
 
+            if (document.Paragraphs[index].Style.DropCap is DropCap { Length: > 0 } dropCap &&
+                ReferenceEquals(tables, document.Tables) && !context.InBand && !context.InNote &&
+                dropCap.Length < document.Paragraphs[index].Length)
+                yield return BuildDropCap(document.Paragraphs[index].SplitAt(dropCap.Length).Item1, dropCap, context);
+
             XElement paragraph = BuildBodyParagraph(document, index, context);
+            if (ReferenceEquals(tables, document.Tables) && BreakAfter(document, index, context) is string breakKind)
+            {
+                paragraph.Add(new XElement(DocxNamespaces.Wordprocessing + "r",
+                    new XElement(DocxNamespaces.Wordprocessing + "br", WordAttribute("type", breakKind))));
+            }
+
             if (ReferenceEquals(tables, document.Tables) && EndsSection(document, index))
             {
                 // A reader trims the line breaks ending a section's last
@@ -686,13 +727,20 @@ public static class DocxWriter
     /// <summary>One body paragraph, carrying any shapes anchored to it.</summary>
     private static XElement BuildBodyParagraph(RichTextDocument document, int index, DocxWriteContext context)
     {
-        XElement element = BuildParagraph(document.Paragraphs[index], context);
+        RichTextParagraph paragraph = document.Paragraphs[index];
+        if (paragraph.Style.DropCap is DropCap { Length: > 0 } dropCap && dropCap.Length < paragraph.Length &&
+            !context.InBand && !context.InNote && InPlainBodyFlow(document, index))
+            paragraph = paragraph.SplitAt(dropCap.Length).Item2;
+        XElement element = BuildParagraph(paragraph, context,
+            BuildSlotRuns(document.Shapes.Where(shape => shape.ParagraphIndex == index), context));
+        if (BreaksInParagraphBefore(document, index, context))
+            element.Element(DocxNamespaces.Wordprocessing + "pPr")?.Element(DocxNamespaces.Wordprocessing + "pageBreakBefore")?.Remove();
 
         // A shape is anchored to a paragraph, so it rides in a run at the head
         // of the one it belongs to - which is where Word puts it too.
         foreach (DocumentShape shape in document.Shapes)
         {
-            if (shape.ParagraphIndex != index)
+            if (shape.ParagraphIndex != index || shape.CharacterSlot is not null)
                 continue;
 
             // WordprocessingML measures a drawing from the page but anchors it
@@ -706,7 +754,7 @@ public static class DocxWriter
                     "measured from the page; WordprocessingML cannot name the page.");
             }
 
-            element.Add(BuildShapeRun(shape, context, shape.IsPageAnchored || shape.OffsetFromPage));
+            element.Add(BuildShapeRun(shape, context, context.InBand || shape.IsPageAnchored || shape.OffsetFromPage));
         }
 
         return element;
@@ -721,7 +769,9 @@ public static class DocxWriter
         if (table.KeepWithNext)
             context.AddDiagnosticOnce("docx.table.keepnext",
                 "A table's keep-with-next rule was not written; WordprocessingML expresses keeps on cell paragraphs rather than tables.");
-        if (table.PageBreakBefore || table.ColumnBreakBefore)
+        if ((table.PageBreakBefore || table.ColumnBreakBefore) && !context.WrittenTableBreaks.Contains(table) &&
+            !document.Paragraphs[table.ParagraphIndex].Style.PageBreakBefore &&
+            !document.Sections.Any(section => section.ParagraphIndex == table.ParagraphIndex && section.BreakType != SectionBreakType.Continuous))
             context.AddDiagnosticOnce("docx.table.break",
                 "A table's leading page or column break was not written; WordprocessingML has no table-level break property.");
 
@@ -940,10 +990,14 @@ public static class DocxWriter
             empty = false;
         }
 
-        // A table may not end on a table either: Word requires a paragraph after
-        // a nested one, and after the last block of every cell.
-        if (empty || element.Elements(DocxNamespaces.Wordprocessing + "tbl").Any(IsLastBlock))
+        // A cell may not end on a table either: Word requires a paragraph after
+        // a nested one, and after the last block of every cell. The one after a
+        // table is the file's alone, so it takes no room and the reader leaves
+        // it out (tdf153891.docx).
+        if (empty)
             element.Add(new XElement(DocxNamespaces.Wordprocessing + "p"));
+        else if (element.Elements(DocxNamespaces.Wordprocessing + "tbl").Any(IsLastBlock))
+            element.Add(DocxTableReader.CellClosingParagraph());
 
         return element;
     }
@@ -1057,7 +1111,8 @@ public static class DocxWriter
             WordAttribute("color", HexColor(border.Color)));
     }
 
-    private static XElement BuildParagraph(RichTextParagraph paragraph, DocxWriteContext context)
+    private static XElement BuildParagraph(
+        RichTextParagraph paragraph, DocxWriteContext context, IReadOnlyList<(int Offset, XElement Run)>? objects = null)
     {
         var element = new XElement(DocxNamespaces.Wordprocessing + "p");
         XElement? properties = BuildParagraphProperties(paragraph.Style, context);
@@ -1108,9 +1163,11 @@ public static class DocxWriter
         int offset = 0;
         XElement? change = null;
         TextRevision? changeRevision = null;
+        Queue<(int Offset, XElement Run)> waiting = new((objects ?? []).OrderBy(static placed => placed.Offset));
         foreach (StyleRun run in paragraph.Runs)
         {
             string text = paragraph.Text.Substring(offset, run.Length);
+            int runStart = offset;
             offset += run.Length;
 
             XElement parent = element;
@@ -1131,10 +1188,25 @@ public static class DocxWriter
                 changeRevision = null;
             }
 
+            // An object standing in the line splits the run it stands in; a
+            // field's result is one piece, and the object goes before it.
             context.InDeletion = run.Style.IsDeleted;
-            AddRun(parent, text, run.Style, context);
+            int written = 0;
+            while (waiting.TryPeek(out var placed) && placed.Offset < offset)
+            {
+                int at = run.Style.PageField is null && run.Style.StyleReference is null ? Math.Max(written, placed.Offset - runStart) : 0;
+                if (at > written)
+                    AddRun(parent, text[written..at], run.Style, context);
+                written = Math.Max(written, at);
+                parent.Add(waiting.Dequeue().Run);
+            }
+            if (written < text.Length)
+                AddRun(parent, text[written..], run.Style, context);
             context.InDeletion = false;
         }
+
+        while (waiting.TryDequeue(out var last))
+            element.Add(last.Run);
 
         context.ActiveParagraphStyle = previous;
         return element;
@@ -1209,6 +1281,8 @@ public static class DocxWriter
         // all.
         if (style.PageBreakBefore)
             properties.Add(new XElement(DocxNamespaces.Wordprocessing + "pageBreakBefore"));
+        else if (inherited.PageBreakBefore)
+            properties.Add(new XElement(DocxNamespaces.Wordprocessing + "pageBreakBefore", WordAttribute("val", "0")));
 
         if (style.OrphanLines is not null || style.WidowLines is not null)
         {
@@ -1278,6 +1352,12 @@ public static class DocxWriter
                     tab.Leader is null ? null : WordAttribute("leader", tab.Leader switch
                     { "-" => "hyphen", "_" => "underscore", "·" => "middleDot", _ => "dot" })))));
         }
+
+        // w:bidi and w:snapToGrid sit between w:tabs and w:spacing in CT_PPr.
+        if (style.RightToLeft != inherited.RightToLeft)
+            properties.Add(new XElement(DocxNamespaces.Wordprocessing + "bidi", style.RightToLeft ? null : WordAttribute("val", "0")));
+        if (style.IgnoresTextGrid != inherited.IgnoresTextGrid)
+            properties.Add(new XElement(DocxNamespaces.Wordprocessing + "snapToGrid", WordAttribute("val", style.IgnoresTextGrid ? "0" : "1")));
 
         if (style.LineHeightRule == LineHeightRule.Leading && style.LineHeight != 0)
             context.AddDiagnosticOnce("docx.linespacing.leading", "Fixed extra line spacing was omitted.");
@@ -1837,6 +1917,9 @@ public static class DocxWriter
                 "An image carried no display size and none could be inspected, so it was written one inch square.");
         }
 
+        if (UnturnedSize(image) is (double unturnedWide, double unturnedHigh))
+            (pointsWide, pointsHigh) = (unturnedWide, unturnedHigh);
+
         long widthEmus = Emus(pointsWide);
         long heightEmus = Emus(pointsHigh);
 
@@ -1854,6 +1937,7 @@ public static class DocxWriter
                     DocxNamespaces.WordDrawing + "extent",
                     new XAttribute("cx", widthEmus.ToString(CultureInfo.InvariantCulture)),
                     new XAttribute("cy", heightEmus.ToString(CultureInfo.InvariantCulture))),
+                BuildEffectExtent(image.Presentation.EffectExtent),
                 frameProperties,
                 new XElement(
                     DocxNamespaces.WordDrawing + "cNvGraphicFramePr",
@@ -1938,6 +2022,9 @@ public static class DocxWriter
                         DocxNamespaces.Picture + "spPr",
                         new XElement(
                             DocxNamespaces.Drawing + "xfrm",
+                            UnturnedSize(image) is null
+                                ? null
+                                : new XAttribute("rot", Math.Round(image.Presentation.Rotation * 60000).ToString(CultureInfo.InvariantCulture)),
                             new XElement(
                                 DocxNamespaces.Drawing + "off",
                                 new XAttribute("x", "0"),
@@ -2068,6 +2155,9 @@ public static class DocxWriter
             context.AddDiagnosticOnce("docx.shape.flow", "Linked text-frame flow and minimum-width auto-sizing were written as independent fixed-width boxes.");
         if (shape.Fill is { } targetFill && (targetFill.Border != 0 || targetFill.ContentOnly))
             context.AddDiagnosticOnce("docx.fill.extended", "Gradient borders and page-fill bounds were approximated by their base colours or linear gradients.");
+        if (NeedsVml(shape))
+            return BuildVmlRun(shape, context, pageAnchored);
+
         if (shape.Image is InlineImage image)
         {
             if (!DocumentResourceGate.TryTakeEncodedBytes(
@@ -2090,25 +2180,83 @@ public static class DocxWriter
                 AddMissingPayloadDiagnostic(image, context);
             }
 
+            (double width, double height) = UnturnedSize(image) ?? (shape.Width, shape.Height);
             (XElement pictureGraphic, XElement pictureFrame) = BuildPicture(
                 image,
                 data,
                 contentType,
-                Emus(shape.Width),
-                Emus(shape.Height),
+                Emus(width),
+                Emus(height),
                 context);
             return BuildAnchorRun(shape, pictureFrame, pictureGraphic, pageAnchored);
         }
 
+
+        XElement wsp = BuildWordShape(shape, context, grouped: false);
+        string shapeDrawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
+        return BuildAnchorRun(
+            shape,
+            new XElement(
+                DocxNamespaces.WordDrawing + "docPr",
+                new XAttribute("id", shapeDrawingId),
+                new XAttribute("name", "Shape " + shapeDrawingId)),
+            new XElement(
+                DocxNamespaces.Drawing + "graphic",
+                new XElement(
+                    DocxNamespaces.Drawing + "graphicData",
+                    new XAttribute("uri", DocxNamespaces.WordShape.NamespaceName),
+                    wsp)),
+            pageAnchored);
+    }
+
+    /// <summary>
+    /// What a drawing holds for one shape, without the anchor or the line that
+    /// places it: a <c>pic:pic</c> for a picture, else a <c>wps:wsp</c>. In a
+    /// group it states its place in the group's box as well as its size. Null
+    /// for a picture the caller's policy keeps out of the document.
+    /// </summary>
+    private static XElement? BuildShapeGraphic(DocumentShape shape, DocxWriteContext context, bool grouped)
+    {
+        if (shape.Image is not InlineImage image)
+            return BuildWordShape(shape, context, grouped);
+
+        if (!DocumentResourceGate.TryTakeEncodedBytes(
+                image,
+                context.Resources,
+                DocumentResourceOperations.ByteTransfer,
+                out ReadOnlyMemory<byte> data,
+                out string? contentType,
+                out string? denial))
+        {
+            if (!image.IsMissingPayload)
+            {
+                context.AddDiagnosticOnce(
+                    "docx.image.omitted",
+                    "A picture in a line of text was left out of the DOCX output because " + denial + ".");
+                return null;
+            }
+            data = default;
+            contentType = null;
+            AddMissingPayloadDiagnostic(image, context);
+        }
+
+        XElement picture = BuildPicture(image, data, contentType, Emus(shape.Width), Emus(shape.Height), context)
+            .Graphic.Descendants(DocxNamespaces.Picture + "pic").First();
+        if (grouped)
+            picture.Element(DocxNamespaces.Picture + "spPr")!.Element(DocxNamespaces.Drawing + "xfrm")!
+                .Element(DocxNamespaces.Drawing + "off")!.ReplaceWith(Point("off", shape.OffsetX, shape.OffsetY));
+        return picture;
+    }
+
+    /// <summary>One shape as a <c>wps:wsp</c>: its geometry, fill and outline, and its text box when it holds text.</summary>
+    private static XElement BuildWordShape(DocumentShape shape, DocxWriteContext context, bool grouped)
+    {
         var properties = new XElement(
             DocxNamespaces.WordShape + "spPr",
             new XElement(
                 DocxNamespaces.Drawing + "xfrm",
                 shape.Geometry == ShapeGeometry.LineAscending ? new XAttribute("flipV", "1") : null,
-                new XElement(
-                    DocxNamespaces.Drawing + "off",
-                    new XAttribute("x", "0"),
-                    new XAttribute("y", "0")),
+                grouped ? Point("off", shape.OffsetX, shape.OffsetY) : Point("off", 0, 0),
                 new XElement(
                     DocxNamespaces.Drawing + "ext",
                     new XAttribute("cx", PointsToEmu(shape.Width)),
@@ -2143,6 +2291,9 @@ public static class DocxWriter
 
             wsp.Add(new XElement(DocxNamespaces.WordShape + "txbx", content));
             wsp.Add(new XElement(DocxNamespaces.WordShape + "bodyPr",
+                shape.TextFlow == ShapeTextFlow.Horizontal
+                    ? null
+                    : new XAttribute("vert", shape.TextFlow == ShapeTextFlow.BottomToTop ? "vert270" : "vert"),
                 new XAttribute("lIns", Math.Round(shape.TextPadding.Left * 12700)),
                 new XAttribute("tIns", Math.Round(shape.TextPadding.Top * 12700)),
                 new XAttribute("rIns", Math.Round(shape.TextPadding.Right * 12700)),
@@ -2152,20 +2303,7 @@ public static class DocxWriter
                 shape.GrowsToText ? new XElement(DocxNamespaces.Drawing + "spAutoFit") : null));
         }
 
-        string shapeDrawingId = context.NextDrawingId().ToString(CultureInfo.InvariantCulture);
-        return BuildAnchorRun(
-            shape,
-            new XElement(
-                DocxNamespaces.WordDrawing + "docPr",
-                new XAttribute("id", shapeDrawingId),
-                new XAttribute("name", "Shape " + shapeDrawingId)),
-            new XElement(
-                DocxNamespaces.Drawing + "graphic",
-                new XElement(
-                    DocxNamespaces.Drawing + "graphicData",
-                    new XAttribute("uri", DocxNamespaces.WordShape.NamespaceName),
-                    wsp)),
-            pageAnchored);
+        return wsp;
     }
 
     /// <summary>
@@ -2182,7 +2320,9 @@ public static class DocxWriter
     /// </para>
     /// <para>
     /// A running shape's vertical offset is measured from the top of the page
-    /// rather than from a paragraph, so its <c>positionV</c> says <c>page</c>.
+    /// rather than from a paragraph, unless it states one from its paragraph
+    /// (<see cref="DocumentShape.OffsetFromBandParagraph"/>), so its
+    /// <c>positionV</c> says <c>page</c>.
     /// Writing <c>paragraph</c> there would hand the header's own paragraph an
     /// offset that was never measured from it.
     /// </para>
@@ -2193,10 +2333,21 @@ public static class DocxWriter
         XElement graphic,
         bool pageAnchored = false)
     {
+        // A header's shape placed against its paragraph says so: the offset from
+        // the page's top beside it is an estimate of where the band puts it.
+        double? bandOffset = pageAnchored ? shape.OffsetFromBandParagraph : null;
+
+        // The anchor places a turned picture's unturned box, about whose centre
+        // it turns; the model's box is as large as the turned picture.
+        (double width, double height) = shape.Image is InlineImage turned && UnturnedSize(turned) is (double, double) unturned
+            ? unturned
+            : (shape.Width, shape.Height);
+        double x = shape.OffsetX + ((shape.Width - width) / 2);
+        double y = (bandOffset ?? shape.OffsetY) + ((shape.Height - height) / 2);
         var anchor = new XElement(
             DocxNamespaces.WordDrawing + "anchor",
-            new XAttribute("distT", PointsToEmu(shape.WrapMargins?.Top ?? 0)),
-            new XAttribute("distB", PointsToEmu(shape.WrapMargins?.Bottom ?? 0)),
+            new XAttribute("distT", PointsToEmu(shape.WrapMargins?.Top ?? shape.WrapDistance)),
+            new XAttribute("distB", PointsToEmu(shape.WrapMargins?.Bottom ?? shape.WrapDistance)),
             new XAttribute("distL", PointsToEmu(shape.WrapMargins?.Left ?? shape.WrapDistance)),
             new XAttribute("distR", PointsToEmu(shape.WrapMargins?.Right ?? shape.WrapDistance)),
             new XAttribute("simplePos", "0"),
@@ -2214,15 +2365,16 @@ public static class DocxWriter
             new XElement(
                 DocxNamespaces.WordDrawing + "positionH",
                 new XAttribute("relativeFrom", shape.OffsetXFromColumn || shape.OffsetXFromCell ? "column" : "margin"),
-                new XElement(DocxNamespaces.WordDrawing + "posOffset", PointsToEmu(shape.OffsetX))),
+                new XElement(DocxNamespaces.WordDrawing + "posOffset", PointsToEmu(x))),
             new XElement(
                 DocxNamespaces.WordDrawing + "positionV",
-                new XAttribute("relativeFrom", pageAnchored ? "page" : "paragraph"),
-                new XElement(DocxNamespaces.WordDrawing + "posOffset", PointsToEmu(shape.OffsetY))),
+                new XAttribute("relativeFrom", bandOffset is null && pageAnchored ? "page" : "paragraph"),
+                new XElement(DocxNamespaces.WordDrawing + "posOffset", PointsToEmu(y))),
             new XElement(
                 DocxNamespaces.WordDrawing + "extent",
-                new XAttribute("cx", PointsToEmu(shape.Width)),
-                new XAttribute("cy", PointsToEmu(shape.Height))),
+                new XAttribute("cx", PointsToEmu(width)),
+                new XAttribute("cy", PointsToEmu(height))),
+            shape.Image is InlineImage { Presentation: var presentation } ? BuildEffectExtent(presentation.EffectExtent) : null,
             BuildWrap(shape),
             frameProperties,
             graphic);
@@ -2239,24 +2391,55 @@ public static class DocxWriter
     /// arrangement lost on every save.
     /// </summary>
     /// <remarks>
-    /// <c>wrapTight</c> and <c>wrapThrough</c> are read as square and written
-    /// back as square, because the model follows the shape's box rather than its
-    /// outline and writing back a mode that promises the outline would claim
-    /// more than the document now holds.
+    /// A shape whose wrap outline the model holds is written <c>wrapTight</c>
+    /// with that outline; one without follows its box and is written square, so
+    /// that a mode promising the outline is never claimed without it.
     /// </remarks>
     private static XElement BuildWrap(DocumentShape shape) => shape.Wrap switch
     {
         ShapeWrap.Square => new XElement(
-            DocxNamespaces.WordDrawing + "wrapSquare",
+            DocxNamespaces.WordDrawing + (shape.WrapPolygon is { Count: > 2 } ? "wrapTight" : "wrapSquare"),
             new XAttribute("wrapText", shape.WrapSide switch
             {
                 WrapSide.Left => "left",
                 WrapSide.Right => "right",
                 _ => "bothSides",
-            })),
+            }),
+            shape.WrapPolygon is { Count: > 2 } polygon ? BuildWrapPolygon(shape, polygon) : null),
         ShapeWrap.TopAndBottom => new XElement(DocxNamespaces.WordDrawing + "wrapTopAndBottom"),
         _ => new XElement(DocxNamespaces.WordDrawing + "wrapNone"),
     };
+
+    /// <summary>
+    /// The outline text wraps against, in 21600ths of the box the anchor
+    /// states: for a turned picture the unturned one, so its points turn back.
+    /// </summary>
+    private static XElement BuildWrapPolygon(DocumentShape shape, IReadOnlyList<(double X, double Y)> polygon)
+    {
+        var element = new XElement(DocxNamespaces.WordDrawing + "wrapPolygon", new XAttribute("edited", "0"));
+        foreach ((double px, double py) in polygon)
+        {
+            (double x, double y) = (px, py);
+            if (shape.Image is InlineImage image && UnturnedSize(image) is (double width, double height))
+            {
+                double angle = image.Presentation.RotationRadians, cos = Math.Cos(angle), sin = Math.Sin(angle);
+                double across = (px - 0.5) * shape.Width, down = (py - 0.5) * shape.Height;
+                (x, y) = (((across * cos + down * sin) / width) + 0.5, ((down * cos - across * sin) / height) + 0.5);
+            }
+
+            element.Add(new XElement(DocxNamespaces.WordDrawing + (element.HasElements ? "lineTo" : "start"),
+                new XAttribute("x", Math.Round(x * 21600).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("y", Math.Round(y * 21600).ToString(CultureInfo.InvariantCulture))));
+        }
+
+        return element;
+    }
+
+    /// <summary>The size a turned picture is drawn at before it is turned, or null for one that is not turned.</summary>
+    private static (double Width, double Height)? UnturnedSize(InlineImage image) =>
+        image.Presentation is { UnrotatedWidth: > 0 and double width, UnrotatedHeight: > 0 and double height, RotationRadians: not 0 }
+            ? (width, height)
+            : null;
 
     private static XElement BuildShapeFill(ShapeFill fill, DocxWriteContext context)
     {
@@ -2659,17 +2842,21 @@ public static class DocxWriter
             settings.Add(NoteProperties("endnotePr", numbering.EndnoteFormat, numbering.EndnoteStart));
         }
 
-        // After the note properties in CT_Settings. Word 2013's mode is what
-        // says justified lines shrink their spaces.
-        if (context.ShrinksJustifiedLines)
+        // After the note properties in CT_Settings, its switches in CT_Compat's
+        // order. Word 2013's mode is what says justified lines shrink their spaces.
+        if (context.ShrinksJustifiedLines || context.NoParagraphSpacingCollapse || context.NoColumnBalance)
         {
             settings.Add(new XElement(
                 DocxNamespaces.Wordprocessing + "compat",
-                new XElement(
-                    DocxNamespaces.Wordprocessing + "compatSetting",
-                    WordAttribute("name", "compatibilityMode"),
-                    WordAttribute("uri", DocxReader.WordCompatibilityUri),
-                    WordAttribute("val", "15"))));
+                context.NoColumnBalance ? new XElement(DocxNamespaces.Wordprocessing + "noColumnBalance") : null,
+                context.NoParagraphSpacingCollapse ? new XElement(DocxNamespaces.Wordprocessing + "doNotUseHTMLParagraphAutoSpacing") : null,
+                context.ShrinksJustifiedLines
+                    ? new XElement(
+                        DocxNamespaces.Wordprocessing + "compatSetting",
+                        WordAttribute("name", "compatibilityMode"),
+                        WordAttribute("uri", DocxReader.WordCompatibilityUri),
+                        WordAttribute("val", "15"))
+                    : null));
         }
 
         return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), settings);
@@ -2889,7 +3076,19 @@ public static class DocxWriter
         public Dictionary<string, string> CharacterStyles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, (string Id, NamedParagraphStyle Style)> ParagraphStyles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public NamedParagraphStyle? ActiveParagraphStyle { get; set; }
-        public bool HasStyles => CharacterStyles.Count > 0 || ParagraphStyles.Count > 0;
+        /// <summary>The styles part's <c>w:docDefaults</c>, or null for none.</summary>
+        public XElement? DocumentDefaults { get; set; }
+
+        /// <summary>The default paragraph style, or null where the document needs none.</summary>
+        public XElement? DefaultParagraphStyle { get; set; }
+
+        public bool HasStyles => CharacterStyles.Count > 0 || ParagraphStyles.Count > 0 || DocumentDefaults is not null || DefaultParagraphStyle is not null;
+
+        /// <summary>True while a header or footer is written.</summary>
+        public bool InBand { get; set; }
+
+        /// <summary>The tables whose leading break the paragraph before them states.</summary>
+        public HashSet<DocumentTable> WrittenTableBreaks { get; } = new(ReferenceEqualityComparer.Instance);
 
         public void AddParagraphStyle(NamedParagraphStyle style) =>
             ParagraphStyles.TryAdd(style.Name, ("Paragraph" + (ParagraphStyles.Count + 1).ToString(CultureInfo.InvariantCulture), style));
@@ -2919,6 +3118,12 @@ public static class DocxWriter
 
         /// <summary>Whether the settings part asks for Word 2013's justified lines, which shrink their spaces.</summary>
         public bool ShrinksJustifiedLines { get; private set; }
+
+        /// <summary>Whether the settings part adds up the space between paragraphs instead of taking the larger.</summary>
+        public bool NoParagraphSpacingCollapse { get; private set; }
+
+        /// <summary>Whether the settings part leaves columns unbalanced.</summary>
+        public bool NoColumnBalance { get; private set; }
 
         /// <summary>How the settings part numbers notes, or null to leave a reader's default.</summary>
         public NoteNumbering? NoteNumbering { get; private set; }
@@ -2971,8 +3176,12 @@ public static class DocxWriter
             bool evenAndOddHeaders = false,
             NoteNumbering? noteNumbering = null,
             bool hideRevisions = false,
-            bool shrinksJustifiedLines = false)
+            bool shrinksJustifiedLines = false,
+            bool noParagraphSpacingCollapse = false,
+            bool noColumnBalance = false)
         {
+            NoParagraphSpacingCollapse |= noParagraphSpacingCollapse;
+            NoColumnBalance |= noColumnBalance;
             DisplayBackgroundShape |= displayBackgroundShape;
             EvenAndOddHeaders |= evenAndOddHeaders;
             HideRevisions |= hideRevisions;
