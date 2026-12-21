@@ -70,8 +70,10 @@ the summed page difference falls from 2.45 to 0.25.
 ## Verification
 
 - The unit tests of every codec, the CLI and the office harness pass.
-- A run of the whole suite on the final code is in progress; its result is
-  added here when it ends.
+- The whole suite, run locally on the final code at 144 dpi with up to 400
+  pages: 3,903 passed, 0 failed, 15 skipped. Of the 121 samples, 118 pass and
+  the three malformed ones are skipped; no other sample changed for the worse.
+- The corpus suite passes all 4,858 checks with its baseline unchanged.
 
 ## Default fonts between formats
 
