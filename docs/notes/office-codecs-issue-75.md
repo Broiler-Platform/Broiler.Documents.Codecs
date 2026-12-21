@@ -73,6 +73,14 @@ the summed page difference falls from 2.45 to 0.25.
 - A run of the whole suite on the final code is in progress; its result is
   added here when it ends.
 
+## Default fonts between formats
+
+A document's default font and size are written only when all its text states
+them. Text that states none has the fallback of the format it came from
+(Calibri from a DOCX, Liberation Sans from an ODS). The corpus suite counts it
+as a change if a conversion makes that the text's own, so, as before, another
+format sets such text in its own fallback font.
+
 ## Limits
 
 - An ODT floating picture that carries text still loses the text, and an

@@ -70,6 +70,8 @@ public static partial class OdtWriter
             Notes = new NoteNumberer(document.NoteNumbering),
             CancellationToken = cancellationToken,
             StyleDefaults = document.StyleDefaults,
+            FamilyImplied = document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => string.IsNullOrWhiteSpace(run.Style.FontFamily))),
+            SizeImplied = document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Style.FontSize is null)),
         };
         document = RecordJoinedParts(unjoined, document, context);
         document = PlanDeletedStretches(unjoined, document, context);
@@ -2912,11 +2914,15 @@ public static partial class OdtWriter
     /// The paragraph family's <c>style:default-style</c>, or null where the
     /// document's fallback font is the one a reader supplies anyway.
     /// </summary>
-    private static XElement? BuildDefaultStyle(DocumentStyleDefaults defaults)
+    /// <remarks>
+    /// Text without a family or size has the fallback of the format it was
+    /// read from; stated here, it would come back as the text's own.
+    /// </remarks>
+    private static XElement? BuildDefaultStyle(DocumentStyleDefaults defaults, bool familyImplied, bool sizeImplied)
     {
         const string ReaderFamily = "Liberation Serif";
-        bool family = !string.IsNullOrWhiteSpace(defaults.FontFamily) && defaults.FontFamily != ReaderFamily;
-        bool size = Math.Abs(defaults.FontSizePoints - DocumentStyleDefaults.FallbackFontSizePoints) > 0.001f;
+        bool family = !string.IsNullOrWhiteSpace(defaults.FontFamily) && defaults.FontFamily != ReaderFamily && !familyImplied;
+        bool size = Math.Abs(defaults.FontSizePoints - DocumentStyleDefaults.FallbackFontSizePoints) > 0.001f && !sizeImplied;
         if (defaults.IsDefault || (!family && !size))
             return null;
 
@@ -3036,7 +3042,7 @@ public static partial class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "name", "Standard"),
                     new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
-                BuildDefaultStyle(context.StyleDefaults),
+                BuildDefaultStyle(context.StyleDefaults, context.FamilyImplied, context.SizeImplied),
                 context.HasTextFrames
                     ? new XElement(OdtNamespaces.Style + "style",
                         new XAttribute(OdtNamespaces.Style + "name", OdtWriteContext.TextFrameStyle),
@@ -3145,6 +3151,12 @@ public static partial class OdtWriter
     private sealed class OdtWriteContext(DocumentConversionContext resources)
     {
         public DocumentStyleDefaults StyleDefaults { get; init; } = DocumentStyleDefaults.Default;
+
+        /// <summary>Whether some body text states no family, and so has the one its format falls back to.</summary>
+        public bool FamilyImplied { get; init; }
+
+        /// <summary>Whether some body text states no size, and so has the one its format falls back to.</summary>
+        public bool SizeImplied { get; init; }
         /// <summary>The deleted stretches holding tables, by the body paragraph each starts at.</summary>
         public Dictionary<int, DeletedStretch> DeletedStretches { get; } = [];
 
