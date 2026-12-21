@@ -14,7 +14,7 @@ using Broiler.Graphics.Color;
 namespace Broiler.Documents.Odt;
 
 /// <summary>Serializes the rich-text document model to a minimal ODT package.</summary>
-public static class OdtWriter
+public static partial class OdtWriter
 {
     /// <summary>The size an image with no stated display size is written at: one inch square.</summary>
     private const double DefaultImagePoints = 72.0;
@@ -78,6 +78,8 @@ public static class OdtWriter
         // in it, from the paragraphs as they were before the join.
         context.Outline = OutlineDefinition(unjoined.Paragraphs);
 
+        document = PlanPages(document, context);
+
         // The caller's metadata, never the source document's.
         DocumentMetadata metadata = writeOptions.Metadata;
 
@@ -86,8 +88,7 @@ public static class OdtWriter
         XElement body = BuildBody(document, context);
         cancellationToken.ThrowIfCancellationRequested();
         XDocument content = BuildContent(body, context);
-        XDocument stylesXml = BuildStyles(
-            document.RunningContent, PageOf(document), document.PageBackground, document.NoteNumbering, context);
+        XDocument stylesXml = BuildStyles(document.NoteNumbering, context);
         XDocument metaXml = BuildMeta(metadata, context);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -418,13 +419,14 @@ public static class OdtWriter
         // A section with columns of its own is a text:section around its
         // paragraphs, named after the columns it states; the stretches between
         // sections are the body as it always was.
-        if (document.Sections.Any(section => HasUnsupportedPageGeometry(section, document.PageGeometry) || section.PageStyles is not null))
+        if (document.Sections.Any(section => section.PageStyles is null && !StartsPageStyle(section) &&
+            HasUnsupportedPageGeometry(section, SectionFrame(section, document))))
         {
             context.AddDiagnosticOnce(
                 "odt.section.page",
                 "A section's own page size and top/bottom margins were not written; its text is written within the document's page.");
         }
-        if (document.Sections.Any(section => section.PageNumberStart is not null))
+        if (document.Sections.Any(section => section.PageNumberStart is not null && section.ParagraphIndex > 0 && !StartsPageStyle(section)))
         {
             context.AddDiagnosticOnce(
                 "odt.section.page-number",
@@ -445,7 +447,7 @@ public static class OdtWriter
                 OdtNamespaces.Text + "section",
                 new XAttribute(
                     OdtNamespaces.Text + "style-name",
-                    context.GetSectionStyleName(section, document.PageGeometry)),
+                    context.GetSectionStyleName(section, SectionFrame(section, document), SectionNoteConfigurations(section, document, context))),
                 new XAttribute(
                     OdtNamespaces.Text + "name",
                     "Section" + (++written).ToString(CultureInfo.InvariantCulture)));
@@ -650,9 +652,31 @@ public static class OdtWriter
         // second time after the table. A hidden one is written in its cell
         // (BuildCellBlocks); a visible one there is ordinary cell text.
         written.RemoveAll(section => InsideTable(section, document.Tables));
-        written.RemoveAll(section => !section.Hidden && section.ColumnCount <= 1 && (section.Background.IsEmpty || section.Background.A == 0) && !HasSectionMargins(section, document.PageGeometry) && !section.DontBalanceColumns);
+        written.RemoveAll(section => !section.Hidden && !HasOwnColumns(section, document) &&
+            (section.Background.IsEmpty || section.Background.A == 0) &&
+            !HasSectionMargins(section, SectionFrame(section, document)) && !section.DontBalanceColumns &&
+            section.FootnotesEnding.Count == 0);
         return written;
     }
+
+    /// <summary>
+    /// Whether the section's columns have to be said on a <c>text:section</c>.
+    /// Where the page style it is on is written with the page's columns, a
+    /// section with the same ones is that page's text and nothing more.
+    /// </summary>
+    private static bool HasOwnColumns(DocumentSection section, RichTextDocument document) =>
+        section.ColumnCount > 1 &&
+        (!StatesPageStyles(document) || SectionFrame(section, document) is not PageGeometry page ||
+         page.ColumnCount != section.ColumnCount || Math.Abs(page.ColumnGap - section.ColumnGap) > 0.001);
+
+    /// <summary>
+    /// The page a section's margins are measured from: the one the last section
+    /// to start a page style at or before it is on, the document's where none does.
+    /// </summary>
+    private static PageGeometry? SectionFrame(DocumentSection section, RichTextDocument document) =>
+        document.Sections
+            .Where(start => start.ParagraphIndex <= section.ParagraphIndex && (start.ParagraphIndex == 0 || StartsPageStyle(start)))
+            .MaxBy(start => start.ParagraphIndex)?.Page ?? document.PageGeometry;
 
     private static bool HasUnsupportedPageGeometry(DocumentSection section, PageGeometry? docPage)
     {
@@ -699,7 +723,7 @@ public static class OdtWriter
     }
 
     private static bool PageColumnsGoOnSections(RichTextDocument document) =>
-        document.Sections.Count > 0 && document.PageGeometry is { HasColumns: true };
+        document.Sections.Count > 0 && document.PageGeometry is { HasColumns: true } && !StatesPageStyles(document);
 
     /// <summary>The page the styles state: the document's, with one column where its sections carry the columns.</summary>
     private static PageGeometry? PageOf(RichTextDocument document) =>
@@ -815,7 +839,8 @@ public static class OdtWriter
         var element = new XElement(
             OdtNamespaces.Table + "table",
             new XAttribute(OdtNamespaces.Table + "name", context.NextTableName()));
-        if (context.GetTableStyleName(table) is string tableStyle)
+        context.PageStartTables.TryGetValue(table, out PageStart? pageStart);
+        if (context.GetTableStyleName(table, pageStart) is string tableStyle)
             element.Add(new XAttribute(OdtNamespaces.Table + "style-name", tableStyle));
 
         int columns = ColumnCount(table);
@@ -1259,7 +1284,11 @@ public static class OdtWriter
             paragraph.Style.FirstLineIndentIn == 0;
         if (inList && !matchesListIndent && !defaultListPosition && (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue))
             context.AddDiagnosticOnce("odt.list.indent", "Exact list offsets were written using the list level's default positioning; non-list paragraph indents are preserved.");
-        string? styleName = context.GetParagraphStyleName(BuildParagraphProperties(paragraph.Style, inList), paragraph.Style.StyleName) ??
+        XElement paragraphProperties = BuildParagraphProperties(paragraph.Style, inList);
+        if (context.PageStarts.TryGetValue(paragraph, out PageStart? pageStart))
+            pageStart.Describe(paragraphProperties);
+        string? styleName = context.GetParagraphStyleName(paragraphProperties, paragraph.Style.StyleName, pageStart?.MasterPage,
+            EmptyParagraphText(paragraph, context)) ??
             context.NoteDefaultStyleName;
         if (styleName is not null)
             element.Add(new XAttribute(OdtNamespaces.Text + "style-name", styleName));
@@ -1348,6 +1377,26 @@ public static class OdtWriter
             element.Add(element.FirstNode is null ? new XElement(OdtNamespaces.Text + "span", marker) : marker);
             markerIndex++;
         }
+    }
+
+    /// <summary>
+    /// The text formatting an empty paragraph's style states, or null for a
+    /// paragraph that has text or whose mark is formatted as its named style
+    /// already is. An empty line is as tall as its mark's font, and ODF has only
+    /// the paragraph's style to say that in: left out, a table of 11 pt text came
+    /// back with 12 pt gaps. A paragraph with text leaves its style alone,
+    /// because every run would inherit from it.
+    /// </summary>
+    private static XElement? EmptyParagraphText(RichTextParagraph paragraph, OdtWriteContext context)
+    {
+        if (paragraph.Text.Length > 0)
+            return null;
+
+        XElement text = BuildTextProperties(paragraph.MarkStyle, context);
+        if (!text.HasAttributes || context.ActiveParagraphStyle is NamedParagraphStyle named &&
+            XNode.DeepEquals(text, BuildTextProperties(named.Text, context)))
+            return null;
+        return text;
     }
 
     /// <summary>The paragraph's text without the runs a change deleted.</summary>
@@ -2606,7 +2655,8 @@ public static class OdtWriter
     /// the previous default for documents that carry no geometry keeps that guess
     /// exactly where it already was.
     /// </summary>
-    private static XElement BuildPageLayoutProperties(PageGeometry? geometry, ShapeFill? background, OdtWriteContext context)
+    private static XElement BuildPageLayoutProperties(PageGeometry? geometry, ShapeFill? background, OdtWriteContext context,
+        string gradientName, List<XElement> registerStyles)
     {
         PageGeometry page = geometry is not null && geometry.IsUsable
             ? geometry
@@ -2614,15 +2664,15 @@ public static class OdtWriter
 
         var properties = new XElement(
             OdtNamespaces.Style + "page-layout-properties",
-            new XAttribute(OdtNamespaces.Fo + "page-width", OdtUnits.FormatPoints(page.Width)),
-            new XAttribute(OdtNamespaces.Fo + "page-height", OdtUnits.FormatPoints(page.Height)),
+            new XAttribute(OdtNamespaces.Fo + "page-width", OdtUnits.FormatExactPoints(page.Width)),
+            new XAttribute(OdtNamespaces.Fo + "page-height", OdtUnits.FormatExactPoints(page.Height)),
             new XAttribute(
                 OdtNamespaces.Style + "print-orientation",
                 page.IsLandscape ? "landscape" : "portrait"),
-            new XAttribute(OdtNamespaces.Fo + "margin-top", OdtUnits.FormatPoints(page.MarginTop)),
-            new XAttribute(OdtNamespaces.Fo + "margin-bottom", OdtUnits.FormatPoints(page.MarginBottom)),
-            new XAttribute(OdtNamespaces.Fo + "margin-left", OdtUnits.FormatPoints(page.MarginLeft)),
-            new XAttribute(OdtNamespaces.Fo + "margin-right", OdtUnits.FormatPoints(page.MarginRight)));
+            new XAttribute(OdtNamespaces.Fo + "margin-top", OdtUnits.FormatExactPoints(page.MarginTop)),
+            new XAttribute(OdtNamespaces.Fo + "margin-bottom", OdtUnits.FormatExactPoints(page.MarginBottom)),
+            new XAttribute(OdtNamespaces.Fo + "margin-left", OdtUnits.FormatExactPoints(page.MarginLeft)),
+            new XAttribute(OdtNamespaces.Fo + "margin-right", OdtUnits.FormatExactPoints(page.MarginRight)));
 
         if (page.Borders != default || page.BorderPadding != default)
         {
@@ -2634,9 +2684,9 @@ public static class OdtWriter
 
         void AddPageEdge(string side, double inset, double padding, TableBorder border)
         {
-            properties.SetAttributeValue(OdtNamespaces.Fo + "margin-" + side, OdtUnits.FormatPoints(inset));
+            properties.SetAttributeValue(OdtNamespaces.Fo + "margin-" + side, OdtUnits.FormatExactPoints(inset));
             if (padding > 0)
-                properties.Add(new XAttribute(OdtNamespaces.Fo + "padding-" + side, OdtUnits.FormatPoints(padding)));
+                properties.Add(new XAttribute(OdtNamespaces.Fo + "padding-" + side, OdtUnits.FormatExactPoints(padding)));
             OdtWriteContext.AddBorder(properties, "border-" + side, border);
         }
 
@@ -2649,7 +2699,25 @@ public static class OdtWriter
                 new XAttribute(
                     OdtNamespaces.Fo + "column-count",
                     page.ColumnCount.ToString(CultureInfo.InvariantCulture)),
-                new XAttribute(OdtNamespaces.Fo + "column-gap", OdtUnits.FormatPoints(page.ColumnGap))));
+                new XAttribute(OdtNamespaces.Fo + "column-gap", OdtUnits.FormatExactPoints(page.ColumnGap))));
+        }
+
+        if (page.TextGrid is TextGrid grid)
+            AddTextGrid(properties, grid);
+        if (page.LineRegister is LineRegister register)
+        {
+            string name = "Register" + (registerStyles.Count + 1).ToString(CultureInfo.InvariantCulture);
+            registerStyles.Add(new XElement(OdtNamespaces.Style + "style",
+                new XAttribute(OdtNamespaces.Style + "name", name),
+                new XAttribute(OdtNamespaces.Style + "family", OdtStyles.ParagraphFamily),
+                BuildParagraphProperties(ParagraphStyle.Default with
+                {
+                    LineHeightRule = register.Rule,
+                    LineSpacing = register.LineSpacing,
+                    LineHeight = register.LineHeight,
+                }, inList: false),
+                BuildTextProperties(register.Text, context)));
+            properties.Add(new XAttribute(OdtNamespaces.Style + "register-truth-ref-style-name", name));
         }
 
         // Stated twice, as LibreOffice states it: draw:fill for a reader of ODF
@@ -2659,21 +2727,13 @@ public static class OdtWriter
         {
             if (background.Image is null && background.Hatch is null && background.Start.A > 0)
                 properties.SetAttributeValue(OdtNamespaces.Fo + "background-color", OdtUnits.FormatColor(background.ColorAt(0.5)));
-            WriteFill(properties, background, context, PageGradientName);
+            WriteFill(properties, background, context, gradientName);
         }
 
         return properties;
     }
 
     private const string PageGradientName = "pageGradient";
-
-    /// <summary>
-    /// The named gradient a page background's <c>draw:fill-gradient-name</c>
-    /// refers to, or null for a background that is not a gradient. Named styles
-    /// are where ODF 1.3 §16.40 puts a <c>draw:gradient</c>.
-    /// </summary>
-    private static XElement? BuildPageGradient(ShapeFill? background) =>
-        background is { IsGradient: true } ? BuildGradient(PageGradientName, background) : null;
 
     /// <summary>
     /// A <c>draw:gradient</c> for a model fill. An axial one is written with its
@@ -2758,9 +2818,6 @@ public static class OdtWriter
     }
 
     private static XDocument BuildStyles(
-        RunningContent running,
-        PageGeometry? geometry,
-        ShapeFill? background,
         NoteNumbering noteNumbering,
         OdtWriteContext context)
     {
@@ -2778,55 +2835,76 @@ public static class OdtWriter
         // it outright.
         int shapesBefore = context.ShapeStyles.Count;
         int gradientsBefore = context.Gradients.Count;
-        List<XElement> runningParts = [.. BuildRunningParts(running, context)];
-        var runningStyles = new List<XElement>();
-        for (int i = shapesBefore; i < context.ShapeStyles.Count; i++)
-            runningStyles.Add(context.ShapeStyles[i]);
-        for (int i = gradientsBefore; i < context.Gradients.Count; i++)
-            runningStyles.Add(context.Gradients[i]);
-        bool hasRunningTables = runningParts.Any(part => part.Descendants(OdtNamespaces.Table + "table").Any());
-        bool hasRunningLists = runningParts.Any(part => part.Descendants(OdtNamespaces.Text + "list").Any());
-        bool hasRunningDraw = runningParts.Any(part => part.Descendants().Any(element => element.Name.Namespace == OdtNamespaces.Draw));
-        bool hasRunningInlineFrame = runningParts.Any(part =>
-            part.Descendants(OdtNamespaces.Draw + "frame")
-                .Any(frame => (string?)frame.Attribute(OdtNamespaces.Draw + "style-name") == "fr1"));
-        XElement pageProperties = BuildPageLayoutProperties(geometry, background, context);
+        List<XElement> pageLayouts = [];
+        List<XElement> masterPages = [];
+        List<XElement> pagePaints = [];
+        List<XElement> pageGradients = [];
+        List<XElement> registerStyles = [];
 
         // Writer sets endnotes in the Endnote page style, whose page need not be
         // the body's: a landscape A6 body can carry its endnotes on a page a few
         // hundredths of an inch shorter. Pointing that master at the body's
         // layout re-sized every endnote page on a re-save.
-        XElement? endnotePageLayout = noteNumbering.EndnotesStartOnNewPage &&
-            noteNumbering.EndnotePage is { IsUsable: true } endnotePage && endnotePage != geometry
-                ? BuildPageLayoutProperties(endnotePage, null, context)
-                : null;
-        XElement? headerStyle = null;
-        if (geometry is { IsUsable: true } && runningParts.Any(part =>
-            part.Name == OdtNamespaces.Style + "header" || part.Name == OdtNamespaces.Style + "header-left" ||
-            part.Name == OdtNamespaces.Style + "header-first"))
+        MasterPage opening = context.MasterPages[0];
+        MasterPage? endnotes = null;
+        string? sharedEndnoteLayout = null;
+        if (noteNumbering.EndnotesStartOnNewPage)
         {
-            double distance = double.IsFinite(geometry.HeaderDistance) ? Math.Max(0, geometry.HeaderDistance) : 0;
-            if (geometry.Borders == default && geometry.BorderPadding == default)
-                pageProperties.SetAttributeValue(OdtNamespaces.Fo + "margin-top", OdtUnits.FormatPoints(distance));
-            headerStyle = new XElement(OdtNamespaces.Style + "header-style",
-                new XElement(OdtNamespaces.Style + "header-footer-properties",
-                    new XAttribute(OdtNamespaces.Fo + "min-height", OdtUnits.FormatPoints(Math.Max(0, geometry.MarginTop - distance))),
-                    new XAttribute(OdtNamespaces.Fo + "margin-bottom", "0pt")));
+            bool ownPage = noteNumbering.EndnotePage is { IsUsable: true } endnotePage && endnotePage != opening.Page;
+            endnotes = new MasterPage(EndnoteMasterPage, EndnotePageLayout,
+                ownPage ? noteNumbering.EndnotePage : opening.Page, noteNumbering.EndnoteRunningContent ?? RunningContent.Empty, null, null);
+            if (!ownPage && endnotes.Running.IsEmpty)
+                sharedEndnoteLayout = opening.Layout;
         }
 
-        XElement? footerStyle = null;
-        if (geometry is { IsUsable: true } && runningParts.Any(part =>
-            part.Name == OdtNamespaces.Style + "footer" || part.Name == OdtNamespaces.Style + "footer-left" ||
-            part.Name == OdtNamespaces.Style + "footer-first"))
+        foreach (MasterPage master in endnotes is null ? context.MasterPages : context.MasterPages.Append(endnotes))
         {
-            double distance = double.IsFinite(geometry.FooterDistance) ? Math.Max(0, geometry.FooterDistance) : 0;
-            if (geometry.Borders == default && geometry.BorderPadding == default)
-                pageProperties.SetAttributeValue(OdtNamespaces.Fo + "margin-bottom", OdtUnits.FormatPoints(distance));
-            footerStyle = new XElement(OdtNamespaces.Style + "footer-style",
-                new XElement(OdtNamespaces.Style + "header-footer-properties",
-                    new XAttribute(OdtNamespaces.Fo + "min-height", OdtUnits.FormatPoints(Math.Max(0, geometry.MarginBottom - distance))),
-                    new XAttribute(OdtNamespaces.Fo + "margin-top", "0pt")));
+            List<XElement> parts = [.. BuildRunningParts(master.Running, context)];
+            string suffix = ReferenceEquals(master, opening) ? string.Empty : master.Layout;
+            string? layout = ReferenceEquals(master, endnotes) ? sharedEndnoteLayout : null;
+            if (layout is null)
+            {
+                layout = master.Layout;
+                XElement properties = BuildPageLayoutProperties(master.Page, master.Background, context, PageGradientName + suffix, registerStyles);
+                if (master.Background is { IsGradient: true } gradient)
+                    pageGradients.Add(BuildGradient(PageGradientName + suffix, gradient));
+                if (master.Background is not null)
+                {
+                    pagePaints.Add(new XElement(OdtNamespaces.Style + "style",
+                        new XAttribute(OdtNamespaces.Style + "name", "pagePaint" + suffix), new XAttribute(OdtNamespaces.Style + "family", "drawing-page"),
+                        new XElement(OdtNamespaces.Style + "drawing-page-properties", properties.Attributes().Where(attribute =>
+                            attribute.Name.Namespace == OdtNamespaces.Draw || attribute.Name == OdtNamespaces.Style + "repeat"))));
+                }
+                pageLayouts.Add(new XElement(
+                    OdtNamespaces.Style + "page-layout",
+                    new XAttribute(OdtNamespaces.Style + "name", layout),
+                    master.Usage is null ? null : new XAttribute(OdtNamespaces.Style + "page-usage", master.Usage),
+                    properties,
+                    BuildBandStyle(master.Page, parts, properties, isHeader: true),
+                    BuildBandStyle(master.Page, parts, properties, isHeader: false)));
+            }
+
+            masterPages.Add(new XElement(
+                OdtNamespaces.Style + "master-page",
+                new XAttribute(OdtNamespaces.Style + "name", master.Name),
+                new XAttribute(OdtNamespaces.Style + "page-layout-name", layout),
+                master.Next is null ? null : new XAttribute(OdtNamespaces.Style + "next-style-name", master.Next.Name),
+                master.Background is null ? null : new XAttribute(OdtNamespaces.Draw + "style-name", "pagePaint" + suffix),
+                parts));
         }
+
+        var runningStyles = new List<XElement>();
+        for (int i = shapesBefore; i < context.ShapeStyles.Count; i++)
+            runningStyles.Add(context.ShapeStyles[i]);
+        for (int i = gradientsBefore; i < context.Gradients.Count; i++)
+            runningStyles.Add(context.Gradients[i]);
+        bool hasRunningTables = masterPages.Any(part => part.Descendants(OdtNamespaces.Table + "table").Any());
+        bool hasRunningLists = masterPages.Any(part => part.Descendants(OdtNamespaces.Text + "list").Any());
+        bool hasRunningDraw = masterPages.Any(part => part.Descendants().Any(element => element.Name.Namespace == OdtNamespaces.Draw));
+        bool hasRunningInlineFrame = masterPages.Any(part =>
+            part.Descendants(OdtNamespaces.Draw + "frame")
+                .Any(frame => (string?)frame.Attribute(OdtNamespaces.Draw + "style-name") == "fr1"));
+        bool hasBackground = context.MasterPages.Any(master => master.Background is not null);
 
         var root = new XElement(
             OdtNamespaces.Office + "document-styles",
@@ -2835,7 +2913,7 @@ public static class OdtWriter
             new XAttribute(XNamespace.Xmlns + "text", OdtNamespaces.Text.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "fo", OdtNamespaces.Fo.NamespaceName),
             new XAttribute(OdtNamespaces.Office + "version", OdtNamespaces.WrittenVersion),
-            background is not null || hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "draw", OdtNamespaces.Draw.NamespaceName) : null,
+            hasBackground || hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "draw", OdtNamespaces.Draw.NamespaceName) : null,
             hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "svg", OdtNamespaces.Svg.NamespaceName) : null,
             hasRunningDraw ? new XAttribute(XNamespace.Xmlns + "xlink", OdtNamespaces.XLink.NamespaceName) : null,
             hasRunningTables ? new XAttribute(XNamespace.Xmlns + "table", OdtNamespaces.Table.NamespaceName) : null,
@@ -2846,25 +2924,16 @@ public static class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "name", "Standard"),
                     new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
-                BuildPageGradient(background),
+                pageGradients,
                 context.NamedParagraphStyleElements,
+                registerStyles,
                 context.Outline is ListDefinition outline ? BuildOutlineStyle(outline, context) : null,
                 context.PatternDefinitions,
                 BuildNotesConfigurations(noteNumbering, context)),
             new XElement(
                 OdtNamespaces.Office + "automatic-styles",
-                background is null ? null : new XElement(OdtNamespaces.Style + "style",
-                    new XAttribute(OdtNamespaces.Style + "name", "pagePaint"), new XAttribute(OdtNamespaces.Style + "family", "drawing-page"),
-                    new XElement(OdtNamespaces.Style + "drawing-page-properties", pageProperties.Attributes().Where(attribute =>
-                        attribute.Name.Namespace == OdtNamespaces.Draw || attribute.Name == OdtNamespaces.Style + "repeat"))),
-                new XElement(
-                    OdtNamespaces.Style + "page-layout",
-                    new XAttribute(OdtNamespaces.Style + "name", "pm1"),
-                    pageProperties, headerStyle, footerStyle),
-                endnotePageLayout is null ? null : new XElement(
-                    OdtNamespaces.Style + "page-layout",
-                    new XAttribute(OdtNamespaces.Style + "name", EndnotePageLayout),
-                    endnotePageLayout),
+                pagePaints,
+                pageLayouts,
                 // A header lives in this part, and a style reference only resolves
                 // within the part that carries it. Without these the footer's
                 // paragraphs name styles that exist in content.xml alone, and a
@@ -2877,16 +2946,7 @@ public static class OdtWriter
                 runningStyles),
             new XElement(
                 OdtNamespaces.Office + "master-styles",
-                new XElement(
-                    OdtNamespaces.Style + "master-page",
-                    new XAttribute(OdtNamespaces.Style + "name", "Standard"),
-                    new XAttribute(OdtNamespaces.Style + "page-layout-name", "pm1"),
-                    background is null ? null : new XAttribute(OdtNamespaces.Draw + "style-name", "pagePaint"),
-                    runningParts),
-                noteNumbering.EndnotesStartOnNewPage ? new XElement(
-                    OdtNamespaces.Style + "master-page",
-                    new XAttribute(OdtNamespaces.Style + "name", EndnoteMasterPage),
-                    new XAttribute(OdtNamespaces.Style + "page-layout-name", endnotePageLayout is null ? "pm1" : EndnotePageLayout)) : null));
+                masterPages));
 
         return new XDocument(new XDeclaration("1.0", "UTF-8", null), root);
     }
@@ -3270,6 +3330,15 @@ public static class OdtWriter
             return name;
         }
 
+        /// <summary>The page styles to write, in the order they were first needed; the first is the document's.</summary>
+        public List<MasterPage> MasterPages { get; } = [];
+
+        /// <summary>The paragraphs that start a page style, and the style each one starts.</summary>
+        public Dictionary<RichTextParagraph, PageStart> PageStarts { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The tables that start a page style, and the style each one starts.</summary>
+        public Dictionary<DocumentTable, PageStart> PageStartTables { get; } = new(ReferenceEqualityComparer.Instance);
+
         /// <summary>The styles a table's columns and cells are written with.</summary>
         public IReadOnlyList<XElement> TableStyles => _tableStyles;
 
@@ -3277,7 +3346,7 @@ public static class OdtWriter
         /// The section style for one set of columns, created on first use and
         /// kept with the table styles in the automatic styles.
         /// </summary>
-        public string GetSectionStyleName(DocumentSection section, PageGeometry? docPage)
+        public string GetSectionStyleName(DocumentSection section, PageGeometry? docPage, IEnumerable<XElement> noteConfigurations)
         {
             double extraLeft = Math.Max(0, section.LeftIndent) +
                 ((section.Page is not null && docPage is not null && section.Page.MarginLeft > docPage.MarginLeft + 0.01)
@@ -3286,7 +3355,9 @@ public static class OdtWriter
                 ((section.Page is not null && docPage is not null && section.Page.MarginRight > docPage.MarginRight + 0.01)
                     ? section.Page.MarginRight - docPage.MarginRight : 0);
 
-            string key = section.ColumnCount.ToString(CultureInfo.InvariantCulture) + "|" +
+            XElement[] notes = [.. noteConfigurations];
+            string key = string.Concat(notes.Select(note => note.ToString(SaveOptions.DisableFormatting))) + "|" +
+                         section.ColumnCount.ToString(CultureInfo.InvariantCulture) + "|" +
                          OdtUnits.FormatPoints(section.ColumnGap) + "|" +
                          section.Background + "|" +
                          OdtUnits.FormatPoints(extraLeft) + "|" +
@@ -3319,6 +3390,7 @@ public static class OdtWriter
                     new XAttribute(OdtNamespaces.Fo + "column-gap", OdtUnits.FormatPoints(section.ColumnGap))));
             }
 
+            properties.Add(notes);
             _tableStyles.Add(new XElement(
                 OdtNamespaces.Style + "style",
                 new XAttribute(OdtNamespaces.Style + "name", name),
@@ -3330,11 +3402,11 @@ public static class OdtWriter
         }
 
         public string GetSectionStyleName(int count, double gap, BColor background) =>
-            GetSectionStyleName(new DocumentSection(0, 1, count, gap, background: background), null);
+            GetSectionStyleName(new DocumentSection(0, 1, count, gap, background: background), null, []);
 
         private readonly Dictionary<string, string> _tableStyleNames = new(StringComparer.Ordinal);
 
-        public string? GetTableStyleName(DocumentTable table)
+        public string? GetTableStyleName(DocumentTable table, PageStart? pageStart = null)
         {
             var properties = new XElement(OdtNamespaces.Style + "table-properties");
             if (table.PageBreakBefore || table.ColumnBreakBefore)
@@ -3362,15 +3434,18 @@ public static class OdtWriter
                 properties.Add(new XAttribute(OdtNamespaces.Fo + "margin-top", OdtUnits.FormatPoints(table.SpacingBefore)));
             if (table.SpacingAfter > 0)
                 properties.Add(new XAttribute(OdtNamespaces.Fo + "margin-bottom", OdtUnits.FormatPoints(table.SpacingAfter)));
-            if (!properties.HasAttributes)
+            pageStart?.Describe(properties);
+            if (!properties.HasAttributes && pageStart is null)
                 return null;
-            string key = properties.ToString(SaveOptions.DisableFormatting);
+            string key = pageStart?.MasterPage + "|" + properties.ToString(SaveOptions.DisableFormatting);
             if (_tableStyleNames.TryGetValue(key, out string? existing))
                 return existing;
             string name = "ta" + (_tableStyleNames.Count + 1).ToString(CultureInfo.InvariantCulture);
             _tableStyles.Add(new XElement(OdtNamespaces.Style + "style",
                 new XAttribute(OdtNamespaces.Style + "name", name),
-                new XAttribute(OdtNamespaces.Style + "family", "table"), properties));
+                new XAttribute(OdtNamespaces.Style + "family", "table"),
+                pageStart is null ? null : new XAttribute(OdtNamespaces.Style + "master-page-name", pageStart.MasterPage),
+                properties));
             _tableStyleNames[key] = name;
             return name;
         }
@@ -3551,10 +3626,11 @@ public static class OdtWriter
                 paragraph, BuildTextProperties(definition.Text, this)));
         }
 
-        public string? GetParagraphStyleName(XElement properties, string? namedStyle = null)
+        public string? GetParagraphStyleName(XElement properties, string? namedStyle = null, string? masterPage = null,
+            XElement? text = null)
         {
             if (namedStyle is null || !_namedParagraphStyles.TryGetValue(namedStyle, out var entry))
-                return GetStyleName(properties, _paragraphStyleNames, "P", OdtStyles.ParagraphFamily, "Standard");
+                return GetStyleName(properties, _paragraphStyleNames, "P", OdtStyles.ParagraphFamily, "Standard", masterPage, text);
 
             XElement inherited = BuildParagraphProperties(entry.Definition.Paragraph, inList: false);
             foreach (XAttribute attribute in inherited.Attributes())
@@ -3586,7 +3662,7 @@ public static class OdtWriter
                 properties.Attribute(OdtNamespaces.Style + "line-height-at-least") is null &&
                 properties.Attribute(OdtNamespaces.Style + "line-spacing") is null)
                 properties.SetAttributeValue(OdtNamespaces.Fo + "line-height", "100%");
-            return GetStyleName(properties, _paragraphStyleNames, "P", OdtStyles.ParagraphFamily, entry.Id) ?? entry.Id;
+            return GetStyleName(properties, _paragraphStyleNames, "P", OdtStyles.ParagraphFamily, entry.Id, masterPage, text) ?? entry.Id;
         }
 
         /// <summary>The automatic text style for these properties, created on first use.</summary>
@@ -3598,16 +3674,20 @@ public static class OdtWriter
             Dictionary<string, string> names,
             string prefix,
             string family,
-            string? parentStyleName)
+            string? parentStyleName,
+            string? masterPage = null,
+            XElement? text = null)
         {
-            if (!properties.HasAttributes && !properties.HasElements)
+            if (!properties.HasAttributes && !properties.HasElements && masterPage is null && text is null)
                 return null;
 
-            string key = (parentStyleName ?? "") + "\u0001" + string.Join(
+            string key = (masterPage is null ? "" : masterPage + "\u0002") + (parentStyleName ?? "") + "\u0001" + string.Join(
                 "",
                 properties.Attributes().Select(attribute => attribute.Name + "=" + attribute.Value));
             if (properties.HasElements)
                 key += "\u0001" + string.Concat(properties.Elements().Select(element => element.ToString(SaveOptions.DisableFormatting)));
+            if (text is not null)
+                key += "\u0003" + text.ToString(SaveOptions.DisableFormatting);
             if (names.TryGetValue(key, out string? existing))
                 return existing;
 
@@ -3620,8 +3700,10 @@ public static class OdtWriter
                 new XAttribute(OdtNamespaces.Style + "family", family));
             if (parentStyleName is not null)
                 style.Add(new XAttribute(OdtNamespaces.Style + "parent-style-name", parentStyleName));
+            if (masterPage is not null)
+                style.Add(new XAttribute(OdtNamespaces.Style + "master-page-name", masterPage));
 
-            style.Add(properties);
+            style.Add(properties, text);
             _automaticStyles.Add(style);
             return name;
         }

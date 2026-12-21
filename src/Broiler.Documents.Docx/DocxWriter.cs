@@ -529,10 +529,19 @@ public static class DocxWriter
                 // (tdf129805.docx).
                 if (IsBareEmptyParagraph(document, index) || EndsWithLineBreak(document.Paragraphs[index]))
                 {
+                    // The mark's space below replaces the paragraph's when a
+                    // reader drops the mark ahead of a new page (tdf#166510),
+                    // so the mark states the paragraph's.
+                    float after = document.Paragraphs[index].Style.SpacingAfter;
                     yield return paragraph;
                     yield return new XElement(
                         DocxNamespaces.Wordprocessing + "p",
-                        new XElement(DocxNamespaces.Wordprocessing + "pPr", SectionBreak(document, index, context)));
+                        new XElement(
+                            DocxNamespaces.Wordprocessing + "pPr",
+                            Math.Abs(after) > 0.001f
+                                ? new XElement(DocxNamespaces.Wordprocessing + "spacing", WordAttribute("after", Twips(after).ToString(CultureInfo.InvariantCulture)))
+                                : null,
+                            SectionBreak(document, index, context)));
                     index++;
                     continue;
                 }
@@ -624,27 +633,22 @@ public static class DocxWriter
     /// <summary>
     /// The <c>w:sectPr</c> that closes the section paragraph
     /// <paramref name="index"/> ends: that section's page, or the document's,
-    /// its running content, or the document's, that section's columns, and a
-    /// continuous start for the next one. Whether
-    /// the next section starts a page is its first paragraph's own
-    /// <c>w:pageBreakBefore</c>, which is where the model keeps it, so stating
-    /// it here as well would start two.
+    /// its running content, or the document's, that section's columns, and
+    /// how that section itself starts. A page the section after it starts is
+    /// stated by that section's own properties and by its first paragraph.
     /// </summary>
     private static XElement SectionBreak(RichTextDocument document, int index, DocxWriteContext context)
     {
         DocumentSection? section = DocumentSection.Containing(document.Sections, index);
         SectionBreakType? breakType = section?.BreakType;
-        bool startsNextPage = index + 1 < document.ParagraphCount && document.Paragraphs[index + 1].Style.PageBreakBefore;
 
-        SectionBreakType effectiveBreak = breakType switch
-        {
-            SectionBreakType.OddPage => SectionBreakType.OddPage,
-            SectionBreakType.EvenPage => SectionBreakType.EvenPage,
-            SectionBreakType.NextColumn => SectionBreakType.NextColumn,
-            SectionBreakType.NextPage => SectionBreakType.NextPage,
-            SectionBreakType.Continuous => startsNextPage ? SectionBreakType.NextPage : SectionBreakType.Continuous,
-            _ => startsNextPage ? SectionBreakType.NextPage : SectionBreakType.Continuous,
-        };
+        // w:type says how the section being closed starts, not the one after it.
+        // Where no section of the model holds the text, a new page is stated
+        // only if its first paragraph starts one.
+        SectionBreakType effectiveBreak = breakType ??
+            (document.Paragraphs[SectionStart(document, index)].Style.PageBreakBefore
+                ? SectionBreakType.NextPage
+                : SectionBreakType.Continuous);
 
         return BuildSectionProperties(
             context,
@@ -655,6 +659,15 @@ public static class DocxWriter
             continuous: effectiveBreak == SectionBreakType.Continuous,
             pageNumberStart: section?.PageNumberStart,
             pageNumberFormat: section?.PageNumberFormat);
+    }
+
+    /// <summary>The first paragraph sharing its section, or the lack of one, with paragraph <paramref name="index"/>.</summary>
+    private static int SectionStart(RichTextDocument document, int index)
+    {
+        DocumentSection? section = DocumentSection.Containing(document.Sections, index);
+        while (index > 0 && ReferenceEquals(section, DocumentSection.Containing(document.Sections, index - 1)))
+            index--;
+        return index;
     }
 
     /// <summary>A paragraph's <c>w:pPr</c>, made when it has none, and kept first among its children.</summary>

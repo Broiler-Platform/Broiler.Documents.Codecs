@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Broiler.Documents.Office;
 
-/// <summary>Exact encrypted inputs, never a blanket exemption for exit 3.</summary>
+/// <summary>Exact encrypted or malformed inputs, never a blanket exemption for exit 3.</summary>
 internal sealed class ReSaveRejections
 {
     private readonly Dictionary<string, (string Hash, string Reason)> _samples = new(StringComparer.Ordinal);
