@@ -29,8 +29,8 @@ public static partial class DocxWriter
             (options ?? DocumentWriteOptions.Default).Resources);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddParagraphStyle(style);
-        context.DocumentDefaults = BuildDocumentDefaults(document.StyleDefaults);
-        context.DefaultParagraphStyle = BuildDefaultParagraphStyle(document.StyleDefaults, context);
+        context.DocumentDefaults = BuildDocumentDefaults(document);
+        context.DefaultParagraphStyle = BuildDefaultParagraphStyle(document, context);
         if (document.Sections.Any(section => section.Hidden))
             context.AddDiagnosticOnce("docx.section.hidden", "Hidden section visibility was not written; its retained content is exported as visible paragraphs.");
         BuildRunningParts(document, context);

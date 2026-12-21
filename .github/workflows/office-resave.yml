@@ -27,7 +27,7 @@ on:
       maxPages:
         description: Maximum rendered pages per document; reaching the limit fails the image check
         required: false
-        default: '40'
+        default: '400'
       incremental:
         description: 'Recheck only previously failed documents tracked in the repository'
         type: boolean
@@ -104,7 +104,7 @@ jobs:
           OFFICE_RENDER: ${{ github.event_name != 'workflow_dispatch' && 'true' || inputs.render && 'true' || 'false' }}
           OFFICE_THRESHOLD: ${{ inputs.threshold || '80' }}
           OFFICE_DPI: ${{ inputs.dpi || '144' }}
-          OFFICE_MAX_PAGES: ${{ inputs.maxPages || '40' }}
+          OFFICE_MAX_PAGES: ${{ inputs.maxPages || '400' }}
           OFFICE_INCREMENTAL: ${{ inputs.incremental && 'true' || 'false' }}
           OFFICE_ONLY: ${{ inputs.only || '' }}
           OFFICE_EXTRAS_URL: ${{ inputs.extrasUrl || format('https://github.com/LibreOffice/core/tree/{0}/sw/qa/extras', steps.corpus.outputs.revision) }}

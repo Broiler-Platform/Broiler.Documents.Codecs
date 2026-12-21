@@ -47,6 +47,25 @@ public sealed class PictureEncodingTests
     }
 
     [Fact]
+    public void A_Gif_In_An_Rtf_Is_Still_A_Gif_After_A_Resave()
+    {
+        // tdf77349.rtf: RTF has no blip for a GIF, so other readers get a PNG,
+        // and the original goes beside it in the group they skip.
+        CodecComposition.RegisterImageCodecs();
+        const string Gif = "47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b";
+        DocumentReadResult read = Broiler.Documents.Rtf.RtfReader.Read(
+            System.Text.Encoding.ASCII.GetBytes("{\\rtf1 {\\pict\\pngblip\\picwgoal400\\pichgoal200 " + Gif + "}\\par}"),
+            new DocumentReadOptions(resourcePolicy: DocumentResourcePolicy.AllowOwnDocuments));
+
+        byte[] rtf = Broiler.Documents.Rtf.RtfWriter.WriteToArray(read.Document, new DocumentWriteOptions(resources: read.Resources));
+        InlineImage picture = Assert.Single(ImagesIn(Broiler.Documents.Rtf.RtfReader.Read(rtf).Document));
+
+        Assert.Contains("{\\*\\shppict{\\pict\\pngblip", System.Text.Encoding.ASCII.GetString(rtf), StringComparison.Ordinal);
+        Assert.Equal(Convert.FromHexString(Gif), picture.Data.ToArray());
+        Assert.Equal(20, picture.Width);
+    }
+
+    [Fact]
     public void The_Encoding_Is_Admitted_Afresh_Into_The_Same_Conversion()
     {
         // A new payload does not borrow the decoded picture's approval: it has

@@ -25,14 +25,16 @@ public static partial class DocxWriter
     /// back to is left out: stated, it would come back as every run's own.
     /// Calibri is the family of a document with no <c>w:rPrDefault</c> at all,
     /// so another size with it goes in the default paragraph style
-    /// (<see cref="BuildDefaultParagraphStyle"/>).
+    /// (<see cref="BuildDefaultParagraphStyle"/>), unless the family is the
+    /// stated one (<see cref="IsCalibriStated"/>).
     /// </remarks>
-    private static XElement? BuildDocumentDefaults(DocumentStyleDefaults defaults)
+    private static XElement? BuildDocumentDefaults(RichTextDocument document)
     {
+        DocumentStyleDefaults defaults = document.StyleDefaults;
         XNamespace w = DocxNamespaces.Wordprocessing;
         XElement? runs = null;
         if (!defaults.IsDefault && !string.IsNullOrWhiteSpace(defaults.FontFamily) &&
-            defaults.FontFamily != "Calibri")
+            (defaults.FontFamily != "Calibri" || IsCalibriStated(document)))
         {
             var properties = new XElement(w + "rPr");
             if (defaults.FontFamily != "Times New Roman")
@@ -46,10 +48,22 @@ public static partial class DocxWriter
         return runs is null && paragraphs is null ? null : new XElement(w + "docDefaults", runs, paragraphs);
     }
 
+    /// <summary>
+    /// Whether 10 point Calibri is a stated family with the size an empty
+    /// <c>w:rPrDefault</c> falls back to, rather than a stated size with the
+    /// family of a document without one: only then does text come without a
+    /// size of its own.
+    /// </summary>
+    private static bool IsCalibriStated(RichTextDocument document) =>
+        document.StyleDefaults.FontFamily == "Calibri" &&
+        Math.Abs(document.StyleDefaults.FontSizePoints - 10) < 0.001f &&
+        document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Style.FontSize is null));
+
     /// <summary>The default paragraph style holding the size of text whose family no document default can state, or null.</summary>
-    private static XElement? BuildDefaultParagraphStyle(DocumentStyleDefaults defaults, DocxWriteContext context)
+    private static XElement? BuildDefaultParagraphStyle(RichTextDocument document, DocxWriteContext context)
     {
-        if (defaults.IsDefault || defaults.FontFamily != "Calibri" || Math.Abs(defaults.FontSizePoints - 11) < 0.001f)
+        DocumentStyleDefaults defaults = document.StyleDefaults;
+        if (defaults.IsDefault || defaults.FontFamily != "Calibri" || Math.Abs(defaults.FontSizePoints - 11) < 0.001f || IsCalibriStated(document))
             return null;
 
         XNamespace w = DocxNamespaces.Wordprocessing;

@@ -609,7 +609,12 @@ public static partial class OdtWriter
         if (continuousEndnotes)
             configuration.Add(Flag("ContinuousEndnotes", true));
         if (configuration.Count > 0)
+        {
+            // LibreOffice takes a flag these settings leave out for one an old
+            // version did not know, and lays the text out as that version did.
+            configuration.AddRange(CurrentLayoutFlags.Select(flag => Flag(flag.Name, flag.Value)));
             settings.Add(Set("ooo:configuration-settings", [.. configuration]));
+        }
 
         return new(
             new XDeclaration("1.0", "UTF-8", null),
@@ -617,9 +622,44 @@ public static partial class OdtWriter
                 OdtNamespaces.Office + "document-settings",
                 new XAttribute(XNamespace.Xmlns + "office", OdtNamespaces.Office.NamespaceName),
                 new XAttribute(XNamespace.Xmlns + "config", OdtNamespaces.Config.NamespaceName),
+                // The sets' names are prefixed, and LibreOffice skips a set
+                // whose prefix is not declared.
+                new XAttribute(XNamespace.Xmlns + "ooo", "http://openoffice.org/2004/office"),
                 new XAttribute(OdtNamespaces.Office + "version", OdtNamespaces.WrittenVersion),
                 settings));
     }
+
+    /// <summary>
+    /// The layout flags of a document LibreOffice 24.2 makes itself, for those
+    /// the model does not hold.
+    /// </summary>
+    private static readonly (string Name, bool Value)[] CurrentLayoutFlags =
+    [
+        ("AddExternalLeading", true),
+        ("AddParaLineSpacingToTableCells", true),
+        ("AddParaSpacingToTableCells", true),
+        ("BackgroundParaOverDrawings", false),
+        ("ClipAsCharacterAnchoredWriterFlyFrames", false),
+        ("CollapseEmptyCellPara", true),
+        ("ConsiderTextWrapOnObjPos", false),
+        ("DoNotCaptureDrawObjsOnPage", false),
+        ("DoNotJustifyLinesWithManualBreak", false),
+        ("DoNotResetParaAttrsForNumFont", false),
+        ("IgnoreFirstLineIndentInNumbering", false),
+        ("InvertBorderSpacing", false),
+        ("PropLineSpacingShrinksFirstLine", true),
+        ("SmallCapsPercentage66", false),
+        ("SurroundTextWrapSmall", false),
+        ("TabOverflow", true),
+        ("TabsRelativeToIndent", true),
+        ("UnbreakableNumberings", false),
+        ("UnxForceZeroExtLeading", false),
+        ("UseFormerLineSpacing", false),
+        ("UseFormerObjectPositioning", false),
+        ("UseFormerTextWrapping", false),
+        ("UseOldNumbering", false),
+        ("UseOldPrinterMetrics", false),
+    ];
 
     /// <summary>
     /// The sections written as <c>text:section</c>, in order: each of the

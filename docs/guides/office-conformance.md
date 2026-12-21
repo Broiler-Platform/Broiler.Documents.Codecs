@@ -1078,12 +1078,13 @@ does not establish pixel identity, and a large white background can make even
 visible content changes occupy a small percentage of pixels.
 
 Page counts and page-image dimensions must match regardless of the threshold.
-A truncated render fails; raise the runner's `--max-pages` (default: 40) to check
-longer documents. `--dpi` controls resolution (default: 144), and `--font-dir`
+A truncated render fails; raise the runner's `--max-pages` (default with
+`--resave`: 400, past the corpus's longest document of 367 pages) to check longer
+documents. `--dpi` controls resolution (default: 144), and `--font-dir`
 pins fonts for both sides. `--no-resave-render` disables the image check;
 `--resave-render` re-enables it. The GitHub workflow exposes `render` (default:
 true), `threshold` (default: 80), `dpi` (default: 144), and `maxPages`
-(default: 40) dispatch inputs; scheduled runs render too.
+(default: 400) dispatch inputs; scheduled runs render too.
 The same-renderer check concerns the imported model, not fidelity to Word or
 LibreOffice, and exact pixels are specific to the selected rendering environment.
 
