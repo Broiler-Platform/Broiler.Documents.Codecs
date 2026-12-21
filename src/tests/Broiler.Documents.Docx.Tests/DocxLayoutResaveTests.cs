@@ -37,6 +37,20 @@ public sealed class DocxLayoutResaveTests
         Assert.Equal(source.Paragraphs[0].StyleAt(0), restored.Paragraphs[0].StyleAt(0));
     }
 
+    [Theory]
+    [InlineData("Liberation Serif", 12f)]
+    [InlineData("Calibri", 10f)]
+    public void Another_Formats_Fallback_Font_Is_Not_Given_To_The_Text(string family, float size)
+    {
+        RichTextDocument plain = RichTextDocument.FromPlainText("text");
+        RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = family, FontSizePoints = size });
+
+        InlineStyle restored = Resave(source).Paragraphs[0].StyleAt(0);
+
+        Assert.Null(restored.FontFamily);
+        Assert.Null(restored.FontSize);
+    }
+
     [Fact]
     public void Line_Numbers_Are_Kept()
     {

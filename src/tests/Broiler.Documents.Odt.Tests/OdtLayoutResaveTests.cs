@@ -117,13 +117,12 @@ public sealed class OdtLayoutResaveTests
     [Fact]
     public void The_Layout_Settings_Come_Back()
     {
-        RichTextDocument plain = OdtTestPackage.ReadBody("<text:p>a</text:p>").Document;
+        RichTextDocument plain = OdtTestPackage.ReadStyled("<text:p>a</text:p>",
+            "<office:styles><style:default-style style:family=\"paragraph\"><style:text-properties fo:font-family=\"Arial\" fo:font-size=\"10pt\"/></style:default-style></office:styles>").Document;
         RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with
         {
             CollapsesParagraphSpacing = true,
             PreserveOpeningParagraphSpacing = false,
-            FontFamily = "Arial",
-            FontSizePoints = 10,
         });
 
         byte[] package = Write(source);
@@ -139,6 +138,18 @@ public sealed class OdtLayoutResaveTests
         Assert.Contains("AddParaTableSpacing", settings, StringComparison.Ordinal);
         Assert.Contains("xmlns:ooo=\"http://openoffice.org/2004/office\"", settings, StringComparison.Ordinal);
         Assert.Contains("UseFormerLineSpacing", settings, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Another_Formats_Fallback_Font_Is_Not_Given_To_The_Text()
+    {
+        RichTextDocument plain = OdtTestPackage.ReadBody("<text:p>a</text:p>").Document;
+        RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = "Calibri", FontSizePoints = 11 });
+
+        InlineStyle restored = Read(Write(source)).Paragraphs[0].StyleAt(0);
+
+        Assert.Null(restored.FontFamily);
+        Assert.Null(restored.FontSize);
     }
 
     [Fact]
