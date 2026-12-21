@@ -51,6 +51,24 @@
       "sha256": "271b134d76809e61f0488e141ea88147be29ed7e98b5ec2e2f42bbca1ac9cf6b",
       "reason": "Encrypted/password-protected upstream sample; no password supplied.",
       "expectedExitCode": 3
+    },
+    {
+      "id": "ooxmlimport/data/math-malformed_xml.docx",
+      "sha256": "30c88782e665853021b628403cebd395634b2f774c9e59a3089eb7971490aa1d",
+      "reason": "Malformed upstream XML, not well-formed by design: word/document.xml has a mismatched end tag. LibreOffice 24.2 refuses it too.",
+      "expectedExitCode": 3
+    },
+    {
+      "id": "ooxmlimport/data/tdf165348_broken_package.docx",
+      "sha256": "83b81194fee809de43bacf8c54c33bdc1b2bd43fe3261b8c2fc763ed1be55263",
+      "reason": "Malformed upstream XML, not well-formed by design: word/document.xml repeats an attribute. LibreOffice 24.2 refuses it too.",
+      "expectedExitCode": 3
+    },
+    {
+      "id": "uiwriter/data/threadedException.fodt",
+      "sha256": "b32a363ba0993431ce8e1113534437bcf2be70913c88e33caa0d8c22a1a148c6",
+      "reason": "Malformed upstream XML, not well-formed by design: a mismatched end tag in its styles. LibreOffice 24.2 refuses it too.",
+      "expectedExitCode": 3
     }
   ]
 }

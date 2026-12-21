@@ -1078,12 +1078,13 @@ does not establish pixel identity, and a large white background can make even
 visible content changes occupy a small percentage of pixels.
 
 Page counts and page-image dimensions must match regardless of the threshold.
-A truncated render fails; raise the runner's `--max-pages` (default: 40) to check
-longer documents. `--dpi` controls resolution (default: 144), and `--font-dir`
+A truncated render fails; raise the runner's `--max-pages` (default with
+`--resave`: 400, past the corpus's longest document of 367 pages) to check longer
+documents. `--dpi` controls resolution (default: 144), and `--font-dir`
 pins fonts for both sides. `--no-resave-render` disables the image check;
 `--resave-render` re-enables it. The GitHub workflow exposes `render` (default:
 true), `threshold` (default: 80), `dpi` (default: 144), and `maxPages`
-(default: 40) dispatch inputs; scheduled runs render too.
+(default: 400) dispatch inputs; scheduled runs render too.
 The same-renderer check concerns the imported model, not fidelity to Word or
 LibreOffice, and exact pixels are specific to the selected rendering environment.
 
@@ -1093,13 +1094,14 @@ without changing the model. A model round trip cannot detect data already lost
 during initial import; the semantic/pixel conformance suite addresses that gap.
 
 Read-only target formats are skipped explicitly using the tool's `formats`
-capabilities. Known encrypted/password-protected inputs are listed in
+capabilities. Known encrypted/password-protected inputs, and
+the few whose XML is malformed by design and LibreOffice refuses too, are listed in
 `tests/office/resave-known-rejections.json`, with exact IDs, SHA-256 hashes,
 and expected exit 3. Changed inputs and unexpected rejections remain failures.
 Crash-regression families use the existing read/dump robustness checks: documented
 exits 0–6 are handled, while exit 70, crashes, and timeouts fail. Those rows are
 reported as robustness results and do not claim fidelity. Other malformed inputs
-are failures unless covered by the established crash-regression policy.
+are failures unless listed there or covered by the established crash-regression policy.
 
 Run locally:
 

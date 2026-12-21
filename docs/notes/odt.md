@@ -263,12 +263,18 @@ toolkit behind it.
   the paragraph before goes to the text after the mark.
 - The writer lists a region per change and marks the body the same way, a
   deleted paragraph break joining its two paragraphs as ODF holds them. ODF has
-  no move, so each side is written as its insertion or deletion. Header and
+  no move, so each side is written as its insertion or deletion. A deletion
+  over tables is written with its tables whole, one region for each author and
+  date in it (`OdtWriter.Deletions.cs`). Header and
   footer changes are written accepted: those parts go into `styles.xml`, where
   no body region can be named.
 - `settings.xml` (or a flat file's `office:settings`): `ShowRedlineChanges` says
   whether the document shows its changes (`RichTextDocument.ShowsRevisions`),
-  and the writer writes `settings.xml` when they are hidden.
+  and the writer writes `settings.xml` when they are hidden or a layout flag
+  has to be kept. LibreOffice skips a set whose prefix is undeclared, so
+  `xmlns:ooo` is declared, and takes a missing flag for an old version's
+  behaviour, so the flags the model does not hold are stated with LibreOffice
+  24.2's own values.
   `JustifyLinesWithShrinking`, kept for documents from Word 2013 or later, is
   `DocumentStyleDefaults.ShrinksJustifiedLines` (justified lines may shrink
   their spaces, as the DOCX note describes). `TabOverMargin`, kept for documents

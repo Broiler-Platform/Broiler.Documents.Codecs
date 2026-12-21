@@ -52,4 +52,20 @@ public sealed class RoundtripRenderTests : IDisposable
         Assert.True(result["render"]!["beforeTruncated"]!.GetValue<bool>());
         Assert.False(result["equal"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public void A_Picture_That_States_No_Size_Survives_An_Odt_Re_Save()
+    {
+        // tdf148897.odt: ODF cannot say "the picture's own size", so the reader
+        // records it and the writer states it.
+        string source = _cli.Path("picture.fodt");
+        File.WriteAllText(source,
+            "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" " +
+            "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.text\">" +
+            "<office:body><office:text><text:p>x<draw:frame text:anchor-type=\"as-char\"><draw:image><office:binary-data>" +
+            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVQI12P8z4AATEhsBgAZNQED0EYliAAAAABJRU5ErkJggg==" +
+            "</office:binary-data></draw:image></draw:frame></text:p></office:text></office:body></office:document>");
+        var json = CliHarness.RunExpecting(0, "roundtrip", source, "--via", "odt", "--json", "--quiet").Json();
+        Assert.True(json["results"]![0]!["comparison"]!["equal"]!.GetValue<bool>());
+    }
 }

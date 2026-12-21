@@ -375,6 +375,7 @@ public sealed class CommandTests : IDisposable
     {
         // RTF has no blip for a GIF, and the writer used to drop one. LibreOffice
         // writes such a picture as a PNG, through the image codecs, and so does this.
+        // The GIF itself is kept beside it, where only this reader looks.
         const string gif =
             "47494638396101000100800000ff000000000021f90401000000002c00000000010001000002024401003b";
         string source = _cli.Path("gif.rtf");
@@ -383,13 +384,14 @@ public sealed class CommandTests : IDisposable
 
         CliHarness.RunExpecting(ExitCode.Ok, "convert", source, "--out", destination, "--quiet");
 
-        DocumentCodec rtf = CodecComposition.CreateCatalog().FindByName("RTF")!;
-        using FileStream stream = File.OpenRead(destination);
-        InlineImage picture = Assert.Single(
-            rtf.Read(stream).Document.Paragraphs.SelectMany(paragraph => paragraph.Runs).Select(run => run.Style.Image).OfType<InlineImage>());
-        Assert.Equal("image/png", picture.ContentType);
-        Assert.True(picture.TryGetEncoded(out ReadOnlyMemory<byte> png, out _));
-        using BBitmap bitmap = BBitmap.Decode(png.Span);
+        string written = File.ReadAllText(destination);
+        int picture = written.IndexOf("{\\*\\shppict{\\pict\\pngblip", StringComparison.Ordinal);
+        Assert.True(picture >= 0);
+        int bytes = written.IndexOf(' ', picture) + 1;
+        byte[] png = Convert.FromHexString(written[bytes..written.IndexOf('}', bytes)]);
+        Assert.Equal([0x89, 0x50, 0x4E, 0x47], png[..4]);
+        Assert.Contains("{\\nonshppict{\\pict", written, StringComparison.Ordinal);
+        using BBitmap bitmap = BBitmap.Decode(png);
         using BBitmap original = BBitmap.Decode(Convert.FromHexString(gif));
         Assert.Equal((1, 1), (bitmap.Width, bitmap.Height));
         Assert.Equal(original.ToPixelBuffer().Rgba, bitmap.ToPixelBuffer().Rgba);

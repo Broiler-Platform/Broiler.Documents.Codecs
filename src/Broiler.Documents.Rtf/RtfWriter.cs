@@ -76,6 +76,10 @@ public static class RtfWriter
         if (!document.StyleDefaults.WidensSpaceRuns)
             sb.Append("{\\*\\generator Broiler.Documents;}");
 
+        // Of the spaces after one paragraph and before the next, only the larger.
+        if (document.StyleDefaults.CollapsesParagraphSpacing)
+            sb.Append("\\htmautsp");
+
         WritePageGeometry(sb, document.PageGeometry);
         WritePageBackground(sb, document.PageBackground);
         // A reader draws the line above the footnotes only where the document
@@ -159,9 +163,11 @@ public static class RtfWriter
             if (sectionBreakPending)
                 breaks = breaks with { PageBreakBefore = false, ColumnBreakBefore = false };
             sectionBreakPending = false;
-            WritePageBreak(sb, breaks, first: i == 0);
+            List<DocumentShape>? anchoredShapes = null;
+            shapesByParagraph?.TryGetValue(i, out anchoredShapes);
+            WritePageBreak(sb, breaks, asProperty: i == 0 || (anchoredShapes is not null && paragraph.Length == 0));
             sb.Append(' ');
-            if (shapesByParagraph is not null && shapesByParagraph.TryGetValue(i, out List<DocumentShape>? anchoredShapes))
+            if (anchoredShapes is not null)
             {
                 foreach (DocumentShape shape in anchoredShapes)
                     WriteShape(sb, shape, lists, document.StyleDefaults, fonts, colors, resources, diagnostics, reported);
@@ -173,6 +179,7 @@ public static class RtfWriter
             string markRevision = paragraph.MarkStyle.Revision is TextRevision mark
                 ? RevisionWords(mark, lists, diagnostics, reported)
                 : string.Empty;
+            WriteMarkFormat(sb, paragraph, document.StyleDefaults, fonts, colors);
             if (markRevision.Length > 0)
                 sb.Append('{').Append(markRevision).Append("\\par}\n");
             else
@@ -208,19 +215,12 @@ public static class RtfWriter
         foreach (DocumentShape shape in document.Shapes)
             CollectParagraphResources(shape.Paragraphs, fonts, colors);
 
-        foreach ((_, bool isHeader, PageSelection selection) in RunningDestinations)
-        {
-            CollectParagraphResources(isHeader
-                ? document.RunningContent.Header(selection)
-                : document.RunningContent.Footer(selection), fonts, colors);
-        }
+        CollectRunningResources(document.RunningContent, fonts, colors);
 
         foreach (DocumentSection section in document.Sections)
         {
-            if (section.RunningContent is not { } running)
-                continue;
-            foreach ((_, bool isHeader, PageSelection selection) in RunningDestinations)
-                CollectParagraphResources(isHeader ? running.Header(selection) : running.Footer(selection), fonts, colors);
+            if (section.RunningContent is { } running)
+                CollectRunningResources(running, fonts, colors);
         }
 
         foreach (DocumentTable table in document.Tables)
@@ -256,16 +256,32 @@ public static class RtfWriter
 
             foreach (StyleRun run in paragraph.Runs)
             {
-                InlineStyle style = run.Style;
-                if (style.Note is DocumentNote note)
+                if (run.Style.Note is DocumentNote note)
                     CollectParagraphResources(note.Paragraphs, fonts, colors);
-                if (style.FontFamily is not null)
-                    fonts.Intern(style.FontFamily);
-                if (!style.Foreground.IsEmpty)
-                    colors.Intern(style.Foreground);
-                if (!style.Background.IsEmpty)
-                    colors.Intern(style.Background);
+                CollectInlineResources(run.Style, fonts, colors);
             }
+
+            CollectInlineResources(paragraph.MarkStyle, fonts, colors);
+        }
+    }
+
+    private static void CollectInlineResources(InlineStyle style, ResourceTable<string> fonts, ResourceTable<BColor> colors)
+    {
+        if (style.FontFamily is not null)
+            fonts.Intern(style.FontFamily);
+        if (!style.Foreground.IsEmpty)
+            colors.Intern(style.Foreground);
+        if (!style.Background.IsEmpty)
+            colors.Intern(style.Background);
+    }
+
+    private static void CollectRunningResources(RunningContent running, ResourceTable<string> fonts, ResourceTable<BColor> colors)
+    {
+        foreach ((_, bool isHeader, PageSelection selection) in RunningDestinations)
+        {
+            CollectParagraphResources(isHeader ? running.Header(selection) : running.Footer(selection), fonts, colors);
+            foreach (DocumentShape shape in isHeader ? running.HeaderShapes(selection) : running.FooterShapes(selection))
+                CollectParagraphResources(shape.Paragraphs, fonts, colors);
         }
     }
 
@@ -287,7 +303,8 @@ public static class RtfWriter
         ResourceTable<BColor> colors,
         DocumentConversionContext resources,
         List<DocumentDiagnostic> diagnostics,
-        HashSet<string> reported)
+        HashSet<string> reported,
+        bool running = false)
     {
         if (shape.OffsetXFromCell)
             AddOnce(diagnostics, reported, "rtf.shape.cell-anchor",
@@ -302,11 +319,15 @@ public static class RtfWriter
                 return;
         }
 
+        // A header's or footer's shape is measured from the page, unless it says
+        // where it stands beside its paragraph.
+        double offsetY = running ? shape.OffsetFromBandParagraph ?? shape.OffsetY : shape.OffsetY;
+        bool fromPage = running ? shape.OffsetFromBandParagraph is null : shape.IsPageAnchored || shape.OffsetFromPage;
         sb.Append("{\\shp{\\*\\shpinst");
         AppendTwips(sb, "shpleft", shape.OffsetX);
-        AppendTwips(sb, "shptop", shape.OffsetY);
+        AppendTwips(sb, "shptop", offsetY);
         AppendTwips(sb, "shpright", shape.OffsetX + shape.Width);
-        AppendTwips(sb, "shpbottom", shape.OffsetY + shape.Height);
+        AppendTwips(sb, "shpbottom", offsetY + shape.Height);
         // \shpz is the shape against the other shapes, and it is written from the
         // model rather than left out: a letterhead read with its logo box on top
         // of its stripe and saved without one would come back stacked whichever
@@ -315,7 +336,7 @@ public static class RtfWriter
         // Against the column and the paragraph, which is what the offsets mean -
         // or the page, for a shape standing on one, which RTF can say but cannot
         // number.
-        if (shape.IsPageAnchored)
+        if (shape.IsPageAnchored && !running)
         {
             AddOnce(
                 diagnostics,
@@ -324,7 +345,7 @@ public static class RtfWriter
                 "A shape anchored to a page by number was written beside its paragraph, measured from the page; RTF cannot name the page.");
         }
 
-        sb.Append(shape.IsPageAnchored || shape.OffsetFromPage
+        sb.Append(fromPage
             ? "\\shpbxcolumn\\shpbypage"
             : "\\shpbxcolumn\\shpbypara");
         sb.Append("\\shpfblwtxt").Append(shape.BehindText ? '1' : '0');
@@ -386,6 +407,7 @@ public static class RtfWriter
                 ReportBreakOutsideTheBody(paragraph.Style, diagnostics, reported);
                 sb.Append(' ');
                 WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                WriteMarkFormat(sb, paragraph, defaults, fonts, colors);
                 sb.Append("\\par");
             }
 
@@ -509,8 +531,12 @@ public static class RtfWriter
         {
             IReadOnlyList<RichTextParagraph> paragraphs =
                 isHeader ? running.Header(selection) : running.Footer(selection);
-            if (paragraphs.Count == 0)
+            IReadOnlyList<DocumentShape> shapes =
+                isHeader ? running.HeaderShapes(selection) : running.FooterShapes(selection);
+            if (paragraphs.Count == 0 && shapes.Count == 0)
                 continue;
+            if (paragraphs.Count == 0)
+                paragraphs = [RichTextParagraph.Empty];
 
             sb.Append('{').Append('\\').Append(word);
             var references = lists.RegisterFlow(paragraphs);
@@ -522,7 +548,16 @@ public static class RtfWriter
                 RtfWriteLists.WriteReference(sb, references, index++);
                 ReportBreakOutsideTheBody(paragraph.Style, diagnostics, reported);
                 sb.Append(' ');
+                foreach (DocumentShape shape in shapes)
+                {
+                    // An anchor outside the band is its first paragraph's.
+                    int anchor = shape.ParagraphIndex >= 0 && shape.ParagraphIndex < paragraphs.Count ? shape.ParagraphIndex : 0;
+                    if (anchor == index - 1)
+                        WriteShape(sb, shape, lists, defaults, fonts, colors, resources, diagnostics, reported, running: true);
+                }
+
                 WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                WriteMarkFormat(sb, paragraph, defaults, fonts, colors);
                 sb.Append("\\par");
             }
 
@@ -698,6 +733,7 @@ public static class RtfWriter
                                 WriteShape(sb, shape, lists, defaults, fonts, colors, resources, diagnostics, reported);
                         }
                         WriteRuns(sb, paragraph, lists, defaults, fonts, colors, resources, diagnostics, reported);
+                        WriteMarkFormat(sb, paragraph, defaults, fonts, colors);
                         if (p < cellEnd - 1)
                             sb.Append("\\par\n");
                         else
@@ -881,7 +917,8 @@ public static class RtfWriter
 
     /// <summary>
     /// Writes a paragraph's page break: <c>\page</c> in the text, or
-    /// <c>\pagebb</c> when the paragraph is the first in the document.
+    /// <c>\pagebb</c> when the paragraph is the first in the document or holds
+    /// nothing but the shapes anchored to it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -904,12 +941,17 @@ public static class RtfWriter
     /// and its reader reads the word back, so the flag still survives the round
     /// trip rather than being quietly dropped.
     /// </para>
+    /// <para>
+    /// A paragraph of shapes alone takes <c>\pagebb</c> too: Writer keeps a
+    /// <c>\page</c> waiting until text follows it, so the shapes stayed on the
+    /// page before the break (<c>n818997.rtf</c>).
+    /// </para>
     /// </remarks>
-    private static void WritePageBreak(StringBuilder sb, ParagraphStyle style, bool first)
+    private static void WritePageBreak(StringBuilder sb, ParagraphStyle style, bool asProperty)
     {
         if (style.PageBreakBefore)
         {
-            sb.Append(first ? "\\pagebb" : "\\page");
+            sb.Append(asProperty ? "\\pagebb" : "\\page");
             return;
         }
 
@@ -944,6 +986,27 @@ public static class RtfWriter
             "rtf.pagebreak.dropped",
             "A page break on a header, footer, or shape paragraph was not written: " +
             "there is no page for it to start.");
+    }
+
+    /// <summary>
+    /// Puts the paragraph mark's formatting in effect for the <c>\par</c> or
+    /// <c>\cell</c> written next, which is what RTF formats a mark by. An empty
+    /// paragraph is as tall as its mark: without it every blank line of a
+    /// document set in 9 points came back 12 points tall
+    /// (<c>tdf158978.rtf</c>).
+    /// </summary>
+    private static void WriteMarkFormat(
+        StringBuilder sb,
+        RichTextParagraph paragraph,
+        DocumentStyleDefaults defaults,
+        ResourceTable<string> fonts,
+        ResourceTable<BColor> colors)
+    {
+        InlineStyle mark = paragraph.MarkStyle;
+        if (defaults.FontSizePoints != DocumentStyleDefaults.FallbackFontSizePoints &&
+            (mark.FontSize is not float size || !float.IsFinite(size) || size <= 0))
+            mark = mark with { FontSize = defaults.FontSizeOf(mark) };
+        sb.Append(FormatControlWords(mark, fonts, colors));
     }
 
     private static void WriteRuns(
@@ -1277,7 +1340,9 @@ public static class RtfWriter
             return;
         }
 
+        ReadOnlyMemory<byte> original = data;
         string? blip = PictureControlWord(ref data, contentType);
+        bool converted = blip is not null && PictureControlWord(contentType) is null;
         int start = 0;
         for (int i = 0; i < text.Length; i++)
         {
@@ -1302,7 +1367,17 @@ public static class RtfWriter
                 string format = FormatControlWords(style with { Image = null }, fonts, colors);
                 if (format.Length > 0)
                     sb.Append('{').Append(format).Append(' ');
+                // A converted picture keeps its own bytes as the alternative that
+                // readers of \shppict skip, so nothing of it is lost.
+                if (converted)
+                    sb.Append("{\\*\\shppict");
                 WritePicture(sb, image, data, blip);
+                if (converted)
+                {
+                    sb.Append("}{\\nonshppict");
+                    WritePicture(sb, image, original, blip);
+                    sb.Append('}');
+                }
                 if (format.Length > 0)
                     sb.Append('}');
             }

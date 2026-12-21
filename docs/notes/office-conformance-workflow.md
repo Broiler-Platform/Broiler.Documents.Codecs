@@ -33,7 +33,7 @@ four ODT inputs carrying `.docx` suffixes that forced DOCX routing rejected.
 Byte identity remains informational, and formatting-code differences are kept
 beside the structural comparison so serialization rounding is visible.
 
-Known encrypted inputs are skipped only on exit 3 with an exact sample ID and
+Known encrypted or malformed inputs are skipped only on exit 3 with an exact sample ID and
 SHA-256 match. Read-only formats are reported separately; fuzz families use the
 established robustness checks. Other rejections, crashes, timeouts, and output
 read-back failures still fail. Issues group outcomes with bounded excerpts,

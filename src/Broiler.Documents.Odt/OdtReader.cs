@@ -924,7 +924,13 @@ internal static class OdtReader
                     layoutName,
                     StringComparison.Ordinal))
             {
-                return candidate.Element(OdtNamespaces.Style + "page-layout-properties");
+                // One without the element says nothing about its page, which is
+                // the same as an empty element; its header and footer styles
+                // are still read from beside it.
+                XName name = OdtNamespaces.Style + "page-layout-properties";
+                if (candidate.Element(name) is null)
+                    candidate.AddFirst(new XElement(name));
+                return candidate.Element(name);
             }
         }
 
@@ -950,8 +956,17 @@ internal static class OdtReader
         if (properties is null)
             return null;
 
-        if (!OdtUnits.TryParseLength((string?)properties.Attribute(OdtNamespaces.Fo + "page-width"), out double width) ||
-            !OdtUnits.TryParseLength((string?)properties.Attribute(OdtNamespaces.Fo + "page-height"), out double height))
+        // A layout that states no paper at all leaves Writer's page style on the
+        // paper it is created with, as one that states no margin does on its
+        // margins: font_used_in_header_only.fodt, whose layout holds only a
+        // header style, is drawn on A4 with 2 cm margins.
+        XAttribute? statedWidth = properties.Attribute(OdtNamespaces.Fo + "page-width");
+        XAttribute? statedHeight = properties.Attribute(OdtNamespaces.Fo + "page-height");
+        double width = WriterDefaultPage.Width;
+        double height = WriterDefaultPage.Height;
+        if ((statedWidth is not null || statedHeight is not null) &&
+            (!OdtUnits.TryParseLength((string?)statedWidth, out width) ||
+             !OdtUnits.TryParseLength((string?)statedHeight, out height)))
         {
             return null;
         }

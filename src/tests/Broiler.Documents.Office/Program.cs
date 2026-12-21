@@ -957,7 +957,8 @@ internal static class Program
             bool acceptReferenceMismatch = false;
             int jobs = Environment.ProcessorCount;
             double threshold = 80;
-            int dpi = 144, maxPages = 40, timeout = 120;
+            int dpi = 144, timeout = 120;
+            int? maxPages = null;
             int topDifferences = ExtrasConformance.DefaultTopDifferences;
             int? maxFiles = null;
 
@@ -1096,7 +1097,7 @@ internal static class Program
                 tool, soffice, pdftoppm, manifest, baseline, tools, workspace, fontDirectories, fontSet,
                 axis, only, json, junit, extrasUrl, extrasDir, issueOut, githubRepo, crashRegressions, topDifferences,
                 maxFiles, createIssue, seedCorpus, keep, verbose, update, restamp, allowPending, help,
-                jobs, dpi, threshold, maxPages, TimeSpan.FromSeconds(timeout), sampleList, singleSample, triageDirectory, previousTriage,
+                jobs, dpi, threshold, maxPages ?? (resave ? ReSaveConformance.DefaultMaxPages : 40), TimeSpan.FromSeconds(timeout), sampleList, singleSample, triageDirectory, previousTriage,
                 referencesDirectory, prepareReferences, referenceProducer, referenceDefects, acceptReferenceMismatch,
                 incremental, failedDocumentsPath, resave, resaveRender, legacy);
         }
@@ -1153,7 +1154,7 @@ internal static class Program
             output.WriteLine("  --jobs <n>               Concurrent documents. (default processor count)");
             output.WriteLine("  --threshold <percent>   Minimum rendering similarity, 0 to 100. (default 80)");
             output.WriteLine("  --dpi <n>                Resolution for both rasterisers. (default 144)");
-            output.WriteLine("  --max-pages <n>          Pages compared per document. (default 40)");
+            output.WriteLine("  --max-pages <n>          Pages compared per document. (default 40; 400 with --resave)");
             output.WriteLine("  --lo-timeout <seconds>   Per LibreOffice invocation. (default 120)");
             output.WriteLine("  --keep                   Keep the workspace and print where it is.");
             output.WriteLine("  --verbose                Name every skipped check under its grouped reason.");

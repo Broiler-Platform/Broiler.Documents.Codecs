@@ -16,6 +16,12 @@ namespace Broiler.Documents.Office;
 /// <summary>Normalized same-format round trips, independent of the rendering toolchain.</summary>
 internal static class ReSaveConformance
 {
+    /// <summary>
+    /// Pages compared per document unless told otherwise. A document cut off at
+    /// the limit fails, and the corpus holds documents of 48 to 367 pages.
+    /// </summary>
+    public const int DefaultMaxPages = 400;
+
     public static string DefaultFailedPath(string root) =>
         Path.Combine(root, "tests", "office", "resave-failed-documents.txt");
 
@@ -108,7 +114,7 @@ internal static class ReSaveConformance
 
     internal static async Task<ReSaveReading> EvaluateAsync(ExtrasSample sample, string outputDirectory,
         IReadOnlySet<string> writable, ReSaveRejections known, Func<string[], Task<ToolRun>> run,
-        bool render = true, double threshold = 80, int dpi = 144, int maxPages = 40,
+        bool render = true, double threshold = 80, int dpi = 144, int maxPages = DefaultMaxPages,
         IReadOnlyList<string>? fontDirectories = null, bool keepImages = false)
     {
         string name = "resave/" + sample.Id;

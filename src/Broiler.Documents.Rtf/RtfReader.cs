@@ -2780,9 +2780,32 @@ public static class RtfReader
                         depth++;
                 }
                 else if (token.Type == RtfTokenType.GroupEnd && --depth == 0)
-                    return image;
+                    return image is null ? null : ReadOriginalPicture(tokens, ref next) ?? image;
             }
             return null;
+        }
+
+        /// <summary>
+        /// The picture in a <c>\nonshppict</c> that follows a <c>\shppict</c>,
+        /// when it is in a format RTF names no blip for: <see cref="RtfWriter"/>
+        /// keeps a picture there that it had to convert to PNG. A metafile there
+        /// is Word's fallback for readers older than <c>\shppict</c> and is
+        /// skipped.
+        /// </summary>
+        private InlineImage? ReadOriginalPicture(IReadOnlyList<RtfToken> tokens, ref int next)
+        {
+            if (next + 4 >= tokens.Count || tokens[next].Type != RtfTokenType.GroupStart || tokens[next + 1].Keyword != "nonshppict" ||
+                tokens[next + 2].Type != RtfTokenType.GroupStart || tokens[next + 3].Keyword != "pict" ||
+                tokens[next + 4].Keyword != "pngblip")
+                return null;
+
+            int at = next + 3;
+            if (ReadPicture(tokens, ref at) is not InlineImage original ||
+                original.ContentType is "image/png" or "image/jpeg" ||
+                at >= tokens.Count || tokens[at].Type != RtfTokenType.GroupEnd)
+                return null;
+            next = at + 1;
+            return original;
         }
 
         private InlineImage? ReadPicture(IReadOnlyList<RtfToken> tokens, ref int next)

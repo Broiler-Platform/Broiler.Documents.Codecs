@@ -175,6 +175,13 @@ internal sealed class OdtImageLoader(
             altText,
             string.IsNullOrWhiteSpace(name) ? part.Name : name);
 
+        // A frame that states no size leaves the picture at its own. That size
+        // is recorded, because ODF has no way to say "its own" that LibreOffice
+        // draws: a frame without svg:width comes out a hair across there, so
+        // the writer has to state it (tdf148897.odt's 0cm frame).
+        if (!(width > 0 && height > 0) && picture.TryGetDisplaySize(out double ownWidth, out double ownHeight))
+            picture = picture.WithSize(ownWidth, ownHeight);
+
         // Constructing an image with reachable bytes is extraction into the
         // model, so the policy decides before the object exists.
         if (!_resources.TryAdmit(

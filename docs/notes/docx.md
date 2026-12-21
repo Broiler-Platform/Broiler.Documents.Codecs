@@ -250,6 +250,11 @@ Tracked changes (ECMA-376 §17.13.5) are a `TextRevision` with `w:author` and
   `IgnoresBlanksInLineHeight`: a run of spaces beside other text leaves its
   line's height alone, as LibreOffice 24.2 sizes `tdf117988.docx`'s line of
   12 point words and 72 point spaces.
+- **Document defaults.** The writer states `w:docDefaults` only where they
+  differ from what the reader falls back to, so an implied font does not come
+  back as every run's own. A size with the implied Calibri goes in the default
+  paragraph style; a stated Calibri with an implied 10 points in `w:rPrDefault`
+  (`floattable-anchorpos.docx`).
 - **Several `w:compat`.** Every `w:compat` of the settings is read, as
   writerfilter's `SettingsTable` reads them all: `tdf142404_tabSpacing.docx`
   keeps LibreOffice's own flags in one and `compatibilityMode` 15 in another.
@@ -857,7 +862,8 @@ so LibreOffice runs text into the open corner. The polygon was ignored and the
 picture's whole box excluded text, pushing columns onto later pages. Pictures
 now carry `DocumentShape.WrapPolygon` (vertices as fractions of the box, from
 the 0-21600 coordinates), and `TextWrapExclusions` adds one rectangle per band
-between vertex heights, as wide as the outline in that band.
+between vertex heights, as wide as the outline in that band. The writer writes
+the polygon back, and the clearance on all four sides.
 
 ## Standards and rights
 
