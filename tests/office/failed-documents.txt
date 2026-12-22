@@ -6,7 +6,6 @@ cjk/data/tdf115079.odt
 cjk/data/tdf167455.odt
 embedded_fonts/data/embed-restricted+unrestricted.docx
 embedded_fonts/data/embed-unrestricted2.odt
-embedded_fonts/data/font_used_in_header_only.fodt
 globalfilter/data/fieldmark_QUOTE_nest.docx
 globalfilter/data/fieldmark_QUOTE_nest.fodt
 globalfilter/data/fieldmark_QUOTE_nest.rtf
