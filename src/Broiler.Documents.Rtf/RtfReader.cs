@@ -43,9 +43,11 @@ public static class RtfReader
 
         /// <summary>
         /// Which script <c>\af</c> and <c>\afs</c> are read for: after
-        /// <c>\rtlch</c> the complex one and after <c>\dbch</c> the East Asian
-        /// one, which the model does not keep, and otherwise Latin text, whose
-        /// font and size they set (see <see cref="Worker.TakesAssociatedFont"/>).
+        /// <c>\rtlch</c> the complex one, which the model does not keep, after
+        /// <c>\dbch</c> the East Asian one, whose font <c>\af</c> and <c>\f</c>
+        /// set (see <see cref="Worker.TakesEastAsianFont"/>) and whose size the
+        /// model does not keep, and otherwise Latin
+        /// text, whose font and size they set (see <see cref="Worker.TakesAssociatedFont"/>).
         /// </summary>
         public bool ComplexRun;
         public bool DoubleByteRun;
@@ -1390,11 +1392,15 @@ public static class RtfReader
                     _state.HasDirectCharFormatting = true;
                     break;
                 case "fs": _state.Char = _state.Char with { FontSize = has ? p / 2f : null }; _state.HasDirectCharFormatting = true; break;
-                case "rtlch": _state.ComplexRun = true; break;
-                case "ltrch": _state.ComplexRun = false; break;
+                case "rtlch": _state.ComplexRun = true; _state.DoubleByteRun = false; break;
+                case "ltrch": _state.ComplexRun = _state.DoubleByteRun = false; break;
                 case "loch":
                 case "hich": _state.ComplexRun = _state.DoubleByteRun = false; break;
                 case "dbch": _state.ComplexRun = false; _state.DoubleByteRun = true; break;
+                case "af" when has && TakesEastAsianFont(_state.ComplexRun, _state.DoubleByteRun):
+                    _state.Char = _state.Char with { EastAsianFontFamily = _fonts.Resolve(p) };
+                    _state.HasDirectCharFormatting = true;
+                    break;
                 case "af" when has && TakesAssociatedFont(_state.ComplexRun, _state.DoubleByteRun):
                     _state.Char = _state.Char with { FontFamily = _fonts.Resolve(p) };
                     _state.HasDirectCharFormatting = true;
@@ -1408,7 +1414,9 @@ public static class RtfReader
                     // document's code page, as LibreOffice reads it.
                     int fontCodePage = _fonts.GetCodePage(p);
                     _state.CodePage = fontCodePage >= 0 ? fontCodePage : _state.DocumentCodePage;
-                    _state.Char = _state.Char with { FontFamily = _fonts.Resolve(p) };
+                    _state.Char = TakesEastAsianFont(_state.ComplexRun, _state.DoubleByteRun)
+                        ? _state.Char with { EastAsianFontFamily = _fonts.Resolve(p) }
+                        : _state.Char with { FontFamily = _fonts.Resolve(p) };
                     _state.HasDirectCharFormatting = true;
                     break;
                 case "cf": _state.Char = _state.Char with { Foreground = _colors.Get(p) }; _state.HasDirectCharFormatting = true; break;
@@ -2367,12 +2375,14 @@ public static class RtfReader
                 case "caps": _currentStyle.Capitalization = !(has && p == 0) ? TextCapitalization.AllCaps : TextCapitalization.None; break;
                 case "scaps": _currentStyle.Capitalization = !(has && p == 0) ? TextCapitalization.SmallCaps : TextCapitalization.None; break;
                 case "fs": if (has) _currentStyle.FontSize = p / 2f; break;
+                case "f" when has && TakesEastAsianFont(_styleComplexRun, _styleDoubleByteRun): _currentStyle.EastAsianFontIndex = p; break;
                 case "f": if (has) _currentStyle.FontIndex = p; break;
-                case "rtlch": _styleComplexRun = true; break;
-                case "ltrch": _styleComplexRun = false; break;
+                case "rtlch": _styleComplexRun = true; _styleDoubleByteRun = false; break;
+                case "ltrch": _styleComplexRun = _styleDoubleByteRun = false; break;
                 case "loch":
                 case "hich": _styleComplexRun = _styleDoubleByteRun = false; break;
                 case "dbch": _styleComplexRun = false; _styleDoubleByteRun = true; break;
+                case "af" when has && TakesEastAsianFont(_styleComplexRun, _styleDoubleByteRun): _currentStyle.EastAsianFontIndex = p; break;
                 case "af": if (has && TakesAssociatedFont(_styleComplexRun, _styleDoubleByteRun)) _currentStyle.FontIndex = p; break;
                 case "afs": if (has && TakesAssociatedFont(_styleComplexRun, _styleDoubleByteRun)) _currentStyle.FontSize = p / 2f; break;
                 case "cf": if (has) _currentStyle.ForegroundColorIndex = p; break;
@@ -2421,6 +2431,19 @@ public static class RtfReader
         /// paragraph mark's font as <c>\loch\af31506</c>, with no <c>\f</c>.
         /// </summary>
         private static bool TakesAssociatedFont(bool complexRun, bool doubleByteRun) => !complexRun && !doubleByteRun;
+
+        /// <summary>
+        /// Whether <c>\f</c> and <c>\af</c> set the East Asian font where they
+        /// stand: after <c>\dbch</c>, until <c>\loch</c>, <c>\hich</c>,
+        /// <c>\rtlch</c> or <c>\ltrch</c> names another script. writerfilter
+        /// keeps one run type that each of those sets, and reads both keywords
+        /// in a <c>\dbch</c> run for East Asian text, leaving the Latin font
+        /// alone (soffice 26.8, FODT export: <c>{\f0{\dbch\f1 x}{\dbch\af2 y}}</c>
+        /// sets x and y in font 0, with fonts 1 and 2 as their
+        /// <c>style:font-family-asian</c>). <c>\f</c> still sets the code page
+        /// the text is read in.
+        /// </summary>
+        private static bool TakesEastAsianFont(bool complexRun, bool doubleByteRun) => !complexRun && doubleByteRun;
 
         private static InlineStyle ApplyCharacterStyle(InlineStyle current, RtfStyle charStyle) =>
             charStyle.Own.Reset(RtfStyleSheet.ApplyInlineFormatting(current, charStyle));

@@ -260,6 +260,33 @@ public sealed class RtfIssue249LayoutTests
         Assert.Equal("Times New Roman", document.StyleDefaults.FontFamilyOf(document.Paragraphs[0].Runs[0].Style));
     }
 
+    [Theory]
+    [InlineData(@"{\dbch\f1 x}", "Courier New")]
+    [InlineData(@"{\dbch\af1 x}", "Courier New")]
+    [InlineData(@"{\dbch\loch\af2 x}", null)]
+    [InlineData(@"{\dbch\rtlch\af1 x}", null)]
+    public void F_And_Af_In_A_Double_Byte_Run_Set_The_East_Asian_Font(string run, string? eastAsian)
+    {
+        // tdf49073.rtf: LibreOffice reads \f and \af after \dbch for East
+        // Asian text, until another script keyword, and leaves the Latin font.
+        RichTextDocument document = Read(
+            @"{\rtf1\deff0{\fonttbl{\f0 Times New Roman;}{\f1 Courier New;}{\f2 Arial;}}\pard\plain " + run + @"\par}");
+
+        InlineStyle style = document.Paragraphs[0].Runs[0].Style;
+        Assert.Equal(eastAsian, style.EastAsianFontFamily);
+        Assert.NotEqual("Courier New", document.StyleDefaults.FontFamilyOf(style));
+    }
+
+    [Fact]
+    public void A_Style_Keeps_Its_Double_Byte_Font_As_The_East_Asian_Font()
+    {
+        RichTextDocument document = Read(
+            @"{\rtf1\deff0{\fonttbl{\f0 Times New Roman;}{\f1 Courier New;}}{\stylesheet{\s0\dbch\af1 Normal;}}" +
+            @"\pard\plain\s0 x\par}");
+
+        Assert.Equal("Courier New", document.Paragraphs[0].Runs[0].Style.EastAsianFontFamily);
+    }
+
     [Fact]
     public void An_Associated_Size_Outside_Complex_Runs_Is_The_Latin_Size()
     {

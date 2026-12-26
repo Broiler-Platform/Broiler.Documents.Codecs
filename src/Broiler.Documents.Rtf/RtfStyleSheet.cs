@@ -54,6 +54,8 @@ internal sealed class RtfStyle
     public float? FontSize { get; set; }
     public int? FontIndex { get; set; }
     public string? FontFamily { get; set; }
+    public int? EastAsianFontIndex { get; set; }
+    public string? EastAsianFontFamily { get; set; }
     public int? ForegroundColorIndex { get; set; }
     public BColor? Foreground { get; set; }
     public int? BackgroundColorIndex { get; set; }
@@ -216,6 +218,8 @@ internal sealed class RtfStyleSheet
     {
         if (style.FontIndex is int fi)
             style.FontFamily = fonts.Resolve(fi);
+        if (style.EastAsianFontIndex is int eastAsian)
+            style.EastAsianFontFamily = fonts.Resolve(eastAsian);
         if (style.ForegroundColorIndex is int ci)
             style.Foreground = colors.Get(ci);
         if (style.BackgroundColorIndex is int bi)
@@ -344,6 +348,7 @@ internal sealed class RtfStyleSheet
 
         // Inherit unset character formatting
         style.FontFamily ??= parent.FontFamily;
+        style.EastAsianFontFamily ??= parent.EastAsianFontFamily;
         style.FontSize ??= parent.FontSize;
         style.Bold ??= parent.Bold;
         style.Italic ??= parent.Italic;
@@ -401,6 +406,7 @@ internal sealed class RtfStyleSheet
     {
         InlineStyle result = current;
         if (style.FontFamily is not null) result = result with { FontFamily = style.FontFamily };
+        if (style.EastAsianFontFamily is not null) result = result with { EastAsianFontFamily = style.EastAsianFontFamily };
         if (style.FontSize.HasValue) result = result with { FontSize = style.FontSize.Value };
         if (style.Bold.HasValue) result = result with { Bold = style.Bold.Value };
         if (style.Italic.HasValue) result = result with { Italic = style.Italic.Value };
