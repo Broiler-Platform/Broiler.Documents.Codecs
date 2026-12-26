@@ -36,7 +36,6 @@ layout/data/nested-sections.fodt
 layout/data/rotate_warichu_interrupted.fodt
 layout/data/shape-anchored-in-follow.docx
 layout/data/tabellen_test_windows_1.odt
-layout/data/table-in-section-split-loop.fodt
 layout/data/tdf105481.odt
 layout/data/tdf107209-vert-ltr.fodt
 layout/data/tdf107209-vert-rtl.fodt
@@ -228,7 +227,6 @@ ooxmlexport/data/tdf118947_tableStyle2.docx
 ooxmlexport/data/tdf119809.docx
 ooxmlexport/data/tdf119952_negativeMargins.docx
 ooxmlexport/data/tdf122648.docx
-ooxmlexport/data/tdf123054.docx
 ooxmlexport/data/tdf123355.docx
 ooxmlexport/data/tdf123356.fodt
 ooxmlexport/data/tdf123382.docx
@@ -392,7 +390,6 @@ rtfexport/data/tdf158586_lostFrame.rtf
 rtfexport/data/tdf158586_pageBreak0.rtf
 rtfexport/data/tdf160976_headerFooter2.odt
 rtfexport/data/tdf161878.rtf
-rtfexport/data/tdf49073.rtf
 rtfexport/data/tdf65642.rtf
 rtfexport/data/textframe-table.rtf
 rtfimport/data/165333.rtf
