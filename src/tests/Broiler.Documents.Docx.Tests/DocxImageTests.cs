@@ -166,6 +166,27 @@ public sealed class DocxImageTests
     }
 
     [Fact]
+    public void A_Picture_Whose_Media_Part_Is_Missing_Leaves_No_Mark()
+    {
+        // tdf123163-1.docx: LibreOffice gives a part the package does not hold
+        // an empty graphic and leaves its frame blank; a part it holds in a
+        // format the reader does not decode keeps the mark.
+        InlineImage missing = Assert.Single(DocxTestPackage.ReadWithMedia(
+            "<w:p>" + DocxTestPackage.DrawingRun("rId7", OneInchEmus, OneInchEmus) + "</w:p>",
+            DocxTestPackage.ImageRelationship("rId7", "media/image1.png"),
+            new Dictionary<string, byte[]>(StringComparer.Ordinal)).Document.Paragraphs).Runs[0].Style.Image!;
+        InlineImage undecoded = Assert.Single(DocxTestPackage.ReadWithMedia(
+            "<w:p>" + DocxTestPackage.DrawingRun("rId7", OneInchEmus, OneInchEmus) + "</w:p>",
+            DocxTestPackage.ImageRelationship("rId7", "media/image1.emf"),
+            Media("word/media/image1.emf", [0x01, 0x00, 0x00, 0x00, 0x6C])).Document.Paragraphs).Runs[0].Style.Image!;
+
+        Assert.True(missing.IsMissingPayload);
+        Assert.False(missing.MarksMissingPayload);
+        Assert.True(undecoded.IsMissingPayload);
+        Assert.True(undecoded.MarksMissingPayload);
+    }
+
+    [Fact]
     public void Reports_A_Picture_Whose_Relationship_Is_Undefined()
     {
         DocumentReadResult result = DocxTestPackage.ReadWithMedia(

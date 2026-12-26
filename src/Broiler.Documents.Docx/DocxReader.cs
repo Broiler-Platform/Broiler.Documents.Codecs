@@ -2057,7 +2057,15 @@ internal static class DocxReader
         (ShapeWrap Wrap, WrapSide Side, TableCellPadding Margins) = ReadWrap(anchor);
         (double offsetY, bool fromPage) = VerticalOffset(anchor, context, picture: true, lineStyle: style);
         double offsetX = HorizontalOffset(anchor, context);
-        IReadOnlyList<(double X, double Y)>? wrapPolygon = Wrap == ShapeWrap.None ? null : ReadWrapPolygon(anchor);
+        // LibreOffice scales a wrap polygon by the graphic's own size
+        // (writerfilter's GraphicImport, correctWordWrapPolygon) and sets no
+        // contour when that size is nought, as it is for a picture whose data
+        // it could not load: text then wraps the whole box. tdf123163-1.docx's
+        // missing cover picture blocks two 98.4 pt rows of its title, the
+        // second only half a point deep, where its polygon would block none.
+        IReadOnlyList<(double X, double Y)>? wrapPolygon = Wrap == ShapeWrap.None || image is { IsMissingPayload: true, MarksMissingPayload: false }
+            ? null
+            : ReadWrapPolygon(anchor);
         double? bandOffset = BandParagraphOffset(anchor, context);
 
         // A turned picture (pic:spPr/a:xfrm rot): its offsets place the

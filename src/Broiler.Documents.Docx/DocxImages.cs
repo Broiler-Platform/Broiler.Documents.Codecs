@@ -492,7 +492,14 @@ internal sealed class DocxImageLoader(ZipArchive archive, DocumentLimits limits,
         {
             if (result is LoadResult.Missing or LoadResult.Format && width > 0 && height > 0)
             {
-                return Admit(InlineImage.CreateMissingPayload(width, height, altText, name, presentation),
+                // A part the package does not hold gives LibreOffice an empty
+                // graphic, which its exported page leaves blank: the frame keeps
+                // its place and draws nothing (tdf123163-1.docx, none of whose
+                // fourteen media parts are in the package). A part in a format
+                // this reader does not decode may well be drawn there, so that
+                // one keeps the mark.
+                return Admit(InlineImage.CreateMissingPayload(width, height, altText, name, presentation,
+                        marked: result is not LoadResult.Missing),
                     DocumentResourceDisposition.Embedded, diagnostics);
             }
             return null;
