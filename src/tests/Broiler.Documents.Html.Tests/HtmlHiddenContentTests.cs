@@ -44,10 +44,17 @@ public sealed class HtmlHiddenContentTests
     [InlineData("<table><tr><td>A\0B</td></tr></table>")]
     [InlineData("<pre>A\0B</pre>")]
     [InlineData("<p style='white-space:pre'>A\0B</p>")]
-    [InlineData("<p>A&#0;B</p>")]
     public void A_Nul_Is_Not_Text(string html)
     {
         Assert.Equal("AB", Read(html).PlainText);
+    }
+
+    [Fact]
+    public void A_Nul_Character_Reference_Is_A_Replacement_Character()
+    {
+        // Unlike a literal NUL, which the tree builder drops, "&#0;" is no
+        // character: the tokenizer turns it into U+FFFD, as a browser shows it.
+        Assert.Equal("A�B", Read("<p>A&#0;B</p>").PlainText);
     }
 
     [Fact]
