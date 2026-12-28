@@ -44,11 +44,12 @@ unbounded expansion would be an out-of-memory denial of service:
 |---|---|
 | Each `<table:table>` sheet | A `DocumentTable` in the `RichTextDocument`; `table:name` is `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
 | Explicit column and row styles | Column widths and row heights |
-| Cell styles | Solid RGB fills and data-style references for fixed-decimal numbers, grouping, percentages and prefix currency symbols |
+| Cell styles | Solid RGB fills and data styles, as format codes (below) |
 | `string` cell | `office:string-value` or nested `<text:p>` elements |
 | `float` / `currency` / `percentage` cell | `office:value` |
 | `boolean` cell | `office:boolean-value` |
 | `date` cell | `office:date-value` |
+| `time` cell | `office:time-value`, as a number of days |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | `table:formula` | `TableCell.Formula`, the OpenFormula prefixes (`of:=...` or `:=...`) normalized to standard formula syntax |
 | `table:number-columns-spanned`, `table:number-rows-spanned` | Cell spans; the `<table:covered-table-cell>` elements after them are skipped or spanned accordingly |
@@ -70,14 +71,25 @@ The writer produces an OASIS OpenDocument Spreadsheet package:
   same-sheet references in simple arithmetic and carries typed caches, including
   explicit empty strings.
 
-The number format subset covers codes such as `0.00`, `#,##0.00`, `0.0%` and
-`$#,##0.00`. Supported dates (`yyyy-mm-dd`, `dd.mm.yyyy`, `mm/dd/yyyy`) normalize
-input dates to the model's Excel-compatible serial and use Calc's default date
-base on export. The writer adjusts dates before March 1900. A serial on Excel's
-fictitious leap day retains its numeric value with an omitted-format warning.
-Other date formats, custom literals and conditional sections require
-additional mappings. Unsupported formats report a warning and retain the cell
-value. Solid fills are written as opaque RGB. The reader recognizes directly
+`OdsNumberStyles` turns a data style into a format code and a code into data
+styles; what it reads it can write. It covers fixed, scientific and fraction
+numbers, grouping, optional decimals, thousands scaling, percentages, currency
+symbols with their language (`#,##0.00 [$€-407]`), dates, times and elapsed
+times, textual months and days with their language (`[$-407]dddd, d. mmmm yyyy`),
+literal text, the eight named colors, and `style:map` sections with their
+conditions. A date in automatic order takes its locale's built-in format from
+`OdfLocale`, which the ODT reader shares; one that names no locale keeps the
+order it states, so the code does not depend on the machine.
+
+A code carries no separators, so a number style's language is not kept. Quarters,
+weeks, eras, other calendars, text embedded in a number, `decimal-replacement`
+text, padding (`_`, `*`) and digit placeholders of `?` outside a fraction have no
+mapping. Unsupported formats report a warning and retain the cell value.
+
+Dates normalize to the model's Excel-compatible serial and use Calc's default
+date base on export. The writer adjusts dates before March 1900. A serial on
+Excel's fictitious leap day retains its numeric value with an omitted-format
+warning. Solid fills are written as opaque RGB. The reader recognizes directly
 referenced styles from either package XML part.
 
 Cell styles also carry common horizontal and vertical alignment, font family,

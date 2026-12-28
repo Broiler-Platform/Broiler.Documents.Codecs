@@ -209,7 +209,7 @@ public sealed class OdsCodecTests
     public void Unsupported_Number_Format_Reports_Loss_And_Preserves_Value()
     {
         var row = new SpreadsheetRow(0,
-            [new(new CellAddress(0, 0), CellValue.FromNumber(45000), numberFormat: "dddd, mmmm d")]);
+            [new(new CellAddress(0, 0), CellValue.FromNumber(45000), numberFormat: "* #,##0")]);
         var workbook = new SpreadsheetWorkbook([new SpreadsheetWorksheet("Dates", [row])]);
         using var stream = new MemoryStream();
         var written = _codec.Write(workbook.ToRichTextDocument(), stream);
@@ -1064,7 +1064,7 @@ public sealed class OdsCodecTests
                   <number:year number:style="long"/><number:text>-</number:text>
                   <number:month number:style="long"/><number:text>-</number:text>
                   <number:day number:style="long"/><number:text> </number:text>
-                  <number:hours number:style="long"/>
+                  <number:quarter/>
                 </number:date-style>
                 <style:style style:name="dateBase" style:family="table-cell" style:data-style-name="euDate"/>
                 <style:style style:name="boldDate" style:family="table-cell" style:parent-style-name="dateBase">

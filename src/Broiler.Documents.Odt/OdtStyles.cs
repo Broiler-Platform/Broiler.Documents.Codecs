@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Linq;
 using System.Xml.Linq;
+using Broiler.Documents.OpenDocument;
 using Broiler.Documents.Model;
 using Broiler.Graphics.Color;
 
@@ -487,8 +488,7 @@ internal sealed class OdtStyles : IOdtImageDiagnostics
         {
             XElement? parent = text.Parent;
             bool isText = parent is not null && (
-                parent.Name == OdtNamespaces.Number + "text" ||
-                parent.Name == OdtNamespaces.Number + "currency-symbol" ||
+                OdfDataStyles.IsLiteral(parent) ||
                 parent.AncestorsAndSelf().Any(element => element.Name == OdtNamespaces.Text + "p" || element.Name == OdtNamespaces.Text + "h"));
             if (!isText)
                 text.Remove();

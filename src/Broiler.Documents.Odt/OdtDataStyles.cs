@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Xml.Linq;
+using Broiler.Documents.OpenDocument;
 
 namespace Broiler.Documents.Odt;
 
@@ -56,7 +57,7 @@ internal static class OdtDataStyles
     public static bool TryFormatDate(XElement style, DateTime value, out string text)
     {
         text = string.Empty;
-        if (style.Name != OdtNamespaces.Number + "date-style" || LocaleOf(style) is not OdtLocale locale ||
+        if (style.Name != OdtNamespaces.Number + "date-style" || OdfDataStyles.LocaleOf(style) is not OdfLocale locale ||
             locale.MonthsLong.Length != 12 || locale.DaysLong.Length != 7)
             return false;
 
@@ -65,7 +66,7 @@ internal static class OdtDataStyles
         {
             if (element.Name == OdtNamespaces.Style + "text-properties")
                 continue;
-            if (element.Name.Namespace != OdtNamespaces.Number || !IsDatePart(element.Name.LocalName))
+            if (element.Name.Namespace != OdtNamespaces.Number || !OdfDataStyles.IsDatePart(element.Name.LocalName))
                 return false;
             parts.Add(element);
         }
@@ -73,13 +74,13 @@ internal static class OdtDataStyles
         if (parts.Count == 0)
             return false;
 
-        if (Attribute(style, "automatic-order") == "true")
+        if (OdfDataStyles.Attribute(style, "automatic-order") == "true")
         {
             // An automatically ordered date and time stands for one of the
             // locale's date and time formats, which this does not hold.
             if (parts.Any(part => part.Name.LocalName is "hours" or "minutes" or "seconds" or "am-pm"))
                 return false;
-            if (DefaultDateFormat(parts, Attribute(style, "format-source") == "language") is OdtDateFormat format)
+            if (OdfDataStyles.BuiltInDateFormat(style, parts) is OdfDateFormat format)
                 return locale.DateFormats.TryGetValue(format, out string? code) && TryFormatDateCode(code, value, locale, out text);
         }
 
@@ -87,7 +88,7 @@ internal static class OdtDataStyles
         var builder = new StringBuilder();
         foreach (XElement part in parts)
         {
-            bool isLong = Attribute(part, "style") == "long";
+            bool isLong = OdfDataStyles.Attribute(part, "style") == "long";
             switch (part.Name.LocalName)
             {
                 case "text":
@@ -97,9 +98,9 @@ internal static class OdtDataStyles
                     builder.Append(Digits(value.Day, isLong ? 2 : 1));
                     break;
                 case "month":
-                    if (Attribute(part, "textual") == "true")
+                    if (OdfDataStyles.Attribute(part, "textual") == "true")
                     {
-                        if (Attribute(part, "possessive-form") == "true")
+                        if (OdfDataStyles.Attribute(part, "possessive-form") == "true")
                             return false;
                         builder.Append((isLong ? locale.MonthsLong : locale.MonthsShort)[value.Month - 1]);
                     }
@@ -120,7 +121,7 @@ internal static class OdtDataStyles
                     builder.Append(Digits(value.Minute, isLong ? 2 : 1));
                     break;
                 case "seconds":
-                    if (int.TryParse(Attribute(part, "decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places) && places > 0)
+                    if (int.TryParse(OdfDataStyles.Attribute(part, "decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places) && places > 0)
                         return false;
                     builder.Append(Digits(value.Second, isLong ? 2 : 1));
                     break;
@@ -175,8 +176,17 @@ internal static class OdtDataStyles
         bool mapped = false;
         foreach (XElement map in style.Elements(OdtNamespaces.Style + "map"))
         {
-            if (!TryEvaluateCondition((string?)map.Attribute(OdtNamespaces.Style + "condition"), value, out bool holds))
+            if (!OdfDataStyles.TryReadCondition((string?)map.Attribute(OdtNamespaces.Style + "condition"), out string comparison, out double operand))
                 return false;
+            bool holds = comparison switch
+            {
+                "<=" => value <= operand,
+                ">=" => value >= operand,
+                "<>" => value != operand,
+                "=" => value == operand,
+                "<" => value < operand,
+                _ => value > operand,
+            };
             mapped = true;
             if (!holds)
                 continue;
@@ -198,7 +208,7 @@ internal static class OdtDataStyles
             return TryFormatBoolean(style, value, out text);
         if (kind is not ("number-style" or "currency-style" or "percentage-style"))
             return false;
-        if (LocaleOf(style) is not OdtLocale locale)
+        if (OdfDataStyles.LocaleOf(style) is not OdfLocale locale)
             return false;
         if (kind == "percentage-style")
             value *= 100;
@@ -246,22 +256,22 @@ internal static class OdtDataStyles
     /// dropped down to <c>number:min-decimal-places</c>. A number with no
     /// <c>number:decimal-places</c> is General, which this does not format.
     /// </summary>
-    private static bool TryFormatFixed(XElement number, double value, OdtLocale locale, out string text, out bool negative)
+    private static bool TryFormatFixed(XElement number, double value, OdfLocale locale, out string text, out bool negative)
     {
         text = string.Empty;
         negative = false;
         if (number.HasElements ||
             number.Attribute(OdtNamespaces.Number + "decimal-replacement") is not null ||
-            (Attribute(number, "display-factor") is string factor && factor != "1") ||
-            !int.TryParse(Attribute(number, "decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places) ||
+            (OdfDataStyles.Attribute(number, "display-factor") is string factor && factor != "1") ||
+            !int.TryParse(OdfDataStyles.Attribute(number, "decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places) ||
             places is < 0 or > 15)
             return false;
 
-        int minPlaces = int.TryParse(Attribute(number, "min-decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int min)
+        int minPlaces = int.TryParse(OdfDataStyles.Attribute(number, "min-decimal-places"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int min)
             ? Math.Clamp(min, 0, places) : places;
-        int minInteger = int.TryParse(Attribute(number, "min-integer-digits"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int digits)
+        int minInteger = int.TryParse(OdfDataStyles.Attribute(number, "min-integer-digits"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int digits)
             ? Math.Clamp(digits, 0, 30) : 1;
-        bool grouping = Attribute(number, "grouping") == "true";
+        bool grouping = OdfDataStyles.Attribute(number, "grouping") == "true";
 
         // decimal holds the 15 significant digits a double shows, so 1.005
         // rounds up as it does in the formatter, and not down as its binary
@@ -306,7 +316,7 @@ internal static class OdtDataStyles
     private static bool TryFormatBoolean(XElement style, double value, out string text)
     {
         text = string.Empty;
-        if (LocaleOf(style) is not OdtLocale { True: string yes, False: string no } ||
+        if (OdfDataStyles.LocaleOf(style) is not OdfLocale { True: string yes, False: string no } ||
             style.Elements().Any(element => element.Name != OdtNamespaces.Number + "boolean" && element.Name != OdtNamespaces.Number + "text" &&
                 element.Name != OdtNamespaces.Style + "text-properties"))
             return false;
@@ -317,100 +327,12 @@ internal static class OdtDataStyles
     }
 
     /// <summary>
-    /// A <c>style:condition</c> of the form LibreOffice writes for a section of a
-    /// number format: <c>value()</c>, a comparison and a number.
-    /// </summary>
-    private static bool TryEvaluateCondition(string? condition, double value, out bool holds)
-    {
-        holds = false;
-        if (condition is null)
-            return false;
-        string text = condition.Replace(" ", string.Empty, StringComparison.Ordinal);
-        if (!text.StartsWith("value()", StringComparison.Ordinal))
-            return false;
-        text = text["value()".Length..];
-        string[] operators = ["<=", ">=", "!=", "<>", "=", "<", ">"];
-        string? op = operators.FirstOrDefault(candidate => text.StartsWith(candidate, StringComparison.Ordinal));
-        if (op is null || !double.TryParse(text[op.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out double operand))
-            return false;
-        holds = op switch
-        {
-            "<=" => value <= operand,
-            ">=" => value >= operand,
-            "!=" or "<>" => value != operand,
-            "=" => value == operand,
-            "<" => value < operand,
-            _ => value > operand,
-        };
-        return true;
-    }
-
-    private static bool IsDatePart(string name) =>
-        name is "text" or "day" or "month" or "year" or "day-of-week" or "hours" or "minutes" or "seconds" or "am-pm";
-
-    /// <summary>
-    /// The built-in date format whose elements are the style's, as LibreOffice
-    /// matches them (<c>aDefaultDateFormats</c>): the day of the week, day,
-    /// month and year each absent, short or long, and the month numeric or
-    /// textual. The system rows are tried only for
-    /// <c>number:format-source="language"</c>, the others only without it.
-    /// </summary>
-    private static OdtDateFormat? DefaultDateFormat(List<XElement> parts, bool system)
-    {
-        Element dow = Element.None, day = Element.None, month = Element.None, year = Element.None;
-        foreach (XElement part in parts)
-        {
-            bool isLong = Attribute(part, "style") == "long";
-            switch (part.Name.LocalName)
-            {
-                case "day-of-week": dow = isLong ? Element.Long : Element.Short; break;
-                case "day": day = isLong ? Element.Long : Element.Short; break;
-                case "year": year = isLong ? Element.Long : Element.Short; break;
-                case "month":
-                    month = Attribute(part, "textual") == "true"
-                        ? isLong ? Element.TextLong : Element.TextShort
-                        : isLong ? Element.Long : Element.Short;
-                    break;
-            }
-        }
-
-        foreach ((OdtDateFormat format, Element d, Element dd, Element m, Element y, bool fromSystem) in DefaultDateRows)
-        {
-            if (fromSystem == system && Matches(dow, d) && Matches(day, dd) && Matches(month, m) && Matches(year, y))
-                return format;
-        }
-
-        return null;
-
-        static bool Matches(Element stated, Element required) =>
-            stated == required || (required == Element.Any && stated != Element.None);
-    }
-
-    private enum Element { None, Any, Short, Long, TextShort, TextLong }
-
-    private static readonly (OdtDateFormat Format, Element DayOfWeek, Element Day, Element Month, Element Year, bool System)[] DefaultDateRows =
-    [
-        (OdtDateFormat.SystemShort, Element.None, Element.Any, Element.Any, Element.Any, true),
-        (OdtDateFormat.SystemLong, Element.Any, Element.Any, Element.Any, Element.Any, true),
-        (OdtDateFormat.MMYY, Element.None, Element.None, Element.Long, Element.Short, false),
-        (OdtDateFormat.DDMMM, Element.None, Element.Long, Element.TextShort, Element.None, false),
-        (OdtDateFormat.DDMMYY, Element.None, Element.Long, Element.Long, Element.Short, false),
-        (OdtDateFormat.DDMMYYYY, Element.None, Element.Long, Element.Long, Element.Long, false),
-        (OdtDateFormat.DMMMYY, Element.None, Element.Short, Element.TextShort, Element.Short, false),
-        (OdtDateFormat.DMMMYYYY, Element.None, Element.Short, Element.TextShort, Element.Long, false),
-        (OdtDateFormat.DMMMMYYYY, Element.None, Element.Short, Element.TextLong, Element.Long, false),
-        (OdtDateFormat.NNDMMMYY, Element.Short, Element.Short, Element.TextShort, Element.Short, false),
-        (OdtDateFormat.NNDMMMMYYYY, Element.Short, Element.Short, Element.TextLong, Element.Long, false),
-        (OdtDateFormat.NNNNDMMMMYYYY, Element.Long, Element.Short, Element.TextLong, Element.Long, false),
-    ];
-
-    /// <summary>
     /// Formats a date through a format code of the formatter's date keywords:
     /// <c>D</c>, <c>DD</c>, <c>M</c>, <c>MM</c>, <c>MMM</c>, <c>MMMM</c>,
     /// <c>YY</c>, <c>YYYY</c>, <c>NN</c> and <c>NNNN</c>. Anything else is
     /// copied.
     /// </summary>
-    internal static bool TryFormatDateCode(string code, DateTime value, OdtLocale locale, out string text)
+    internal static bool TryFormatDateCode(string code, DateTime value, OdfLocale locale, out string text)
     {
         var builder = new StringBuilder();
         int i = 0;
@@ -454,168 +376,4 @@ internal static class OdtDataStyles
     private static string Digits(int value, int width) =>
         value.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0');
 
-    private static string? Attribute(XElement element, string name) =>
-        (string?)element.Attribute(OdtNamespaces.Number + name);
-
-    /// <summary>
-    /// The locale a style formats in: its own <c>number:language</c> and
-    /// <c>number:country</c>, or the system's when it states no language. Null
-    /// when this table does not hold it.
-    /// </summary>
-    internal static OdtLocale? LocaleOf(XElement style)
-    {
-        string? language = Attribute(style, "language");
-        string? country = Attribute(style, "country");
-        if (string.IsNullOrEmpty(language) || language == "none")
-            return OdtLocale.SystemLocale;
-        return OdtLocale.Find(language, country);
-    }
-}
-
-/// <summary>The built-in date formats an automatically ordered date style stands for.</summary>
-internal enum OdtDateFormat
-{
-    SystemShort,
-    SystemLong,
-    MMYY,
-    DDMMM,
-    DDMMYY,
-    DDMMYYYY,
-    DMMMYY,
-    DMMMYYYY,
-    DMMMMYYYY,
-    NNDMMMYY,
-    NNDMMMMYYYY,
-    NNNNDMMMMYYYY,
-}
-
-/// <summary>
-/// The parts of LibreOffice 24.2's locale data (i18npool) that data styles
-/// format with: separators, month and day names and the built-in date formats.
-/// Each entry was read back from soffice, one format at a time.
-/// </summary>
-internal sealed record OdtLocale(
-    string Name,
-    string Decimal,
-    string Group,
-    string[] MonthsShort,
-    string[] MonthsLong,
-    string[] DaysShort,
-    string[] DaysLong,
-    IReadOnlyDictionary<OdtDateFormat, string> DateFormats,
-    string? Am = null,
-    string? Pm = null,
-    string? True = null,
-    string? False = null)
-{
-    private static readonly string[] EnglishMonthsShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    private static readonly string[] EnglishMonthsLong = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    private static readonly string[] EnglishDaysShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    private static readonly string[] EnglishDaysLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    private static readonly string[] GermanMonthsShort = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
-    private static readonly string[] GermanMonthsLong = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
-    private static readonly string[] GermanDaysShort = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
-    private static readonly string[] GermanDaysLong = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
-    private static readonly string[] FrenchMonthsShort = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-    private static readonly string[] FrenchMonthsLong = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
-    private static readonly string[] FrenchDaysShort = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
-    private static readonly string[] FrenchDaysLong = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-
-    private static Dictionary<OdtDateFormat, string> Formats(
-        string mmyy, string ddmmm, string ddmmyy, string ddmmyyyy, string dmmmyy, string dmmmyyyy, string dmmmmyyyy,
-        string nndmmmyy, string nndmmmmyyyy, string nnnndmmmmyyyy, string systemShort, string systemLong) => new()
-        {
-            [OdtDateFormat.MMYY] = mmyy,
-            [OdtDateFormat.DDMMM] = ddmmm,
-            [OdtDateFormat.DDMMYY] = ddmmyy,
-            [OdtDateFormat.DDMMYYYY] = ddmmyyyy,
-            [OdtDateFormat.DMMMYY] = dmmmyy,
-            [OdtDateFormat.DMMMYYYY] = dmmmyyyy,
-            [OdtDateFormat.DMMMMYYYY] = dmmmmyyyy,
-            [OdtDateFormat.NNDMMMYY] = nndmmmyy,
-            [OdtDateFormat.NNDMMMMYYYY] = nndmmmmyyyy,
-            [OdtDateFormat.NNNNDMMMMYYYY] = nnnndmmmmyyyy,
-            [OdtDateFormat.SystemShort] = systemShort,
-            [OdtDateFormat.SystemLong] = systemLong,
-        };
-
-    private static readonly OdtLocale EnglishUs = new("en-US", ".", ",",
-        EnglishMonthsShort, EnglishMonthsLong, EnglishDaysShort, EnglishDaysLong,
-        Formats("MM/YY", "MMM DD", "MM/DD/YY", "MM/DD/YYYY", "MMM D, YY", "MMM D, YYYY", "MMMM D, YYYY",
-            "NN, MMM D, YY", "NN, MMMM D, YYYY", "NNNN, MMMM D, YYYY", "M/D/YY", "NNNN, MMMM D, YYYY"),
-        "AM", "PM", "TRUE", "FALSE");
-
-    private static readonly OdtLocale EnglishGb = new("en-GB", ".", ",",
-        EnglishMonthsShort, EnglishMonthsLong, EnglishDaysShort, EnglishDaysLong,
-        Formats("MM/YY", "DD/MMM", "DD/MM/YY", "DD/MM/YYYY", "D MMM YY", "D MMM YYYY", "D MMMM YYYY",
-            "NN D MMM YY", "NN D MMMM YYYY", "NNNN D MMMM YYYY", "DD/MM/YY", "NNNN D MMMM YYYY"),
-        "AM", "PM", "TRUE", "FALSE");
-
-    private static readonly Dictionary<OdtDateFormat, string> GermanFormats =
-        Formats("MM.YY", "DD.MMM", "DD.MM.YY", "DD.MM.YYYY", "D. MMM YY", "D. MMM YYYY", "D. MMMM YYYY",
-            "NN, D. MMM YY", "NN, D. MMMM YYYY", "NNNN, D. MMMM YYYY", "DD.MM.YY", "NNNN, D. MMMM YYYY");
-
-    private static readonly OdtLocale GermanDe = new("de-DE", ",", ".",
-        GermanMonthsShort, GermanMonthsLong, GermanDaysShort, GermanDaysLong, GermanFormats);
-
-    private static readonly OdtLocale GermanAt = new("de-AT", ",", ".",
-        ["Jän", .. GermanMonthsShort[1..]], ["Jänner", .. GermanMonthsLong[1..]], GermanDaysShort, GermanDaysLong,
-        new Dictionary<OdtDateFormat, string>(GermanFormats)
-        {
-            [OdtDateFormat.SystemShort] = "DD.MM.YYYY",
-            [OdtDateFormat.SystemLong] = "NNNN, DD. MMMM YYYY",
-        });
-
-    private static readonly Dictionary<OdtDateFormat, string> FrenchFormats =
-        Formats("MM/YY", "DD/MMM", "DD/MM/YY", "DD/MM/YYYY", "D MMM YY", "D MMM YYYY", "D MMMM YYYY",
-            "NN D MMM YY", "NN D MMMM YYYY", "NNNN D MMMM YYYY", "DD/MM/YYYY", "NNNN D MMMM YYYY");
-
-    private static readonly OdtLocale FrenchFr = new("fr-FR", ",", " ",
-        FrenchMonthsShort, FrenchMonthsLong, FrenchDaysShort, FrenchDaysLong, FrenchFormats);
-
-    private static readonly OdtLocale FrenchLu = FrenchFr with { Name = "fr-LU" };
-
-    /// <summary>
-    /// Hungarian numbers. Its names and date formats were not read back, so a
-    /// date style in it keeps the text the producer cached.
-    /// </summary>
-    private static readonly OdtLocale HungarianHu = new("hu-HU", ",", " ", [], [], [], [], new Dictionary<OdtDateFormat, string>());
-
-    private static readonly Dictionary<string, OdtLocale> Locales = new[]
-    {
-        EnglishUs, EnglishGb, GermanDe, GermanAt, FrenchFr, FrenchLu, HungarianHu,
-    }.ToDictionary(locale => locale.Name, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>The country a language means when a style states none.</summary>
-    private static readonly Dictionary<string, string> DefaultCountry = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["en"] = "US",
-        ["de"] = "DE",
-        ["fr"] = "FR",
-        ["hu"] = "HU",
-    };
-
-    /// <summary>The locale for a language and country, or null when the table does not hold it.</summary>
-    public static OdtLocale? Find(string language, string? country)
-    {
-        if (string.IsNullOrEmpty(country) && !DefaultCountry.TryGetValue(language, out country))
-            return null;
-        return Locales.GetValueOrDefault(language + "-" + country);
-    }
-
-    /// <summary>
-    /// The system locale a style without a language formats in: the
-    /// application's culture, or en-US where that is the invariant culture.
-    /// </summary>
-    public static OdtLocale? SystemLocale
-    {
-        get
-        {
-            CultureInfo culture = CultureInfo.CurrentCulture;
-            if (string.IsNullOrEmpty(culture.Name))
-                return EnglishUs;
-            string[] parts = culture.Name.Split('-');
-            return parts.Length >= 2 ? Find(parts[0], parts[^1]) : Find(parts[0], null);
-        }
-    }
 }
