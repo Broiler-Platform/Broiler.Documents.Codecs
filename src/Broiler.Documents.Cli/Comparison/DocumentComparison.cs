@@ -183,6 +183,10 @@ public sealed class DocumentComparison
 {
     private readonly List<DocumentDifference> _differences = [];
 
+    // What text that states no font or size has, in either document.
+    private DocumentStyleDefaults _leftDefaults = DocumentStyleDefaults.Default;
+    private DocumentStyleDefaults _rightDefaults = DocumentStyleDefaults.Default;
+
     private DocumentComparison(ComparisonOptions options) => Options = options;
 
     public ComparisonOptions Options { get; }
@@ -222,6 +226,8 @@ public sealed class DocumentComparison
         {
             LeftStatistics = DocumentReport.Measure(left),
             RightStatistics = DocumentReport.Measure(right),
+            _leftDefaults = left.StyleDefaults,
+            _rightDefaults = right.StyleDefaults,
         };
 
         string leftText = comparison.Normalize(comparison.TextOf(left));
@@ -887,7 +893,7 @@ public sealed class DocumentComparison
             yield return "alignment " + left.Alignment + " vs " + right.Alignment;
         if (left.ListKind != right.ListKind)
             yield return "list " + left.ListKind + " vs " + right.ListKind;
-        if (!rounding.DerivedLevels)
+        if (!rounding.EffectiveValues)
         {
             if (left.IndentLevel != right.IndentLevel)
                 yield return "indent level " + left.IndentLevel + " vs " + right.IndentLevel;
@@ -958,7 +964,7 @@ public sealed class DocumentComparison
     /// difference for a document that merely split its runs differently while
     /// resolving to identical formatting at every character.
     /// </summary>
-    private static string? FirstInlineDifference(RichTextParagraph left, RichTextParagraph right, ComparisonOptions options)
+    private string? FirstInlineDifference(RichTextParagraph left, RichTextParagraph right, ComparisonOptions options)
     {
         int leftRun = 0;
         int rightRun = 0;
@@ -1057,7 +1063,7 @@ public sealed class DocumentComparison
             ? "none"
             : Quote(value.StyleName) + (value.FromBottom ? " (from bottom)" : string.Empty);
 
-    private static string? DescribeInlineDifference(InlineStyle left, InlineStyle right, ComparisonOptions options)
+    private string? DescribeInlineDifference(InlineStyle left, InlineStyle right, ComparisonOptions options)
     {
         if (left.Bold != right.Bold)
             return "bold " + left.Bold + " vs " + right.Bold;
@@ -1073,10 +1079,8 @@ public sealed class DocumentComparison
             return "capitalization " + left.Capitalization + " vs " + right.Capitalization;
         if (!SameShift(left, right, options.Rounding.FontSize))
             return "baseline shift " + DescribeShift(left.Shift) + " vs " + DescribeShift(right.Shift);
-        if (!string.Equals(left.FontFamily, right.FontFamily, StringComparison.Ordinal))
-            return "font family " + Quote(left.FontFamily) + " vs " + Quote(right.FontFamily);
-        if (!NullableNear(left.FontSize, right.FontSize, options.Rounding.FontSize))
-            return "font size " + OptionalNumber(left.FontSize) + " vs " + OptionalNumber(right.FontSize);
+        if (DescribeFontDifference(left, right, options.Rounding) is string font)
+            return font;
         if (left.Foreground != right.Foreground)
             return "foreground " + ColorText.Format(left.Foreground) + " vs " + ColorText.Format(right.Foreground);
         if (left.Background != right.Background)
@@ -1097,7 +1101,30 @@ public sealed class DocumentComparison
         return DescribeImageDifference(left.Image, right.Image, options);
     }
 
-    private static string? DescribeNoteDifference(DocumentNote? left, DocumentNote? right, ComparisonOptions options)
+    /// <summary>
+    /// The font and size of two runs: as each states them, or for
+    /// <see cref="UnitRounding.EffectiveValues"/> the document's where it states none.
+    /// A picture stands on the line as a character and then has neither to compare.
+    /// </summary>
+    private string? DescribeFontDifference(InlineStyle left, InlineStyle right, UnitRounding rounding)
+    {
+        if (rounding.EffectiveValues)
+        {
+            if (left.Image is not null)
+                return null;
+
+            left = left with { FontFamily = _leftDefaults.FontFamilyOf(left), FontSize = _leftDefaults.FontSizeOf(left) };
+            right = right with { FontFamily = _rightDefaults.FontFamilyOf(right), FontSize = _rightDefaults.FontSizeOf(right) };
+        }
+
+        if (!string.Equals(left.FontFamily, right.FontFamily, StringComparison.Ordinal))
+            return "font family " + Quote(left.FontFamily) + " vs " + Quote(right.FontFamily);
+        return NullableNear(left.FontSize, right.FontSize, rounding.FontSize)
+            ? null
+            : "font size " + OptionalNumber(left.FontSize) + " vs " + OptionalNumber(right.FontSize);
+    }
+
+    private string? DescribeNoteDifference(DocumentNote? left, DocumentNote? right, ComparisonOptions options)
     {
         if (ReferenceEquals(left, right))
             return null;
@@ -1110,10 +1137,10 @@ public sealed class DocumentComparison
         if (!string.Equals(left.CustomMark, right.CustomMark, StringComparison.Ordinal))
             return "note custom mark " + Quote(left.CustomMark) + " vs " + Quote(right.CustomMark);
 
-        RichTextDocument leftDoc = RichTextDocument.FromParagraphs(left.Paragraphs);
+        RichTextDocument leftDoc = RichTextDocument.FromParagraphs(left.Paragraphs).WithStyleDefaults(_leftDefaults);
         if (left.Tables.Count > 0)
             leftDoc = leftDoc.WithTables(left.Tables);
-        RichTextDocument rightDoc = RichTextDocument.FromParagraphs(right.Paragraphs);
+        RichTextDocument rightDoc = RichTextDocument.FromParagraphs(right.Paragraphs).WithStyleDefaults(_rightDefaults);
         if (right.Tables.Count > 0)
             rightDoc = rightDoc.WithTables(right.Tables);
 

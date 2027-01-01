@@ -39,18 +39,22 @@ public sealed record UnitRounding(
     private const double HalfPixel = 0.75 / 2;
 
     /// <summary>A comparison that allows no rounding.</summary>
-    public static UnitRounding None { get; } = new(0, 0, 0, 0, 0) { DerivedLevels = false };
+    public static UnitRounding None { get; } = new(0, 0, 0, 0, 0) { EffectiveValues = false };
 
     /// <summary>A format that states measurements as decimals.</summary>
     public static UnitRounding Decimals { get; } = new(0, 0, 0, 0, 0);
 
     /// <summary>
-    /// Compare an indent in points and a list item by its nesting, not by the level of
-    /// the indent. No format states that level, so every reader works it out from what
-    /// its own does state: DOCX counts 18-point steps to the label, RTF to the text,
-    /// and ODT the lists an item is in.
+    /// Compare what a document comes to where formats state it in different ways.
     /// </summary>
-    public bool DerivedLevels { get; init; } = true;
+    /// <remarks>
+    /// An indent is compared in points and a list item by its nesting, not by the level
+    /// of the indent. No format states that level, so every reader works it out from
+    /// what its own does state: DOCX counts 18-point steps to the label, RTF to the
+    /// text, and ODT the lists an item is in. And text that states no font or size has
+    /// the document's: RTF falls back to 12 points, so its writer states any other.
+    /// </remarks>
+    public bool EffectiveValues { get; init; } = true;
 
     /// <summary>What the named codec rounds to, <see cref="Decimals"/> when it does not round.</summary>
     public static UnitRounding For(string formatName)
@@ -85,7 +89,7 @@ public sealed record UnitRounding(
             Math.Max(left.ColumnWidth, right.ColumnWidth),
             left.RevisionTime > right.RevisionTime ? left.RevisionTime : right.RevisionTime)
         {
-            DerivedLevels = left.DerivedLevels || right.DerivedLevels,
+            EffectiveValues = left.EffectiveValues || right.EffectiveValues,
         };
     }
 }

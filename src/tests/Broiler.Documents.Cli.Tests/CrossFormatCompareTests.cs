@@ -107,15 +107,52 @@ public sealed class CrossFormatCompareTests : IDisposable
     }
 
     [Fact]
+    public void Text_That_States_No_Font_Or_Size_Has_Its_Documents()
+    {
+        static RichTextDocument Document(string? family, float? size, string? defaultFamily, float defaultSize, bool inNote = false)
+        {
+            var text = RichTextParagraph.Create("text", InlineStyle.Default with { FontFamily = family, FontSize = size });
+            return RichTextDocument.FromParagraphs([inNote
+                    ? RichTextParagraph.Create("\uFFFC", InlineStyle.Default with { FontFamily = "Arial", FontSize = 9, Note = new DocumentNote(NoteKind.Footnote, [text]) })
+                    : text])
+                .WithStyleDefaults(DocumentStyleDefaults.Default with { FontFamily = defaultFamily, FontSizePoints = defaultSize });
+        }
+
+        static string? Difference(RichTextDocument left, RichTextDocument right, ComparisonOptions options) =>
+            DocumentComparison.Compare(left, right, options).Differences.SingleOrDefault()?.Detail;
+
+        foreach (bool inNote in (bool[])[false, true])
+        {
+            RichTextDocument unstated = Document(null, null, "Arial", 11, inNote);
+
+            // An RTF falls back to 12 points, so its writer states any other size.
+            RichTextDocument stated = Document("Arial", 11, null, 12, inNote);
+            Assert.Null(Difference(unstated, stated, RoundedTo("RTF")));
+            Assert.NotNull(Difference(unstated, stated, new ComparisonOptions()));
+
+            // Nothing is stated on either side, and the text looks different.
+            Assert.EndsWith("font size 11 vs 10" + (inNote ? ")" : ""), Difference(unstated, Document(null, null, "Arial", 10, inNote), RoundedTo("DOCX")));
+            Assert.EndsWith("font family \"Arial\" vs \"Calibri\"" + (inNote ? ")" : ""), Difference(unstated, Document(null, null, "Calibri", 11, inNote), RoundedTo("DOCX")));
+            Assert.Null(Difference(unstated, Document(null, null, "Calibri", 10, inNote), new ComparisonOptions()));
+        }
+
+        // A picture is a character of the line without being text.
+        static RichTextDocument Picture(float size) => RichTextDocument.FromParagraphs([RichTextParagraph.Create("\uFFFC",
+                InlineStyle.Default with { Image = new InlineImage(new byte[] { 1, 2, 3 }, "image/png", 12, 12) })])
+            .WithStyleDefaults(DocumentStyleDefaults.Default with { FontSizePoints = size });
+        Assert.Null(Difference(Picture(11), Picture(10), RoundedTo("DOCX")));
+    }
+
+    [Fact]
     public void A_List_Keeps_Its_Place_Through_A_Format_That_Derives_Another_Level()
     {
         string source = _cli.Path("list.fodt");
         File.WriteAllText(source, Fodt(
-            "<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\" style:num-suffix=\".\">" +
+            Style() + "<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\" style:num-suffix=\".\">" +
             "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment " +
             "text:label-followed-by=\"listtab\" fo:margin-left=\"72pt\" fo:text-indent=\"-18pt\"/></style:list-level-properties>" +
             "</text:list-level-style-number></text:list-style>",
-            "<text:list text:style-name=\"L\"><text:list-item><text:p>item</text:p></text:list-item></text:list>"));
+            "<text:list text:style-name=\"L\"><text:list-item><text:p text:style-name=\"P\">item</text:p></text:list-item></text:list>"));
 
         JsonArray differences = CliHarness.RunExpecting(ExitCode.Different, "roundtrip", source, "--via", "docx", "--json")
             .Json()["results"]![0]!["comparison"]!["differences"]!.AsArray();
@@ -162,7 +199,7 @@ public sealed class CrossFormatCompareTests : IDisposable
         // 0.353 cm is 10.006 points, which a DOCX states as 10 and an ODT in full.
         string source = _cli.Path("spaced.fodt");
         File.WriteAllText(source, Fodt(
-            "<style:style style:name=\"P\" style:family=\"paragraph\"><style:paragraph-properties fo:margin-bottom=\"0.353cm\"/></style:style>",
+            Style("<style:paragraph-properties fo:margin-bottom=\"0.353cm\"/>"),
             "<text:p text:style-name=\"P\">text</text:p>"));
 
         JsonObject exact = CliHarness.RunExpecting(
@@ -185,9 +222,9 @@ public sealed class CrossFormatCompareTests : IDisposable
         // DOCX's 11800 twips are exactly that many.
         string source = _cli.Path("page.fodt");
         File.WriteAllText(source, Fodt(
-            "<style:page-layout style:name=\"L\"><style:page-layout-properties fo:page-width=\"20.814cm\" fo:page-height=\"10cm\" " +
+            Style() + "<style:page-layout style:name=\"L\"><style:page-layout-properties fo:page-width=\"20.814cm\" fo:page-height=\"10cm\" " +
             "fo:margin-top=\"2cm\" fo:margin-bottom=\"2cm\" fo:margin-left=\"2cm\" fo:margin-right=\"2cm\"/></style:page-layout>",
-            "<text:p>text</text:p>",
+            "<text:p text:style-name=\"P\">text</text:p>",
             "<office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"L\"/></office:master-styles>"));
         string[] roundtrip = ["roundtrip", source, "--via", "docx", "--render", "--dpi", "144", "--max-different-ratio", "0.2", "--json"];
 
@@ -476,6 +513,11 @@ public sealed class CrossFormatCompareTests : IDisposable
         JsonNode difference = Assert.Single(json["document"]!["differences"]!.AsArray())!;
         Assert.Contains("image present only on the left", difference["detail"]!.GetValue<string>());
     }
+
+    /// <summary>The paragraph style P. It names a font, because no writer carries a document's default over yet.</summary>
+    private static string Style(string paragraphProperties = "") =>
+        "<style:style style:name=\"P\" style:family=\"paragraph\">" + paragraphProperties +
+        "<style:text-properties fo:font-family=\"Arial\" fo:font-size=\"12pt\"/></style:style>";
 
     private static string Fodt(string styles, string body, string masters = "") =>
         "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" " +
