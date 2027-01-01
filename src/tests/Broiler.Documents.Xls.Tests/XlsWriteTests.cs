@@ -87,6 +87,20 @@ public sealed class XlsWriteTests
     }
 
     [Fact]
+    public void Writes_The_Error_The_Model_Has_No_Name_For()
+    {
+        // #NULL!, which every other reader takes as an error without a name.
+        var sheet = new SpreadsheetWorksheet("Errors", [new SpreadsheetRow(0, [Cell(0, 0, CellValue.FromError(FormulaError.None))])]);
+        using var output = new MemoryStream();
+        var codec = new XlsDocumentCodec();
+        Assert.Equal(DocumentResultStatus.Success, codec.Write(new SpreadsheetWorkbook([sheet]).ToRichTextDocument(), output).Status);
+        output.Position = 0;
+        var read = codec.Read(output);
+        Assert.Equal(CellValue.FromText("#NULL!"), read.Workbook!["Errors"]!["A1"]!.Value);
+        Assert.Contains(read.Diagnostics, d => d.Code == "xls.cell.error-unsupported");
+    }
+
+    [Fact]
     public void Rejects_Uncached_Formulas_Out_Of_Grid_Cells_And_Duplicate_Names_Before_Output()
     {
         Check("xls.write.formula-cache", new SpreadsheetWorksheet("NoCache",

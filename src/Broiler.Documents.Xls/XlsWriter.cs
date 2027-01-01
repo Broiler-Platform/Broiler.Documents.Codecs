@@ -309,6 +309,8 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
     {
         FormulaError.Div0 => 7, FormulaError.Value => 15, FormulaError.Ref => 23, FormulaError.Name => 29,
         FormulaError.Num => 36, FormulaError.NA => 42,
+        // #NULL!, for which the model has no name.
+        FormulaError.None => 0,
         _ => throw new LegacyWriteException("xls.write.error", "A cell error is outside the BIFF8 error subset."),
     };
 

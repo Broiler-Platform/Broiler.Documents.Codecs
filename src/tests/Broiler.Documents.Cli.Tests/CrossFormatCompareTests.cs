@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Broiler.Documents.Cli.Comparison;
 using Broiler.Documents.Model;
+using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Cli.Tests;
@@ -291,6 +292,62 @@ public sealed class CrossFormatCompareTests : IDisposable
         Assert.Equal(1181, page["left"]!["width"]!.GetValue<int>());
         Assert.Equal(1180, page["right"]!["width"]!.GetValue<int>());
         CliHarness.RunExpecting(ExitCode.Ok, [.. roundtrip, "--allow-rounding"]);
+    }
+
+    [Fact]
+    public void An_Error_Is_The_Same_Under_The_Name_Each_Format_Has_For_It()
+    {
+        // ODS shows LibreOffice's own code for SQRT(-1), for which an XLSX has #VALUE!.
+        string source = _cli.Path("errors.fods");
+        const string error = "office:value-type=\"string\" office:string-value=\"\" calcext:value-type=\"error\"";
+        File.WriteAllText(source, Fodt(
+            "<style:style style:name=\"w\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"2cm\"/></style:style>",
+            "<table:table table:name=\"Errors\"><table:table-column table:style-name=\"w\" table:number-columns-repeated=\"3\"/><table:table-row>" +
+            "<table:table-cell office:value-type=\"string\"><text:p>root</text:p></table:table-cell>" +
+            "<table:table-cell table:formula=\"of:=SQRT(-1)\" " + error + "><text:p>Err:502</text:p></table:table-cell>" +
+            "<table:table-cell table:formula=\"of:=#N/A\" " + error + "><text:p>#NV</text:p></table:table-cell>" +
+            "</table:table-row></table:table>")
+            .Replace("office:text>", "office:spreadsheet>", StringComparison.Ordinal)
+            .Replace("opendocument.text\"", "opendocument.spreadsheet\" " +
+                "xmlns:calcext=\"urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0\"", StringComparison.Ordinal));
+        string[] roundtrip = ["roundtrip", source, "--via", "xlsx", "--via", "ods", "--json"];
+
+        foreach (string[] options in new string[][] { ["--allow-rounding"], ["--allow-rounding", "--ignore-empty"] })
+        {
+            JsonObject report = CliHarness.RunExpecting(ExitCode.Ok, [.. roundtrip, .. options]).Json();
+            Assert.All(report["results"]!.AsArray(), result => Assert.True(result!["comparison"]!["plainTextEqual"]!.GetValue<bool>()));
+        }
+
+        JsonNode exact = CliHarness.RunExpecting(ExitCode.Different, roundtrip).Json()["results"]![0]!["comparison"]!;
+        Assert.Equal(["text differs: \"Err:502\" vs \"#VALUE!\"", "text differs: \"#NV\" vs \"#N/A\""],
+            exact["differences"]!.AsArray().Select(difference => difference!["detail"]!.GetValue<string>()).Where(detail => detail.StartsWith("text", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Another_Error_Or_None_Is_A_Difference()
+    {
+        static RichTextDocument Cell(CellValue value, string text, string? formula = "=A2") => RichTextDocument.FromPlainText(text).WithTables(
+            [new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0, formula: formula, value: value)])])]);
+        static bool Equal(RichTextDocument left, RichTextDocument right, ComparisonOptions? options = null)
+        {
+            DocumentComparison comparison = DocumentComparison.Compare(left, right, options ?? RoundedTo("XLSX"));
+            Assert.True(!comparison.Equal || comparison.TextEqual);
+            return comparison.Equal;
+        }
+
+        RichTextDocument error = Cell(CellValue.FromError(FormulaError.Value), "Err:502");
+        Assert.True(Equal(error, Cell(CellValue.FromError(FormulaError.Value), "#VALUE!")));
+        Assert.False(Equal(error, Cell(CellValue.FromError(FormulaError.Value), "#VALUE!"), new ComparisonOptions()));
+        Assert.False(Equal(error, Cell(CellValue.FromError(FormulaError.NA), "#N/A")));
+        Assert.False(Equal(error, Cell(CellValue.FromText("#VALUE!"), "#VALUE!")));
+        Assert.False(Equal(error, Cell(CellValue.Empty, "")));
+
+        // An error that was entered is a formula in an ODS, which only names it.
+        RichTextDocument entered = Cell(CellValue.FromError(FormulaError.NA), "#N/A", null);
+        Assert.True(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A")));
+        Assert.True(Equal(Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A"), entered));
+        Assert.False(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=NA()")));
+        Assert.False(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A"), new ComparisonOptions()));
     }
 
     [Fact]

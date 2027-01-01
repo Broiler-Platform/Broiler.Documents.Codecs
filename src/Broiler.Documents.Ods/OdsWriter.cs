@@ -427,6 +427,11 @@ internal static class OdsWriter
                         string f = XmlText(cell.Formula.TrimStart('='), diagnostics, diagnosticOnce);
                         cellElem.Add(new XAttribute(OdsNamespaces.Table + "formula", "of:=" + OdsFormula.ToOpenFormula(f)));
                     }
+                    else if (cell.Value.IsError)
+                    {
+                        // Only a formula comes to an error in ODF. Without one, LibreOffice takes the error for a text.
+                        cellElem.Add(new XAttribute(OdsNamespaces.Table + "formula", "of:=" + SpreadsheetErrors.NameOf(cell.Value.Error)));
+                    }
 
                     if (cell.Value.IsNumber)
                     {
@@ -445,7 +450,7 @@ internal static class OdsWriter
                     {
                         cellElem.Add(new XAttribute(OdsNamespaces.Office + "value-type", "string"));
                         cellElem.Add(new XAttribute(OdsNamespaces.Calcext + "value-type", "error"));
-                        cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value", cell.Value.Error.ToErrorString()));
+                        cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value", SpreadsheetErrors.NameOf(cell.Value.Error)));
                     }
                     else if (cell.Value.IsText || string.IsNullOrEmpty(cell.Formula))
                     {
