@@ -40,6 +40,7 @@ internal sealed class RtfStyle
     public BColor? ParagraphBackground { get; set; }
     public bool? PageBreakBefore { get; set; }
     public bool? KeepWithNext { get; set; }
+    public bool? WidowControl { get; set; }
     public bool? AutoSpaceBefore { get; set; }
     public bool? AutoSpaceAfter { get; set; }
     public List<ParagraphTabStop>? TabStops { get; set; }
@@ -341,6 +342,7 @@ internal sealed class RtfStyleSheet
             style.ParagraphBackground ??= parent.ParagraphBackground;
             style.PageBreakBefore ??= parent.PageBreakBefore;
             style.KeepWithNext ??= parent.KeepWithNext;
+            style.WidowControl ??= parent.WidowControl;
             style.AutoSpaceBefore ??= parent.AutoSpaceBefore;
             style.AutoSpaceAfter ??= parent.AutoSpaceAfter;
             style.TabStops ??= parent.TabStops;
@@ -378,6 +380,8 @@ internal sealed class RtfStyleSheet
             para = para with { PageBreakBefore = style.PageBreakBefore.Value };
         if (style.KeepWithNext == true)
             para = para with { KeepWithNext = true };
+        if (style.WidowControl is bool keepsTwoLines)
+            para = para with { OrphanLines = keepsTwoLines ? 2 : 0, WidowLines = keepsTwoLines ? 2 : 0 };
         if (style.TabStops is { Count: > 0 })
             para = para with { TabStops = new ParagraphTabStops(style.TabStops) };
 

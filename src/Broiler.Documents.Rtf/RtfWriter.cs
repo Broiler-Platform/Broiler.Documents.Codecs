@@ -80,6 +80,10 @@ public static class RtfWriter
         if (document.StyleDefaults.CollapsesParagraphSpacing)
             sb.Append("\\htmautsp");
 
+        // Two lines of every paragraph that says nothing of its own are kept together.
+        if (document.StyleDefaults.WidowOrphanLines >= 2)
+            sb.Append("\\widowctrl");
+
         WritePageGeometry(sb, document.PageGeometry);
         WritePageBackground(sb, document.PageBackground);
         // A reader draws the line above the footnotes only where the document
@@ -872,6 +876,14 @@ public static class RtfWriter
             sb.Append("\\keepn");
         if (style.KeepTogether)
             sb.Append("\\keep");
+        if (style.OrphanLines is not null || style.WidowLines is not null)
+        {
+            sb.Append(style.OrphanLines is > 0 || style.WidowLines is > 0 ? "\\widctlpar" : "\\nowidctlpar");
+            if (style.OrphanLines is not (null or 0 or 2) || style.WidowLines is not (null or 0 or 2) ||
+                (style.OrphanLines ?? style.WidowLines) != (style.WidowLines ?? style.OrphanLines))
+                AddOnce(diagnostics, reported, "rtf.paragraph.pagination",
+                    "RTF widow control keeps two lines on both sides; other widow and orphan counts were reduced to on or off.");
+        }
         WriteTabStops(sb, style.TabStops);
 
         if (style.SpacingBefore != 0f)

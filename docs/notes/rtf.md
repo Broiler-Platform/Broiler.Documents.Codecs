@@ -10,7 +10,8 @@ The categories below are exercised by `RtfConformanceTests`, `RtfLimitTests`,
 `RtfRunningContentTests`, `RtfPageGeometryTests`, `RtfShapeTests`,
 `RtfRoundTripTests`, `RtfLineSpacingTests`, `RtfSpaceRunTests`,
 `RtfDefaultFontTests`, `RtfFontNameTests`, `RtfExactLeftIndentTests`,
-`RtfUnicodeFallbackTests`, `RtfPlainCodePageTests` and `RtfTableTests`, plus
+`RtfUnicodeFallbackTests`, `RtfPlainCodePageTests`, `RtfTableTests` and
+`RtfParagraphPaginationTests`, plus
 `RtfResourceTableTests` (resource collection across body, running content and
 shape text), `RtfDefaultSizeTests` (inherited font sizes on export),
 `RtfSkippedDestinationTests` (what a skipped destination keeps to itself) and
@@ -22,6 +23,7 @@ shape text), `RtfDefaultSizeTests` (inherited font sizes on export),
 |---|---|
 | Inline character | `\b` `\b0` `\i` `\i0` `\ul` `\ul0` `\ulnone` `\strike` `\strike0` `\v` `\v0` `\caps` `\caps0` `\scaps` `\scaps0` `\plain` `\fsN` `\fN` `\cfN` `\cbN` `\highlightN` |
 | Paragraph | `\pard` `\ql` `\qc` `\qr` `\qj` `\liN` `\sbN` `\saN` `\slN` with `\slmult1` `\pagebb` `\pagebb0` `\cbpatN` (the paragraph's shading, → `ParagraphStyle.Background`; written back) |
+| Pagination | `\keepn` `\keep` (→ `ParagraphStyle.KeepWithNext`, `KeepTogether`). `\widctlpar` and `\nowidctlpar`, on a paragraph or in a style: two lines kept together at the foot and the head of a page, or none (→ `OrphanLines`, `WidowLines`). `\widowctrl` ahead of the text: the same for every paragraph that says neither (→ `DocumentStyleDefaults.WidowOrphanLines`). LibreOffice reads no number on the last three, and neither does this reader. All are written back |
 | Tab stops | `\txN` closing a stop that `\tqr` `\tqc` `\tqdec` and the leaders `\tldot` `\tlhyph` `\tlul` `\tlth` `\tlmdot` open, in a paragraph or a style (→ `ParagraphStyle.TabStops`; `\tleq` gives no leader, as LibreOffice draws none; a bar tab `\tbN` is no stop). An RTF lets tabs run over the margin (→ `DocumentStyleDefaults.TabsOverMargin`), as LibreOffice reads a document with no Word compatibility mode. Not written back |
 | Paragraph mark | The character formatting in effect at `\par` (→ `RichTextParagraph.MarkStyle`, what an empty paragraph is as tall as; not written back) |
 | Breaks & entities | `\par` `\line` `\page` (→ `PageBreakBefore` on the paragraph that follows) `\tab` `\nestcell` (→ tab) `\lquote` `\rquote` `\ldblquote` `\rdblquote` `\bullet` `\endash` `\emdash` `\enspace` `\emspace` |
@@ -53,7 +55,7 @@ shape text), `RtfDefaultSizeTests` (inherited font sizes on export),
 ## Ignored — parsed, no effect on the model
 
 Unrecognised formatting control words are silently ignored (predictable
-degradation), for example `\lang`, `\viewkind`, `\widowctrl`, `\kerning`, the
+degradation), for example `\lang`, `\viewkind`, `\kerning`, the
 section break kinds (`\sbkpage` and the rest), and the document and section
 options other than the page geometry; `\sect` and `\sectd` matter only to which
 section's page is read. The character-set words `\ansi`, `\mac`, `\pc` and
@@ -532,6 +534,9 @@ mode, so `AsciiOnly=false` is reported once as
 - **Paragraph spacing.** `\htmautsp` is written when the space between two
   paragraphs is the larger of theirs
   (`DocumentStyleDefaults.CollapsesParagraphSpacing`).
+- **Widow and orphan control** is written where a paragraph or the document states
+  it. RTF knows two lines on both sides or none: other counts, which an ODT can
+  state, are reduced to that (`rtf.paragraph.pagination`).
 - **Running shapes.** Header and footer shapes are written like the body's.
 - **Page breaks** are written as `\page` at the head of the paragraph: `\page`
   is in the character stream every reader walks, while a simpler reader steps
@@ -609,6 +614,7 @@ caller asked for that this codec does not do.
 | `rtf.trailing` | Info | Read | Content followed the root group's closing brace; it is not part of the document and was not read. Once per read. |
 | `rtf.link` | Warning | Read, write | A hyperlink target the shared rule refuses. Reading drops the link; writing keeps the run as plain text. |
 | `rtf.pagebreak.dropped` | Warning | Write | A page or column break on a header, footer, or shape paragraph was not written; there is no page for it to start. |
+| `rtf.paragraph.pagination` | Warning | Write | Widow and orphan lines other than two on both sides, or none, were reduced to on or off. Once per write. |
 | `rtf.sections` | Warning | Write | The document's sections, each with columns and margins of its own, were not written; the page and its columns were written for the whole document. |
 | `rtf.section.hidden` | Warning | Write | Hidden section visibility was not written; the retained content is exported as visible paragraphs. |
 | `rtf.table.flattened` | Warning | Write | A table was written as its cell paragraphs, in row order; this codec carries no table structure. |

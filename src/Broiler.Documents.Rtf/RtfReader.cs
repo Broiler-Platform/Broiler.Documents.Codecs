@@ -550,6 +550,7 @@ public static class RtfReader
                     TabsOverMargin = true,
                     UndecoratedLinks = true,
                     CollapsesParagraphSpacing = _htmlAutoSpacing,
+                    WidowOrphanLines = _widowControl ? 2 : 0,
                     // writerfilter sets AddParaTableSpacingAtStart for RTF as for
                     // DOCX: char-color.rtf's heading, \sb480 and first on the page,
                     // starts 24 points down in soffice 24.2.
@@ -1728,6 +1729,14 @@ public static class RtfReader
                 // \pard clears both, and the 0 form turns each off.
                 case "keepn": _state.Para = _state.Para with { KeepWithNext = !(has && p == 0) }; break;
                 case "keep": _state.Para = _state.Para with { KeepTogether = !(has && p == 0) }; break;
+                // Two lines of a paragraph kept together at the foot and at the head
+                // of a page, or none. LibreOffice reads no number on these: soffice
+                // 24.2 keeps two for \widctlpar0 as well.
+                case "widctlpar": _state.Para = _state.Para with { OrphanLines = 2, WidowLines = 2 }; break;
+                case "nowidctlpar": _state.Para = _state.Para with { OrphanLines = 0, WidowLines = 0 }; break;
+                // The same for every paragraph that says neither. It is the
+                // document's, and LibreOffice takes it only ahead of the text.
+                case "widowctrl": _widowControl |= !_wroteContent; break;
                 case "htmautsp": _htmlAutoSpacing = true; break;
                 case "contextualspace": _state.ContextualSpace = !has || p != 0; break;
 
@@ -2350,6 +2359,8 @@ public static class RtfReader
                 case "slmult": if (has) _currentStyle.MultipleLineSpacing = p == 1; break;
                 case "pagebb": _currentStyle.PageBreakBefore = !(has && p == 0); break;
                 case "keepn": _currentStyle.KeepWithNext = !(has && p == 0); break;
+                case "widctlpar": _currentStyle.WidowControl = true; break;
+                case "nowidctlpar": _currentStyle.WidowControl = false; break;
                 case "tqr": case "tqc": case "tqdec": case "tldot": case "tlhyph": case "tlul": case "tlth":
                 case "tlmdot": case "tleq":
                     ReadTabKind(kw);
@@ -3596,6 +3607,9 @@ public static class RtfReader
             _htmlAutoSpacing && !_state.InTable && Active.ParagraphCount == 0 && !Active.HasPendingText ? 0f : AutoSpace;
 
         private bool _htmlAutoSpacing;
+
+        /// <summary><c>\widowctrl</c>: paragraphs that say nothing keep two lines together.</summary>
+        private bool _widowControl;
 
         /// <summary>
         /// Takes a <c>\page</c>, which RTF states in the character stream rather

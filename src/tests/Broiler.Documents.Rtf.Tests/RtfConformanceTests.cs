@@ -33,7 +33,6 @@ public sealed class RtfConformanceTests
     [Theory]
     [InlineData("\\deff0")]
     [InlineData("\\viewkind4")]
-    [InlineData("\\widowctrl")]
     [InlineData("\\sl240")]
     [InlineData("\\lang1033")]
     [InlineData("\\kerning0")]
