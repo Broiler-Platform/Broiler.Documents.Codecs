@@ -1171,7 +1171,7 @@ the conversion nor the format's own re-save loses anything, neither do the two.
 | Conversion | Compared | `roundtrip` options |
 | --- | --- | --- |
 | Text to text | What `roundtrip` compares of the model, and every page, as in the same format | `--allow-rounding` |
-| Sheet to sheet | The same, over the cells that hold something. A sheet has no size of its own, and every reader stops somewhere else | `--allow-rounding --ignore-empty` |
+| Sheet to sheet | The same, over the cells that hold something. A sheet has no size of its own, and every reader stops somewhere else. Also [where those cells stand](#where-the-cells-of-a-sheet-stand) | `--allow-rounding --ignore-empty` |
 | Sheet to text | The model over the same cells, by a formula's result, which is all a text document keeps of one. Not the pages: a sheet wider than its page goes on to the right, and a text document cannot | `--allow-rounding --ignore-empty --ignore-formulas` |
 | Text to sheet | The text and whether it is shown, where each table cell stands, pictures and notes. Pages and formatting are not: paragraphs become rows | `--content-only` |
 | Anything to CSV, TSV or Markdown | As text to sheet | `--content-only` |
@@ -1188,6 +1188,16 @@ fall back to. A default that got lost is a difference, in the model. The pages s
 only its size: the renderer is given no font directory, so it draws every family
 with one host face, and lines and pages break alike. The workflow makes sure this
 face is DejaVu Sans, which the lists below were made with.
+
+### Where the cells of a sheet stand
+
+Both files of a comparison are read by the same reader, and what that puts in the
+wrong place stands there on both sides. Every value below a blank row of an XLSX once
+came out too high, and nothing failed. For XLSX and ODS the suite therefore also takes
+from the XML of both files which cells hold something, without any of the codecs
+(`CellPositions`). A cell of the new file that is empty in the original fails the
+document, unless the reader warned that it left rows out. A value the new file does not
+have at all is not looked for.
 
 ### Known failures
 
@@ -1221,6 +1231,8 @@ Every converted file is read back by this repository's own reader. What that rea
 accepts and another program does not passes here, such as a formula an XLSX keeps in
 OpenDocument's notation. And a pass is about what the source's reader imported, not
 about what it left out; the [upstream ranking](#the-upstream-ranking) looks at that.
+Only the [cells of a sheet](#where-the-cells-of-a-sheet-stand) are held against the
+original file itself.
 
 ### Running one
 

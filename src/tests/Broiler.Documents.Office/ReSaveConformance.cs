@@ -256,10 +256,12 @@ internal static class ReSaveConformance
                 " structural difference(s); plain text equal: " + comparison.GetProperty("plainTextEqual").GetBoolean() +
                 ".\n" + comparison.GetProperty("differences").ToString() : "Normalized model equal.";
             if (render) detail += "\nImages: " + pixels.Detail;
-            CheckResult check = new("resave", name, equal ? CheckOutcome.Passed : CheckOutcome.Failed,
+            string? moved = MovedCell(sample.LocalPath, kept, format, target ?? format, report.Value);
+            if (moved is not null) detail += "\nCells: " + moved + " holds something, and is empty in the original file.";
+            CheckResult check = new("resave", name, equal && moved is null ? CheckOutcome.Passed : CheckOutcome.Failed,
                 detail, run.CommandLine(), run.Duration);
-            string category = !modelEqual ? "model-difference" : !pixels.Equal ? "render-difference" : "model-equal";
-            return new(sample.Id, category, check, format, bytesEqual, source, report, pixels.Similarity);
+            string category = !modelEqual ? "model-difference" : !pixels.Equal ? "render-difference" : moved is not null ? "moved-cells" : "model-equal";
+            return new(sample.Id, category, check, format, bytesEqual, source, report, pixels.Similarity, MovedCell: moved);
         }
         catch (Exception ex) when (ex is InvalidDataException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
         {
@@ -267,6 +269,16 @@ internal static class ReSaveConformance
                 "Invalid roundtrip report: " + ex.Message, run.CommandLine()), format, Info: source, Roundtrip: report);
         }
     }
+
+    /// <summary>
+    /// A cell of a re-saved workbook that is empty in the file it came from: the one
+    /// loss a comparison of the two as read cannot see. Null where there is none, or
+    /// where the reader said that it left rows out.
+    /// </summary>
+    private static string? MovedCell(string original, string saved, string format, string target, JsonElement report) =>
+        CellPositions.Covers(format) && CellPositions.Covers(target) &&
+        !Codes(report, "sourceDiagnostics", "warning").Any(code => code.EndsWith(".limit.blank-rows", StringComparison.Ordinal))
+            ? CellPositions.FirstMoved(original, saved) : null;
 
     internal static (bool Equal, double? Similarity, string Detail) EvaluateRender(JsonElement render, double threshold)
     {
@@ -360,6 +372,8 @@ internal static class ReSaveConformance
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (JsonElement difference in result.GetProperty("comparison").GetProperty("differences").EnumerateArray())
             found.Add(Generalize(difference.GetProperty("detail").GetString() ?? string.Empty));
+        if (reading.MovedCell is not null)
+            found.Add("cells: something stands where the original file has nothing");
         if (result.TryGetProperty("render", out JsonElement render) && !EvaluateRender(render, threshold).Equal)
         {
             // Once a page is added, every page after it shows other content, so
@@ -447,9 +461,10 @@ internal static class ReSaveConformance
 
 /// <param name="Format">The detected source format.</param>
 /// <param name="Target">The format saved in, or null for the document's own.</param>
+/// <param name="MovedCell">A cell of the new workbook that is empty in the original file, or null.</param>
 internal sealed record ReSaveReading(string Id, string Category, CheckResult Check, string? Format = null,
     bool? ByteIdentical = null, JsonElement? Info = null, JsonElement? Roundtrip = null, double? MinimumPageSimilarity = null,
-    string? Target = null);
+    string? Target = null, string? MovedCell = null);
 
 /// <summary>One difference many samples share.</summary>
 /// <param name="Silent">How many of them the writer warned about nothing in: by this project's contract, the defects.</param>
