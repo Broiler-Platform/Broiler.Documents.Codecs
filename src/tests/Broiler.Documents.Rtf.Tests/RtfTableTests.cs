@@ -1,4 +1,5 @@
 using System.Text;
+using Broiler.Documents.Docx;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Rtf.Tests;
@@ -476,5 +477,140 @@ public sealed class RtfTableTests
         Assert.Equal(source.SpacingBefore, written.SpacingBefore);
         Assert.Equal(source.LineSpacing, written.LineSpacing, 3);
         Assert.Equal(Texts(document), Texts(round));
+    }
+
+    /// <summary>A document with a 2 x 2 table of one-paragraph cells between two paragraphs.</summary>
+    private static RichTextDocument TwoByTwo() =>
+        RichTextDocument.FromParagraphs(
+            [.. new[] { "Before", "cell1", "cell2", "cell3", "cell4", "After" }.Select(RichTextParagraph.Plain)])
+            .WithTables([new DocumentTable(1, 4, [
+                new TableRow([new TableCell(1, 1, 0), new TableCell(2, 1, 1)]),
+                new TableRow([new TableCell(3, 1, 0), new TableCell(4, 1, 1)]),
+            ], [100, 100])]);
+
+    private static RichTextDocument RoundTrip(DocumentCodec codec, RichTextDocument document)
+    {
+        using var stream = new MemoryStream();
+        codec.Write(document, stream);
+        stream.Position = 0;
+        return codec.Read(stream).Document;
+    }
+
+    /// <summary>Each cell's row, column, whether a merge covers it, and the texts of its own paragraphs.</summary>
+    private static IEnumerable<string> Cells(RichTextDocument document) =>
+        Assert.Single(document.Tables).Rows.SelectMany((row, index) => row.Cells.Select(cell =>
+            $"{index}/{cell.ColumnIndex}{(cell.IsRowSpanContinuation ? " covered" : "")}: " +
+            string.Join("+", document.Paragraphs.Skip(cell.ParagraphIndex).Take(cell.ParagraphCount).Select(paragraph => paragraph.Text))));
+
+    [Fact]
+    public void A_Cell_Under_A_Merge_Does_Not_Repeat_The_Next_Cells_Text()
+    {
+        // The model gives the covered cell no paragraphs and the index the next
+        // cell starts at, whose text was written into both.
+        RichTextDocument document = TwoByTwo();
+        document = document.MergeTableCells(document.Tables[0], 0, 0, 2, 1);
+        TableRow covered = document.Tables[0].Rows[1];
+        Assert.Equal((covered.Cells[1].ParagraphIndex, 0), (covered.Cells[0].ParagraphIndex, covered.Cells[0].ParagraphCount));
+
+        RichTextDocument round = RoundTrip(new RtfDocumentCodec(), document);
+
+        Assert.Equal(["Before", "cell1", "cell3", "cell2", "cell4", "After"], Texts(round));
+        Assert.Equal(["0/0: cell1+cell3", "0/1: cell2", "1/0 covered: ", "1/1: cell4"], Cells(round));
+    }
+
+    [Fact]
+    public void A_Cell_Under_A_Merge_At_The_End_Of_The_Table_Holds_Nothing()
+    {
+        // No cell follows it, so it names the paragraph after the table.
+        RichTextDocument document = TwoByTwo();
+        document = document.MergeTableCells(document.Tables[0], 0, 1, 2, 1);
+        Assert.Equal(document.Tables[0].ParagraphEnd, document.Tables[0].Rows[1].Cells[1].ParagraphIndex);
+
+        RichTextDocument round = RoundTrip(new RtfDocumentCodec(), document);
+
+        Assert.Equal(["Before", "cell1", "cell2", "cell4", "cell3", "After"], Texts(round));
+        Assert.Equal(["0/0: cell1", "0/1: cell2+cell4", "1/0: cell3", "1/1 covered: "], Cells(round));
+    }
+
+    [Fact]
+    public void A_Merge_Across_Rows_And_Columns_Does_Not_Repeat_Any_Text()
+    {
+        var document = RichTextDocument.FromParagraphs(
+            [.. new[] { "Before", "a1", "b1", "c1", "a2", "b2", "c2", "a3", "b3", "c3", "After" }.Select(RichTextParagraph.Plain)])
+            .WithTables([new DocumentTable(1, 9, [.. Enumerable.Range(0, 3).Select(row => new TableRow(
+                [.. Enumerable.Range(0, 3).Select(column => new TableCell(1 + row * 3 + column, 1, column))]))], [100, 100, 100])]);
+        document = document.MergeTableCells(document.Tables[0], 0, 0, 3, 2);
+
+        RichTextDocument round = RoundTrip(new RtfDocumentCodec(), document);
+
+        Assert.Equal(Texts(document), Texts(round));
+        Assert.Equal(Cells(document), Cells(round));
+        Assert.Equal((3, 2), (round.Tables[0].Rows[0].Cells[0].RowSpan, round.Tables[0].Rows[0].Cells[0].ColumnSpan));
+    }
+
+    [Fact]
+    public void A_Merge_Saved_As_DOCX_And_Then_As_RTF_Keeps_Its_Text_Once()
+    {
+        // ODT and HTML give a merge without the cells it covers. The DOCX has to
+        // have them, and its reader returns each without a paragraph, at the index
+        // of the next cell.
+        var document = RichTextDocument.FromParagraphs(
+            [.. new[] { "Before", "tall", "b1", "b2", "After" }.Select(RichTextParagraph.Plain)])
+            .WithTables([new DocumentTable(1, 3, [
+                new TableRow([new TableCell(1, 1, 0, rowSpan: 2), new TableCell(2, 1, 1)]),
+                new TableRow([new TableCell(3, 1, 1)]),
+            ], [100, 100])]);
+
+        RichTextDocument docx = RoundTrip(new DocxDocumentCodec(), document);
+        TableCell covered = docx.Tables[0].Rows[1].Cells[0];
+        Assert.True(covered.IsRowSpanContinuation);
+        Assert.Equal((3, 0), (covered.ParagraphIndex, covered.ParagraphCount));
+        RichTextDocument round = RoundTrip(new RtfDocumentCodec(), docx);
+
+        Assert.Equal(Texts(document), Texts(round));
+        Assert.Equal(["0/0: tall", "0/1: b1", "1/0 covered: ", "1/1: b2"], Cells(round));
+    }
+
+    /// <summary>A table with text in a cell under a merge, in the middle of a row and at the end of the table.</summary>
+    private const string TextUnderMerges =
+        @"{\rtf1 Before\par\trowd\clvmgf\cellx1000\cellx2000\clvmgf\cellx3000\pard\intbl A\cell B1\cell C\cell\row" +
+        @"\trowd\clvmrg\cellx1000\cellx2000\clvmrg\cellx3000\pard\intbl\qc one\par two\cell\pard\intbl B2\cell three\par\par four\cell\row\pard After\par}";
+
+    [Fact]
+    public void Every_Paragraph_Of_A_Cell_Under_A_Merge_Survives_A_ReSave()
+    {
+        // The reader leaves them without a cell, and the writer wrote one of them.
+        RichTextDocument document = Read(TextUnderMerges);
+        Assert.Equal(["Before", "A", "B1", "C", "one", "two", "B2", "three", "", "four", "After"], Texts(document));
+
+        RichTextDocument round = RoundTrip(new RtfDocumentCodec(), document);
+
+        Assert.Equal(Texts(document), Texts(round));
+        Assert.Equal(Cells(document), Cells(round));
+        Assert.Equal(TextAlignment.Center, round.Paragraphs[5].Style.Alignment);
+    }
+
+    [Fact]
+    public void Text_Of_A_Cell_Under_A_Merge_Survives_As_DOCX()
+    {
+        RichTextDocument document = Read(TextUnderMerges);
+
+        RichTextDocument docx = RoundTrip(new DocxDocumentCodec(), document);
+
+        Assert.Equal(Texts(document), Texts(docx));
+        Assert.Equal(["0/0: A", "0/1: B1", "0/2: C", "1/0 covered: one+two", "1/1: B2", "1/2 covered: three++four"], Cells(docx));
+        Assert.Equal(Texts(document), Texts(RoundTrip(new RtfDocumentCodec(), docx)));
+    }
+
+    [Fact]
+    public void Neighbouring_Cells_Under_Merges_Keep_Their_Own_Text()
+    {
+        RichTextDocument document = Read(
+            @"{\rtf1\trowd\clvmgf\cellx1000\clvmgf\cellx2000\pard\intbl A\cell B\cell\row" +
+            @"\trowd\clvmrg\cellx1000\clvmrg\cellx2000\pard\intbl one\par two\cell three\cell\row\pard After\par}");
+
+        string[] cells = ["0/0: A", "0/1: B", "1/0 covered: one+two", "1/1 covered: three"];
+        Assert.Equal(cells, Cells(RoundTrip(new DocxDocumentCodec(), document)));
+        Assert.Equal(cells, Cells(RoundTrip(new DocxDocumentCodec(), RoundTrip(new RtfDocumentCodec(), document))));
     }
 }

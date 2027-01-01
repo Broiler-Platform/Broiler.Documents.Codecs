@@ -68,6 +68,25 @@ public sealed class DocxTableGapTests
         Assert.Equal("1", (string?)row.Element(W + "trPr")?.Element(W + "gridAfter")?.Attribute(W + "val"));
     }
 
+    [Theory]
+    [InlineData(3, "")]
+    [InlineData(2, "under")]
+    public void A_Covered_Cell_Without_Paragraphs_Is_Written_With_Those_No_Cell_Owns(int start, string expected)
+    {
+        // An RTF's covered cell leaves its text at its index, in no cell. A merge made
+        // in the model gives the covered cell the index of the next one instead.
+        var document = RichTextDocument.FromParagraphs(
+            [.. new[] { "tall", "b1", "under", "b2", "after" }.Select(RichTextParagraph.Plain)])
+            .WithTables([new DocumentTable(0, 4, [
+                new TableRow([new TableCell(0, 1, 0, rowSpan: 2), new TableCell(1, 1, 1)]),
+                new TableRow([new TableCell(start, 0, 0, isRowSpanContinuation: true), new TableCell(3, 1, 1)]),
+            ], [50, 50])]);
+
+        XElement row = Written(document).Elements(W + "tr").Last();
+
+        Assert.Equal([expected, "b2"], row.Elements(W + "tc").Select(cell => cell.Value));
+    }
+
     [Fact]
     public void A_Row_Says_Where_It_Starts_And_Needs_No_Cells_For_That()
     {
