@@ -144,3 +144,21 @@ except for RTF as ODT, whose Times New Roman looks like Writer's own font there.
 
 A sheet lost its font in ODS as well, its own format: 64 of 889 files. No nightly run
 saves Calc's samples in their own format, so nobody saw it.
+
+**Widow and orphan control in RTF**, 2027-01-01. The codec reads and writes
+`\widctlpar`, `\nowidctlpar` and, for the document, `\widowctrl`. 1,117 conversions
+came off the lists and none was added:
+
+| Conversion | Failed in the first run | Now |
+| --- | ---: | ---: |
+| ODT to RTF | 1,069 | 263 |
+| DOCX to RTF | 588 | 277 |
+
+All 1,701 DOCX files that keep two lines by default still do as RTF. LibreOffice 24.2
+read the same lines in every paragraph of 160 out of 167 samples as it did in the
+originals. In the other seven our file states them, but LibreOffice drops all
+formatting of a note's last paragraph, among other things.
+
+Word states the control on nearly every paragraph of an RTF, which the layout here
+cannot take everywhere. What `broilerdoc` does about that is in the
+[roadmap](../roadmap.md), under the widow and orphan default.
