@@ -265,19 +265,35 @@ internal sealed class RtfTableBuilder
     }
 
     /// <summary>
-    /// True when the cell currently being read is a <c>\clmrg</c> horizontal-merge
-    /// continuation that has accumulated no prior paragraphs.
+    /// <c>{\*\brnocell}</c>: a cell that stands in a row of the file because RTF
+    /// can only count them off, where the table itself has none. Every other
+    /// reader skips the group, as the specification asks for one it does not know,
+    /// and sees an empty cell.
     /// </summary>
-    public bool IsEmptyMergedContinuation =>
+    public const string AbsentCellWord = "brnocell";
+
+    private bool _absent;
+
+    /// <summary>Takes note that the cell being read is one only the file has.</summary>
+    public void NoteAbsentCell() => _absent = true;
+
+    /// <summary>
+    /// True when the paragraph the cell being read ends with is the file's alone: in
+    /// a <c>\clmrg</c> horizontal-merge continuation, or a cell the table does not
+    /// have, and no other paragraph before it.
+    /// </summary>
+    public bool IsCellWithoutParagraph =>
         _cellStart < 0 &&
-        _definitions.Count > _cells.Count &&
-        _definitions[_cells.Count].HorizontalMerge == MergeKind.Merged;
+        (_absent || (_definitions.Count > _cells.Count &&
+            _definitions[_cells.Count].HorizontalMerge == MergeKind.Merged));
 
     /// <summary>Closes the cell whose paragraphs end at <paramref name="paragraphEnd"/>.</summary>
     public void EndCell(int paragraphEnd)
     {
         int start = _cellStart < 0 ? paragraphEnd : _cellStart;
-        _cells.Add(new CellDraft(start, Math.Max(0, paragraphEnd - start)));
+        int count = Math.Max(0, paragraphEnd - start);
+        _cells.Add(new CellDraft(start, count, _absent && count == 0));
+        _absent = false;
         _cellStart = -1;
         _cellEnd = paragraphEnd;
     }
@@ -382,7 +398,7 @@ internal sealed class RtfTableBuilder
                     borders,
                     padding,
                     definition?.HorizontalMerge ?? MergeKind.None,
-                    definition?.VerticalMerge ?? MergeKind.None));
+                    definition?.VerticalMerge ?? MergeKind.None) { IsAbsent = cell.IsAbsent });
             }
             rowCellDrafts.Add(drafts);
         }
@@ -440,7 +456,7 @@ internal sealed class RtfTableBuilder
             var cells = new List<TableCell>();
             foreach (CellBuilderDraft cd in rowCellDrafts[r])
             {
-                if (cd.IsMergedAway)
+                if (cd.IsMergedAway || (cd.IsAbsent && !cd.IsRowSpanContinuation))
                     continue;
 
                 cells.Add(new TableCell(
@@ -685,12 +701,13 @@ internal sealed class RtfTableBuilder
         public TableCellPadding? Padding { get; set; } = padding;
         public MergeKind HorizontalMerge { get; set; } = horizontalMerge;
         public MergeKind VerticalMerge { get; set; } = verticalMerge;
+        public bool IsAbsent { get; init; }
         public bool IsMergedAway { get; set; }
         public bool IsRowSpanContinuation { get; set; }
         public CellBuilderDraft? MergeOrigin { get; set; }
     }
 
-    private readonly record struct CellDraft(int ParagraphIndex, int ParagraphCount);
+    private readonly record struct CellDraft(int ParagraphIndex, int ParagraphCount, bool IsAbsent);
 
     private sealed record RowDraft(
         List<CellDraft> Cells,

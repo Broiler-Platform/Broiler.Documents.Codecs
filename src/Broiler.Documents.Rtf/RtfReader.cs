@@ -1093,6 +1093,11 @@ public static class RtfReader
             // reader walks rather than skips.
             switch (kw)
             {
+                case RtfTableBuilder.AbsentCellWord when star:
+                    if (InBody)
+                        _table.NoteAbsentCell();
+                    _state.Dest = RtfDestination.Skip;
+                    return;
                 case "do":
                     if (_state.Dest != RtfDestination.Normal)
                     {
@@ -3534,7 +3539,7 @@ public static class RtfReader
         private void EndCell()
         {
             FlushPending();
-            if (InBody && _table.IsEmptyMergedContinuation && !Active.HasPendingText)
+            if (InBody && _table.IsCellWithoutParagraph && !Active.HasPendingText)
             {
                 _firstTextList = null;
                 if (_state.Para.List is { RestartAt: not null } list)

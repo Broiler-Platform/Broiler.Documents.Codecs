@@ -13,7 +13,8 @@ internal static class DocxTableReader
 {
     /// <summary>
     /// The paragraph the writer closes a cell with where the model's ends on a
-    /// nested table: hidden, one point high and exactly spaced, so it takes no
+    /// nested table, and the one it gives a cell a merge above covers where the
+    /// model has no cell: hidden, one point high and exactly spaced, so it takes no
     /// room in Word either.
     /// </summary>
     internal static XElement CellClosingParagraph()
@@ -30,9 +31,15 @@ internal static class DocxTableReader
     /// <summary>Whether a paragraph is a <see cref="CellClosingParagraph"/>, still where it was written.</summary>
     internal static bool IsCellClosingParagraph(XElement paragraph) =>
         paragraph.Parent?.Name == DocxNamespaces.Wordprocessing + "tc" &&
-        paragraph.ElementsBeforeSelf().LastOrDefault()?.Name == DocxNamespaces.Wordprocessing + "tbl" &&
         !paragraph.ElementsAfterSelf().Any() &&
+        (paragraph.ElementsBeforeSelf().LastOrDefault()?.Name == DocxNamespaces.Wordprocessing + "tbl" ||
+            IsCoveredByMerge(paragraph.ElementsBeforeSelf())) &&
         XNode.DeepEquals(new XElement(paragraph.Name, paragraph.Elements()), CellClosingParagraph());
+
+    /// <summary>Whether what stands before a paragraph in its cell is no more than properties that join the cell to the one above.</summary>
+    private static bool IsCoveredByMerge(IEnumerable<XElement> before) =>
+        before.ToArray() is [XElement properties] && properties.Name == DocxNamespaces.Wordprocessing + "tcPr" &&
+        ReadVerticalMerge(properties) == VerticalMerge.Continue;
 
     /// <summary>
     /// Reads a table: its cells' paragraphs into the body, left-to-right and
