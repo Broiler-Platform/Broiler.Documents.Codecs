@@ -111,6 +111,7 @@ ooxmlexport/data/tdf136441_commentInFootnote.odt
 ooxmlexport/data/tdf136929_framesOfParagraph.odt
 ooxmlexport/data/tdf136952_pgBreak3B.odt
 ooxmlexport/data/tdf142404_tabOverSpacingC15.odt
+ooxmlexport/data/tdf146491.odt
 ooxmlexport/data/tdf146955.odt
 ooxmlexport/data/tdf172113_linespacingComment.odt
 ooxmlexport/data/tdf172169_intraLinespacing.odt
@@ -152,7 +153,6 @@ uiwriter/data/tdf134253.odt
 uiwriter/data/tdf134931.odt
 uiwriter/data/tdf134965.odt
 uiwriter/data/tdf135056.odt
-uiwriter/data/tdf135581.odt
 uiwriter/data/tdf135733.odt
 uiwriter/data/tdf139127.fodt
 uiwriter/data/tdf139843.odt

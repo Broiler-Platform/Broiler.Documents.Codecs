@@ -58,6 +58,7 @@ The result looks right and is not. The writers warn about none of it.
 | Number formats: `$13,333.33` becomes `13333.3333333333`, `12/08/08` becomes `2008-12-08` | ODS to XLSX | |
 | Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
 | List items move left: the usual 36 points of an RTF list become 18 | RTF to ODT: 20 files | `RtfReader` states no exact indent for a multiple of 18 points, and `OdtWriter` puts such an item where a level stands by default |
+| The space between the text and a header or footer that needs more room than its band: the text of the DOCX runs on into it, by 14 points in `tdf146491.odt` | ODT to DOCX | `DocxWriter` does not write `PageGeometry.HeaderSpacing` and `FooterSpacing`, which a DOCX can state only as a larger margin |
 | Tracked moves become plain insertions and deletions | DOCX to ODT | The ODT codec does not know them |
 | Vertical alignment of table cells | To RTF: 80 DOCX and 30 ODT files | `RtfWriter` and `RtfReader` know no `\clvertalc` |
 
@@ -81,7 +82,7 @@ should pass once it is fixed.
 |  | ODT to DOCX | 176 | 163 |  |
 |  | DOCX to ODT | 77 | 61 |  |
 |  | ODS to XLSX | 550 | 142 |  |
-| Widow and orphan control | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
+| Widow and orphan control (fixed since) | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
 |  | DOCX to RTF | 370 | 310 |  |
 | Column widths a sheet leaves to the default | XLSX to ODT | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX |
 |  | XLSX to ODS | 118 | 106 |  |
@@ -101,7 +102,7 @@ same documents, with the two models compared directly, counts what else is lost:
 | Heading levels | 165 DOCX and 169 ODT files as RTF |
 | Words in headers and footers | 30 of the 223 DOCX files that have any, as ODT. 8 of them lose all. `n780843.docx` keeps its hidden footer and loses the one that is shown |
 | Right-to-left direction of paragraphs | 20 DOCX files as ODT, 20 as RTF |
-| The widow control a DOCX has by default (`w:pPrDefault`) | 1,223 as ODT, 1,269 as RTF. The layout here does not apply it to body text yet either |
+| The widow control a DOCX has by default (`w:pPrDefault`) | 1,223 as ODT, 1,269 as RTF (fixed since for RTF). The layout here does not apply it to body text yet either |
 
 The RTF codec knows neither headings nor languages, and neither it nor the ODT codec
 knows right-to-left paragraphs. Comparing all of this belongs in `roundtrip` itself,
@@ -144,3 +145,24 @@ except for RTF as ODT, whose Times New Roman looks like Writer's own font there.
 
 A sheet lost its font in ODS as well, its own format: 64 of 889 files. No nightly run
 saves Calc's samples in their own format, so nobody saw it.
+
+**Widow and orphan control in RTF**, 2027-01-01. The codec reads and writes
+`\widctlpar`, `\nowidctlpar` and, for the document, `\widowctrl`. 1,117 conversions
+came off the two lists and none was added to them:
+
+| Conversion | Failed in the first run | Now |
+| --- | ---: | ---: |
+| ODT to RTF | 1,069 | 263 |
+| DOCX to RTF | 588 | 277 |
+
+All 1,701 DOCX files that keep two lines by default still do as RTF. LibreOffice 24.2
+read the same lines in every paragraph of 160 out of 167 samples as it did in the
+originals. In the other seven our file states them, but LibreOffice drops all
+formatting of a note's last paragraph, among other things.
+
+Word states the control on nearly every paragraph of an RTF, which the layout here
+cannot take everywhere. What `broilerdoc` does about that is in the
+[roadmap](../roadmap.md), under the widow and orphan default. It changed the list of
+ODT to DOCX by two documents. `tdf135581.odt` passes now. `tdf146491.odt` does not
+any more: its columns used to be wrong in the same way on both sides, which hid
+that a DOCX loses the space above a footer.
