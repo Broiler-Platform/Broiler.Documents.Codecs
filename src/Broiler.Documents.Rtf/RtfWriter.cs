@@ -606,8 +606,11 @@ public static class RtfWriter
                 prefixWidths[i + 1] = prefixWidths[i] + rowCells.Widths[i];
         }
 
-        // The end of the last paragraph a cell wrote.
-        int written = 0;
+        // The cells in the order their text is in, how many of them have been
+        // written, and the end of the last paragraph one of them wrote.
+        TableCell[] order = [.. table.Rows.SelectMany(row => row.Cells.OrderBy(cell => cell.ColumnIndex))];
+        int done = 0;
+        int written = table.ParagraphIndex;
         foreach (TableRow row in table.Rows)
         {
             IReadOnlyList<RowCell> cells = rowCells.Next(row);
@@ -713,9 +716,31 @@ public static class RtfWriter
             // Cell contents
             foreach ((TableCell cell, bool added) in cells)
             {
-                // A cell the table does not have says so in a group every other
-                // reader has to skip, and RtfReader leaves it out again.
-                if (added)
+                int cellStart = cell.ParagraphIndex;
+                int cellEnd = cell.ParagraphEnd;
+                if (!added)
+                {
+                    // A cell under a vertical merge counts no paragraphs, but those
+                    // its \cell closed are still in the document, between the cells
+                    // around it, and are written with their formatting: written bare
+                    // they came back without it. They end where the next cell starts,
+                    // and there are none if that is at the same paragraph, as in a
+                    // table the model merged: the next cell's text came out twice.
+                    done++;
+                    if (cell.ParagraphCount == 0 && cell.IsRowSpanContinuation && cellStart >= written)
+                    {
+                        cellEnd = Math.Min(table.ParagraphEnd, order.Skip(done).Select(next => next.ParagraphIndex)
+                            .FirstOrDefault(start => start >= cellStart, table.ParagraphEnd));
+                    }
+
+                    if (cellEnd > cellStart)
+                        written = cellEnd;
+                }
+
+                // A cell the table does not have, and one under a merge that has no
+                // paragraph, say so in a group every other reader has to skip, and
+                // RtfReader leaves the paragraph out again.
+                if (added || (cell.IsRowSpanContinuation && cellEnd <= cellStart))
                 {
                     for (int i = 0; i < (cell.IsRowSpanContinuation ? cell.ColumnSpan : 1); i++)
                     {
@@ -725,18 +750,6 @@ public static class RtfWriter
                     }
                     continue;
                 }
-
-                // A cell under a vertical merge holds no paragraphs, but the
-                // one its \cell closed is still in the document, between the
-                // cells around it, and is written with its formatting: written
-                // bare it came back without it.
-                int cellStart = cell.ParagraphIndex;
-                int cellEnd = cell.ParagraphEnd;
-                if (cell.ParagraphCount == 0 && cell.IsRowSpanContinuation &&
-                    cellStart >= written && cellStart < table.ParagraphEnd)
-                    cellEnd = cellStart + 1;
-                if (cellEnd > cellStart)
-                    written = cellEnd;
 
                 if (cellEnd <= cellStart)
                 {

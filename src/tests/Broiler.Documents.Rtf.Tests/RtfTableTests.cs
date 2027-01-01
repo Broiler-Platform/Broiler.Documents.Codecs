@@ -477,4 +477,22 @@ public sealed class RtfTableTests
         Assert.Equal(source.LineSpacing, written.LineSpacing, 3);
         Assert.Equal(Texts(document), Texts(round));
     }
+    [Fact]
+    public void Every_Paragraph_Of_A_Cell_Under_A_Merge_Is_Written()
+    {
+        // Two such cells next to each other, and only the first paragraph of each was written.
+        RichTextDocument document = Read(
+            @"{\rtf1\trowd\clvmgf\cellx1000\clvmgf\cellx2000\cellx3000\pard\intbl Top1\cell Top2\cell Top3\cell\row" +
+            @"\trowd\clvmrg\cellx1000\clvmrg\cellx2000\cellx3000\pard\intbl one\par\qc two\cell\pard\intbl\par three\par four\cell Bot3\cell\row\pard\par}");
+        Assert.All(Assert.Single(document.Tables).Rows[1].Cells.Take(2), cell => Assert.True(cell.IsRowSpanContinuation));
+
+        var codec = new RtfDocumentCodec();
+        using var stream = new MemoryStream();
+        codec.Write(document, stream);
+        stream.Position = 0;
+        RichTextDocument round = codec.Read(stream).Document;
+
+        Assert.Equal(["Top1", "Top2", "Top3", "one", "two", "", "three", "four", "Bot3", ""], Texts(round));
+        Assert.Equal(TextAlignment.Center, round.Paragraphs[4].Style.Alignment);
+    }
 }

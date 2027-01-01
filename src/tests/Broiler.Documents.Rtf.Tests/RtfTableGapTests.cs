@@ -88,6 +88,30 @@ public sealed class RtfTableGapTests
     }
 
     [Fact]
+    public void A_Merge_Without_Cells_Under_It_Reads_The_Same_After_A_ReSave()
+    {
+        // Read back, the table has those cells: without a paragraph, and at the index of the next cell.
+        RichTextDocument document = Table(3, [(0, 3), (1, 1), (2, 2)], [(1, 1)], [(1, 1), (2, 1)]);
+
+        AssertSame(document, Read(Write(Read(Write(document)))));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 2, 1)]
+    [InlineData(0, 1, 2, 2)]
+    [InlineData(1, 2, 2, 1)]
+    [InlineData(0, 0, 3, 3)]
+    public void The_Model_Merges_Cells_And_The_File_Has_No_Text_More(int row, int column, int rows, int columns)
+    {
+        RichTextDocument document = Table(3, [(0, 1), (1, 1), (2, 1)], [(0, 1), (1, 1), (2, 1)], [(0, 1), (1, 1), (2, 1)]);
+        document = document.MergeTableCells(document.Tables[0], row, column, rows, columns);
+        RichTextDocument read = Read(Write(document));
+
+        AssertSame(document, read);
+        AssertSame(document, Read(Write(read)));
+    }
+
+    [Fact]
     public void A_Row_That_Reaches_Past_Column_63_Gets_One_Cell_For_Each_Gap()
     {
         RichTextDocument document = Table(71, [(0, 1), (2, 1), (70, 1)], [(4, 1)]);

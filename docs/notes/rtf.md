@@ -389,7 +389,8 @@ no widths and is divided evenly, as a table stating no grid is.
 - Merged cells (`\clmgf`, `\clmrg`, `\clvmgf`, `\clvmrg`) resolve into spanned
   opening cells and continuation cells.
 - `{\*\brnocell}` in a cell says that only the file has it, as the writer does
-  (see below): the cell and its paragraph are left out, unless it holds text.
+  (see below): the cell and its paragraph are left out, unless it holds text. Of
+  a cell under a vertical merge only the paragraph is left out.
 - `\trleft`'s offset of the table from the margin is kept.
 - Positioned floating tables (`\tpos*`, `\tdfrmtxt*`, `\tpv*`, `\tph*`,
   `\tbloverlap`) are read into `TablePosition`.
@@ -572,6 +573,11 @@ mode, so `AsciiOnly=false` is reported once as
   needs the cells at both ends: it passes over a row's own `\trleft`, and
   stretches a row that ends before a later one does. A gap is one wide cell under
   the same conditions as in a [DOCX](docx.md#tables).
+- **A cell under a vertical merge** counts no paragraphs in the model, but those
+  its `\cell` closed in the source are still in the document. All of them are
+  written, with their formatting: they end where the next cell starts. A cell that
+  has none, as in a table merged in the model, is marked `{\*\brnocell}` as well,
+  so that reading it back adds no empty paragraph.
 - **Shapes** are written as a `\shp` group at the head of the anchored
   paragraph, carrying box, fill, outline and text - all the reader takes back.
   A floating picture is instead written into its paragraph
