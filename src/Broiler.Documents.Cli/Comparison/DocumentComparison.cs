@@ -317,6 +317,15 @@ public sealed class DocumentComparison
     private static bool SameError(TableCell left, TableCell right) =>
         left.Value is { IsError: true } errorL && right.Value is { IsError: true } errorR && errorL.Error == errorR.Error;
 
+    /// <summary>
+    /// The same formula, or none beside one that only names the cell's error. ODS has no other
+    /// way to state an error that was entered, so there the two are the same.
+    /// </summary>
+    private bool SameFormula(TableCell left, string textL, TableCell right, string textR) =>
+        string.Equals(left.Formula, right.Formula, StringComparison.Ordinal) ||
+        (Options.Rounding.EffectiveValues && SameError(left, right) &&
+         ((left.Formula is null && right.Formula == "=" + textR) || (right.Formula is null && left.Formula == "=" + textL)));
+
     /// <summary>The paragraphs taking part in the comparison, by index.</summary>
     private int[] ComparedParagraphs(RichTextDocument document)
     {
@@ -705,8 +714,7 @@ public sealed class DocumentComparison
                             }
                         }
 
-                        if (!Options.IgnoreFormulas &&
-                            !string.Equals(cellL.Formula, cellR.Formula, StringComparison.Ordinal))
+                        if (!Options.IgnoreFormulas && !SameFormula(cellL, textL, cellR, textR))
                         {
                             Add("table.cell-value",
                                 cellL.ParagraphIndex,

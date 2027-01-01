@@ -970,6 +970,9 @@ internal static class OdsReader
                     string textContent = sb.ToString();
                     string shown = textContent.Length > 0 ? textContent : stringValue ?? string.Empty;
                     FormulaError? error = OdsErrorValue.Read(cElem, shown);
+                    // ODF has no error that was entered, only a formula that names it (see OdsWriter).
+                    if (error is { } entered && formula == "=" + SpreadsheetErrors.NameOf(entered))
+                        formula = null;
 
                     CellValue cellVal;
                     string cachedText;

@@ -120,6 +120,24 @@ public sealed class OdsErrorCellTests
         Assert.Equal(name, (string?)written.Attributes().Single(attribute => attribute.Name.LocalName == "string-value"));
     }
 
+    [Theory]
+    [InlineData(FormulaError.NA, "#N/A", "of:=#N/A")]
+    [InlineData(FormulaError.Ref, "#REF!", "of:=#REF!")]
+    [InlineData(FormulaError.None, "#NULL!", "of:=#NULL!")]
+    [InlineData(FormulaError.Cycle, "#CYCLE!", "of:=#VALUE!")] // No error of ODF's.
+    public void An_Error_That_Was_Entered_Is_A_Formula_In_The_File_Only(FormulaError error, string shown, string formula)
+    {
+        // Without one, LibreOffice takes it for a text, which no formula calls an error.
+        (SpreadsheetCell after, XElement written) = Save(
+            new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromError(error), cachedText: shown) { Alignment = TextAlignment.Left });
+
+        Assert.Equal(formula, (string?)written.Attribute(Table + "formula"));
+        Assert.Equal(shown, (string?)written.Element(Text + "p"));
+        Assert.Null(after.Formula);
+        Assert.Equal(CellValue.FromError(error), after.Value);
+        Assert.Equal(TextAlignment.Left, after.Alignment);
+    }
+
     private SpreadsheetCell ReadCell(string attributes, string shown)
     {
         using var stream = new MemoryStream();

@@ -326,8 +326,8 @@ public sealed class CrossFormatCompareTests : IDisposable
     [Fact]
     public void Another_Error_Or_None_Is_A_Difference()
     {
-        static RichTextDocument Cell(CellValue value, string text) => RichTextDocument.FromPlainText(text).WithTables(
-            [new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0, formula: "=A2", value: value)])])]);
+        static RichTextDocument Cell(CellValue value, string text, string? formula = "=A2") => RichTextDocument.FromPlainText(text).WithTables(
+            [new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0, formula: formula, value: value)])])]);
         static bool Equal(RichTextDocument left, RichTextDocument right, ComparisonOptions? options = null)
         {
             DocumentComparison comparison = DocumentComparison.Compare(left, right, options ?? RoundedTo("XLSX"));
@@ -341,6 +341,13 @@ public sealed class CrossFormatCompareTests : IDisposable
         Assert.False(Equal(error, Cell(CellValue.FromError(FormulaError.NA), "#N/A")));
         Assert.False(Equal(error, Cell(CellValue.FromText("#VALUE!"), "#VALUE!")));
         Assert.False(Equal(error, Cell(CellValue.Empty, "")));
+
+        // An error that was entered is a formula in an ODS, which only names it.
+        RichTextDocument entered = Cell(CellValue.FromError(FormulaError.NA), "#N/A", null);
+        Assert.True(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A")));
+        Assert.True(Equal(Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A"), entered));
+        Assert.False(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=NA()")));
+        Assert.False(Equal(entered, Cell(CellValue.FromError(FormulaError.NA), "#N/A", "=#N/A"), new ComparisonOptions()));
     }
 
     [Fact]

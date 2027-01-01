@@ -76,6 +76,10 @@ The text stays as it was shown, and an ODS gets it back. A cell that is not mark
 counts as an error if it states 0, or a text that it does not show. An error stands on
 the right, like a number, unless its style says otherwise.
 
+An error that was entered, not calculated, gets a formula that names it (`of:=#N/A`), as
+LibreOffice does it. Without one, LibreOffice takes it for a text. The reader turns such
+a formula back into an entered error.
+
 ## Writing
 
 The writer produces an OASIS OpenDocument Spreadsheet package:
