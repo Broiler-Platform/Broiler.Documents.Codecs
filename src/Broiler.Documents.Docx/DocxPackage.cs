@@ -31,7 +31,7 @@ internal static class DocxPackage
     {
         XDocument? xml = DocumentPackage.LoadEntryXml(entry, maxBytes, diagnostics, diagnosticCode, "A DOCX XML part");
         if (xml is not null &&
-            DocxStrict.Normalize(xml) &&
+            OpcStrict.Normalize(xml) &&
             !diagnostics.Exists(diagnostic => diagnostic.Code == StrictDiagnosticCode))
         {
             diagnostics.Add(DocumentDiagnostic.Info(
@@ -78,7 +78,7 @@ internal static class DocxPackage
             maxExpandedBytes is long maxBytes
                 ? (entry, requestLimits, notices, code) => LoadEntryXml(entry, Math.Min(maxBytes, requestLimits.MaxBinBytes), notices, code)
                 : LoadEntryXml,
-            DocxStrict.ToTransitional);
+            OpcStrict.ToTransitional);
 
     /// <summary>The path of the relationships part that belongs to <paramref name="partPath"/>.</summary>
     public static string RelationshipsPartPath(string partPath) =>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using Broiler.Documents.Cli.Documents;
@@ -189,6 +190,25 @@ public sealed class XlsCodecTests
         Assert.Equal("30:00:00", sheet["E1"]!.CachedText);
         Assert.Equal("12.50%", sheet["F1"]!.CachedText);
         Assert.Equal(!date1904, result.Diagnostics.Any(d => d.Code == "xls.date.serial-60"));
+    }
+
+    [Fact]
+    public void A_Time_Is_Shown_As_It_Is_And_Not_A_Minute_Early()
+    {
+        // A third of these are stored a hair too low: 01:00 was shown as 0:59.
+        int[] minutes = [.. Enumerable.Range(0, 288).Select(step => step * 5)];
+        XlsReadResult result = Read(File([Xf(22), Xf(20), Xf(10)], [new("Times", [
+            .. minutes.SelectMany((minute, row) => new[] { Number(row, 0, 40969 + minute / 1440d, 0), Number(row, 1, minute / 1440d, 1) }),
+            Number(288, 0, 0.125, 2),
+        ])]));
+
+        SpreadsheetWorksheet sheet = result.Workbook!.Sheets[0];
+        var day = new DateTime(2012, 3, 1);
+        Assert.Equal(minutes.Select(minute => day.AddMinutes(minute).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
+            minutes.Select((_, row) => sheet[row, 0]!.CachedText));
+        Assert.Equal(minutes.Select(minute => day.AddMinutes(minute).ToString("H:mm", CultureInfo.InvariantCulture)),
+            minutes.Select((_, row) => sheet[row, 1]!.CachedText));
+        Assert.Equal("12.50%", sheet[288, 0]!.CachedText);
     }
 
     [Fact]

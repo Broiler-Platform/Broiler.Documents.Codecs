@@ -89,6 +89,25 @@ public sealed class CellPositionsTests : IDisposable
         Assert.Null(CellPositions.FirstMoved(original, Ods("other.ods", Row(Cell("2")), "Another")));
     }
 
+    [Fact]
+    public void A_Sheet_Of_Which_Nothing_Is_Left_Is_Found()
+    {
+        string table = "</table:table><table:table table:name=\"Second\">";
+        string original = Ods("original.ods", Row("") + table + Row(Cell("1")) + Row(Cell("2")));
+
+        Assert.Null(CellPositions.FirstEmptied(original, original));
+        Assert.Null(CellPositions.FirstEmptied(original, Ods("less.ods", Row("") + table + Row(Cell("1")))));
+        Assert.Equal("\"Second\"", CellPositions.FirstEmptied(original, Ods("empty.ods", Row("") + table + Row(""))));
+        Assert.Equal("\"Second\"", CellPositions.FirstEmptied(original, Ods("gone.ods", Row(""))));
+        // A space is nothing to miss, and something to stand elsewhere.
+        string space = Ods("space.ods", Row("<table:table-cell office:value-type=\"string\"><text:p><text:s/></text:p></table:table-cell>"));
+        Assert.Null(CellPositions.FirstEmptied(space, Ods("nothing.ods", Row(""))));
+        Assert.Null(CellPositions.FirstMoved(space, Ods("same.ods", Row(Cell(" ")))));
+        // A reader that knows no Strict names finds no sheet, and its writer makes one.
+        Assert.Equal("\"Data\"", CellPositions.FirstEmptied(
+            Xlsx("strict.xlsx", "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>", Strict), Ods("nothing.ods", Row(""), "Sheet1")));
+    }
+
     [Theory]
     [InlineData("not a package")]
     [InlineData("PK damaged")]
@@ -98,17 +117,21 @@ public sealed class CellPositionsTests : IDisposable
         string original = Path.Combine(_directory, "damaged.ods");
         File.WriteAllText(original, content);
 
-        Assert.Null(CellPositions.FirstMoved(original, Xlsx("saved.xlsx", "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>")));
+        string saved = Xlsx("saved.xlsx", "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>");
+        Assert.Null(CellPositions.FirstMoved(original, saved));
+        Assert.Null(CellPositions.FirstEmptied(saved, original));
     }
 
     [Theory]
     [InlineData(3, "[]", "model-equal")]
     [InlineData(2, "[]", "moved-cells")]
     [InlineData(2, "[{\"severity\":\"warning\",\"code\":\"xlsx.limit.blank-rows\",\"message\":\"\"}]", "model-equal")] // The reader said so.
-    public void A_Re_Save_Fails_For_A_Moved_Value_Both_Readings_Agree_On(int row, string diagnostics, string category)
+    [InlineData(0, "[]", "lost-cells")]
+    [InlineData(0, "[{\"severity\":\"warning\",\"code\":\"xlsx.limit.blank-rows\",\"message\":\"\"}]", "lost-cells")]
+    public void A_Re_Save_Fails_For_Cells_Both_Readings_Agree_On(int row, string diagnostics, string category)
     {
         string source = Xlsx("source.xlsx", "<row r=\"3\"><c r=\"A3\"><v>1</v></c></row>");
-        string saved = Ods("saved.ods", string.Concat(Enumerable.Repeat(Row(""), row - 1)) + Row(Cell("1")));
+        string saved = Ods("saved.ods", row == 0 ? Row("") : string.Concat(Enumerable.Repeat(Row(""), row - 1)) + Row(Cell("1")));
         string json = "{\"sourceFormat\":\"XLSX\",\"sourceDiagnostics\":" + diagnostics + ",\"results\":[{\"format\":\"ODS\",\"equal\":true," +
             "\"writeStatus\":\"success\",\"readStatus\":\"success\",\"keptAt\":" + JsonSerializer.Serialize(saved) +
             ",\"comparison\":{\"equal\":true,\"plainTextEqual\":true,\"differenceCount\":0,\"differences\":[]}}]}";
@@ -118,8 +141,12 @@ public sealed class CellPositionsTests : IDisposable
 
         Assert.Equal(category, reading.Category);
         Assert.Equal(category == "model-equal" ? CheckOutcome.Passed : CheckOutcome.Failed, reading.Check.Outcome);
-        Assert.Equal(category == "moved-cells" ? ["cells: something stands where the original file has nothing"] : [],
-            ReSaveConformance.CommonDifferences([reading]).Select(difference => difference.Text));
+        Assert.Equal(category switch
+        {
+            "moved-cells" => ["cells: something stands where the original file has nothing"],
+            "lost-cells" => ["cells: nothing is left of a sheet"],
+            _ => [],
+        }, ReSaveConformance.CommonDifferences([reading]).Select(difference => difference.Text));
     }
 
     private static string Row(string cells, string attributes = "") => $"<table:table-row{attributes}>{cells}</table:table-row>";

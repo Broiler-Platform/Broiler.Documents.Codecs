@@ -256,12 +256,14 @@ internal static class ReSaveConformance
                 " structural difference(s); plain text equal: " + comparison.GetProperty("plainTextEqual").GetBoolean() +
                 ".\n" + comparison.GetProperty("differences").ToString() : "Normalized model equal.";
             if (render) detail += "\nImages: " + pixels.Detail;
-            string? moved = MovedCell(sample.LocalPath, kept, format, target ?? format, report.Value);
+            (string? moved, string? emptied) = CellsOf(sample.LocalPath, kept, format, target ?? format, report.Value);
             if (moved is not null) detail += "\nCells: " + moved + " holds something, and is empty in the original file.";
-            CheckResult check = new("resave", name, equal && moved is null ? CheckOutcome.Passed : CheckOutcome.Failed,
+            if (emptied is not null) detail += "\nCells: nothing is left of the sheet " + emptied + ".";
+            CheckResult check = new("resave", name, equal && moved is null && emptied is null ? CheckOutcome.Passed : CheckOutcome.Failed,
                 detail, run.CommandLine(), run.Duration);
-            string category = !modelEqual ? "model-difference" : !pixels.Equal ? "render-difference" : moved is not null ? "moved-cells" : "model-equal";
-            return new(sample.Id, category, check, format, bytesEqual, source, report, pixels.Similarity, MovedCell: moved);
+            string category = !modelEqual ? "model-difference" : !pixels.Equal ? "render-difference" :
+                moved is not null ? "moved-cells" : emptied is not null ? "lost-cells" : "model-equal";
+            return new(sample.Id, category, check, format, bytesEqual, source, report, pixels.Similarity, MovedCell: moved, EmptiedSheet: emptied);
         }
         catch (Exception ex) when (ex is InvalidDataException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
         {
@@ -271,14 +273,18 @@ internal static class ReSaveConformance
     }
 
     /// <summary>
-    /// A cell of a re-saved workbook that is empty in the file it came from: the one
-    /// loss a comparison of the two as read cannot see. Null where there is none, or
-    /// where the reader said that it left rows out.
+    /// What a comparison of two workbooks as read cannot see: a cell that is empty in
+    /// the file it came from, unless the reader said that it left rows out, and a sheet
+    /// of which nothing is left.
     /// </summary>
-    private static string? MovedCell(string original, string saved, string format, string target, JsonElement report) =>
-        CellPositions.Covers(format) && CellPositions.Covers(target) &&
-        !Codes(report, "sourceDiagnostics", "warning").Any(code => code.EndsWith(".limit.blank-rows", StringComparison.Ordinal))
-            ? CellPositions.FirstMoved(original, saved) : null;
+    private static (string? Moved, string? Emptied) CellsOf(string original, string saved, string format, string target, JsonElement report)
+    {
+        if (!CellPositions.Covers(format) || !CellPositions.Covers(target))
+            return (null, null);
+
+        bool leftRowsOut = Codes(report, "sourceDiagnostics", "warning").Any(code => code.EndsWith(".limit.blank-rows", StringComparison.Ordinal));
+        return (leftRowsOut ? null : CellPositions.FirstMoved(original, saved), CellPositions.FirstEmptied(original, saved));
+    }
 
     internal static (bool Equal, double? Similarity, string Detail) EvaluateRender(JsonElement render, double threshold)
     {
@@ -374,6 +380,8 @@ internal static class ReSaveConformance
             found.Add(Generalize(difference.GetProperty("detail").GetString() ?? string.Empty));
         if (reading.MovedCell is not null)
             found.Add("cells: something stands where the original file has nothing");
+        if (reading.EmptiedSheet is not null)
+            found.Add("cells: nothing is left of a sheet");
         if (result.TryGetProperty("render", out JsonElement render) && !EvaluateRender(render, threshold).Equal)
         {
             // Once a page is added, every page after it shows other content, so
@@ -462,9 +470,10 @@ internal static class ReSaveConformance
 /// <param name="Format">The detected source format.</param>
 /// <param name="Target">The format saved in, or null for the document's own.</param>
 /// <param name="MovedCell">A cell of the new workbook that is empty in the original file, or null.</param>
+/// <param name="EmptiedSheet">A sheet of the original file of which the new workbook has nothing, or null.</param>
 internal sealed record ReSaveReading(string Id, string Category, CheckResult Check, string? Format = null,
     bool? ByteIdentical = null, JsonElement? Info = null, JsonElement? Roundtrip = null, double? MinimumPageSimilarity = null,
-    string? Target = null, string? MovedCell = null);
+    string? Target = null, string? MovedCell = null, string? EmptiedSheet = null);
 
 /// <summary>One difference many samples share.</summary>
 /// <param name="Silent">How many of them the writer warned about nothing in: by this project's contract, the defects.</param>

@@ -1196,8 +1196,9 @@ wrong place stands there on both sides. Every value below a blank row of an XLSX
 came out too high, and nothing failed. For XLSX and ODS the suite therefore also takes
 from the XML of both files which cells hold something, without any of the codecs
 (`CellPositions`). A cell of the new file that is empty in the original fails the
-document, unless the reader warned that it left rows out. A value the new file does not
-have at all is not looked for.
+document, unless the reader warned that it left rows out. So does a sheet of which
+nothing is left: a reader that finds nothing in a file finds nothing twice, and two
+empty workbooks are the same. A single value that is missing is not looked for.
 
 ### Known failures
 
