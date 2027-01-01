@@ -52,7 +52,9 @@ public sealed record UnitRounding(
     /// of the indent. No format states that level, so every reader works it out from
     /// what its own does state: DOCX counts 18-point steps to the label, RTF to the
     /// text, and ODT the lists an item is in. And text that states no font or size has
-    /// the document's: RTF falls back to 12 points, so its writer states any other.
+    /// the document's: RTF falls back to 12 points, so its writer states any other. An
+    /// error is compared by which one it is, not by its name: an ODS has codes such as
+    /// <c>Err:502</c> and names in every language.
     /// </remarks>
     public bool EffectiveValues { get; init; } = true;
 

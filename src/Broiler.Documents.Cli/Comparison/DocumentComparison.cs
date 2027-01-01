@@ -191,6 +191,9 @@ public sealed class DocumentComparison
     // text, as a CSV does. What the right sets it in is then no change.
     private bool _namesNoFont;
 
+    /// <summary>What the left document shows, by the right paragraph that shows the same error under another name.</summary>
+    private readonly Dictionary<int, string> _renamedErrors = [];
+
     private DocumentComparison(ComparisonOptions options) => Options = options;
 
     public ComparisonOptions Options { get; }
@@ -244,8 +247,12 @@ public sealed class DocumentComparison
                 !AnyText(left, style => style.FontFamily is not null || style.FontSize is not null),
         };
 
-        string leftText = comparison.Normalize(comparison.TextOf(left));
-        string rightText = comparison.Normalize(comparison.TextOf(right));
+        int[]? inOrder = options.ContentOnly ? null : comparison.MatchTablesInOrder(left, right);
+        if (inOrder is not null && options.Rounding.EffectiveValues)
+            comparison.FindRenamedErrors(left, right, inOrder);
+
+        string leftText = comparison.Normalize(comparison.TextOf(left, index => left.Paragraphs[index].Text));
+        string rightText = comparison.Normalize(comparison.TextOf(right, index => comparison.TextOnRight(right, index)));
         comparison.TextEqual = string.Equals(leftText, rightText, StringComparison.Ordinal);
         comparison.FirstTextDifference = comparison.TextEqual ? null : FirstDifference(leftText, rightText);
         _ = new FormatCodeProjector();
@@ -257,9 +264,7 @@ public sealed class DocumentComparison
         IReadOnlyList<(int? Left, int? Right)> pairs = comparison.AlignParagraphs(left, right);
         int[] leftTableMap = BuildParagraphTableMap(left);
         int[] rightTableMap = BuildParagraphTableMap(right);
-        int[] tableMatches = options.ContentOnly
-            ? MatchTablesByText(pairs, leftTableMap, rightTableMap, left.Tables.Count)
-            : comparison.MatchTablesInOrder(left, right);
+        int[] tableMatches = inOrder ?? MatchTablesByText(pairs, leftTableMap, rightTableMap, left.Tables.Count);
 
         if (withDefaults && options.Rounding.EffectiveValues && !options.IgnoreInlineStyle)
             comparison.CompareDefaults(left, right);
@@ -272,9 +277,45 @@ public sealed class DocumentComparison
     }
 
     /// <summary>The text compared as a whole: all of it, or what the compared paragraphs hold.</summary>
-    private string TextOf(RichTextDocument document) => Options.ContentOnly || Options.IgnoreEmpty
-        ? string.Join('\n', ComparedParagraphs(document).Select(index => document.Paragraphs[index].Text))
-        : document.PlainText;
+    private string TextOf(RichTextDocument document, Func<int, string> paragraph) =>
+        Options.ContentOnly || Options.IgnoreEmpty || _renamedErrors.Count > 0
+            ? string.Join('\n', ComparedParagraphs(document).Select(paragraph))
+            : document.PlainText;
+
+    /// <summary>A paragraph's text in the right document, where an error has the name it has in the left one.</summary>
+    private string TextOnRight(RichTextDocument right, int index) =>
+        _renamedErrors.TryGetValue(index, out string? text) ? text : right.Paragraphs[index].Text;
+
+    /// <summary>
+    /// Finds the cells that hold the same error under another name. An ODS has one in every
+    /// language and codes such as <c>Err:502</c>, and an XLSX neither.
+    /// </summary>
+    private void FindRenamedErrors(RichTextDocument left, RichTextDocument right, int[] tableMatches)
+    {
+        for (int table = 0; table < left.Tables.Count; table++)
+        {
+            if (tableMatches[table] < 0)
+                continue;
+
+            IReadOnlyList<TableRow> rowsL = left.Tables[table].Rows;
+            IReadOnlyList<TableRow> rowsR = right.Tables[tableMatches[table]].Rows;
+            for (int row = 0; row < Math.Min(rowsL.Count, rowsR.Count); row++)
+            {
+                foreach (TableCell cellL in rowsL[row].Cells)
+                {
+                    if (cellL is { Value.IsError: true, ParagraphCount: 1 } &&
+                        rowsR[row].Cells.FirstOrDefault(cell => cell.ColumnIndex == cellL.ColumnIndex) is { ParagraphCount: 1 } cellR &&
+                        SameError(cellL, cellR))
+                    {
+                        _renamedErrors[cellR.ParagraphIndex] = CellText(left, cellL);
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool SameError(TableCell left, TableCell right) =>
+        left.Value is { IsError: true } errorL && right.Value is { IsError: true } errorR && errorL.Error == errorR.Error;
 
     /// <summary>The paragraphs taking part in the comparison, by index.</summary>
     private int[] ComparedParagraphs(RichTextDocument document)
@@ -290,7 +331,7 @@ public sealed class DocumentComparison
         int[] leftIndexes = ComparedParagraphs(left);
         int[] rightIndexes = ComparedParagraphs(right);
         string[] leftKeys = [.. leftIndexes.Select(index => Normalize(left.Paragraphs[index].Text))];
-        string[] rightKeys = [.. rightIndexes.Select(index => Normalize(right.Paragraphs[index].Text))];
+        string[] rightKeys = [.. rightIndexes.Select(index => Normalize(TextOnRight(right, index)))];
 
         IReadOnlyList<(int? Left, int? Right)> pairs;
         if ((long)leftKeys.Length * rightKeys.Length > Options.MaxAlignmentCells)
@@ -382,6 +423,7 @@ public sealed class DocumentComparison
             ComparePair(
                 left.Paragraphs[leftIndex.Value],
                 right.Paragraphs[rightIndex.Value],
+                TextOnRight(right, rightIndex.Value),
                 leftIndex.Value,
                 rightIndex.Value,
                 leftTableMap,
@@ -393,6 +435,7 @@ public sealed class DocumentComparison
     private void ComparePair(
         RichTextParagraph left,
         RichTextParagraph right,
+        string rightText,
         int leftIndex,
         int rightIndex,
         int[] leftTableMap,
@@ -405,7 +448,7 @@ public sealed class DocumentComparison
                            rightTableMap[rightIndex] >= 0 &&
                            tableMatches[leftTableMap[leftIndex]] == rightTableMap[rightIndex];
 
-        if (!string.Equals(Normalize(left.Text), Normalize(right.Text), StringComparison.Ordinal))
+        if (!string.Equals(Normalize(left.Text), Normalize(rightText), StringComparison.Ordinal))
         {
             if (inSameTable)
             {
@@ -634,7 +677,7 @@ public sealed class DocumentComparison
                         string textL = CellText(left, cellL);
                         string textR = CellText(right, cellR);
                         string normL = Normalize(textL);
-                        string normR = Normalize(textR);
+                        string normR = Normalize(_renamedErrors.GetValueOrDefault(cellR.ParagraphIndex, textR));
 
                         if (!string.Equals(normL, normR, StringComparison.Ordinal))
                         {
