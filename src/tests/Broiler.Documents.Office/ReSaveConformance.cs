@@ -116,7 +116,11 @@ internal static class ReSaveConformance
         string[] failures = results.Where(r => r.Outcome == CheckOutcome.Failed)
             .Select(r => r.Name["resave/".Length..]).ToArray();
         string[] newFailures = [.. failures.Where(id => !prior.Contains(id))];
-        string[] nowPassing = [.. samples.Select(s => s.Id).Where(prior.Contains).Except(failures, StringComparer.Ordinal)];
+
+        // With images off, a listed document that fails by its pages would count as fixed.
+        bool complete = conversion is null || render == criterion.Pages;
+        string[] nowPassing = complete
+            ? [.. samples.Select(s => s.Id).Where(prior.Contains).Except(failures, StringComparer.Ordinal)] : [];
         IReadOnlyList<ReSaveDifference> common = CommonDifferences(readings, options.Threshold);
         if (options.JsonReport is not null)
         {
@@ -144,7 +148,7 @@ internal static class ReSaveConformance
         }
 
         if (options.Incremental || (options.Only is null && options.MaxFiles is null && selected is null))
-            FailedDocuments.Save(trackedPath, !options.Incremental ? failures :
+            FailedDocuments.Save(trackedPath, !complete ? prior.Union(failures) : !options.Incremental ? failures :
                 FailedDocuments.UpdateTracked(prior, samples.Select(s => s.Id), failures));
         OfficeReporting.WriteConsole(Console.Out, results, options.Verbose);
         return OfficeExitCodes.ForFailures(failures.Length);

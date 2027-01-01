@@ -125,6 +125,27 @@ public sealed class CrossReSaveTests : IDisposable
         Assert.Empty(again.GetProperty("newFailures").EnumerateArray());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("--incremental")]
+    public async Task Without_Images_Nothing_Is_Taken_Off_A_List(string selection)
+    {
+        // Nothing but its pages might be wrong with a listed document, and nobody looked.
+        Write("listed.fodt", Spaced("0cm"));
+        string list = ReSaveConformance.DefaultFailedPath(_repository, new ReSaveConversion("odt", "docx"));
+        FailedDocuments.Save(list, ["listed.fodt"]);
+        string[] arguments = selection.Length == 0 ? [] : [selection];
+
+        (_, JsonElement report, _) = await RunAsync("odt", "docx", [.. arguments, "--no-resave-render"]);
+        Assert.Equal(1, report.GetProperty("passed").GetInt32());
+        Assert.Empty(report.GetProperty("nowPassing").EnumerateArray());
+        Assert.Equal(["listed.fodt"], FailedDocuments.Load(list));
+
+        (_, report, _) = await RunAsync("odt", "docx", arguments);
+        Assert.Equal(["listed.fodt"], report.GetProperty("nowPassing").EnumerateArray().Select(id => id.GetString()));
+        Assert.Empty(FailedDocuments.Load(list));
+    }
+
     [Fact]
     public async Task A_Document_Already_In_The_Target_Format_Is_Left_To_The_Same_Format_Run()
     {
@@ -244,7 +265,7 @@ public sealed class CrossReSaveTests : IDisposable
         "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" " +
         "office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.text\"><office:automatic-styles>" +
         "<style:style style:name=\"P\" style:family=\"paragraph\"><style:paragraph-properties fo:margin-bottom=\"" + margin +
-        "\"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name=\"P\">text</text:p>" +
+        "\"/><style:text-properties fo:font-family=\"Arial\" fo:font-size=\"12pt\"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name=\"P\">text</text:p>" +
         "</office:text></office:body></office:document>";
 
     private static string RepositoryRoot()

@@ -67,7 +67,7 @@ internal sealed record ReSaveCriterion(string Policy, IReadOnlyList<string> Argu
                 "The target lays them out its own way, so formatting and pages are not compared.");
         }
 
-        const string whole = "Comparison: **the whole document**, allowing only for the target's rounding of measurements.";
+        const string whole = "Comparison: **text, formatting, tables, notes and pictures**, allowing only for the target's rounding of measurements.";
         if (!fromSheet)
             return new("cross-format", ["--allow-rounding"], true, whole);
 
