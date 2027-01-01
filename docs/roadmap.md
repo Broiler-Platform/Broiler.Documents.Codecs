@@ -370,13 +370,16 @@ Each item needs conformance fixtures and explicit diagnostics before it lands.
     every cell.
   The default gained `tdf123351_UnderlineGroupSapeText.docx`.
 
-  Stated values meet the first and the last of these as well, and Word states
-  them on nearly every paragraph of an RTF. So `broilerdoc` lays balanced columns
-  and rows that may split out without them (`WidowControl.ForLayout`, called by
-  `RenderPipeline`), which also brought `tdf135991.odt`, `tdf152106.odt`,
-  `sectionWithColumns.fodt` and `tdf46940_dontEquallyDistributeColumns.docx` to
-  LibreOffice's pages. Anything else that calls the layout still meets both.
-  Once the layout knows the two rules, that class can go.
+  Stated values meet the first and the last of these as well, and a third: a
+  paragraph that does not fit moves to the next page, but a shape it anchors by
+  the page stays behind and is drawn again there. Word states the values on
+  nearly every paragraph of an RTF. So `broilerdoc` lays balanced columns, rows
+  that may split and such anchors out without them (`WidowControl.ForLayout`,
+  called by `RenderPipeline`), which also brought `tdf135991.odt`,
+  `tdf152106.odt`, `sectionWithColumns.fodt` and
+  `tdf46940_dontEquallyDistributeColumns.docx` to LibreOffice's pages. Anything
+  else that calls the layout still meets all three. Once the layout handles them,
+  that class can go.
 
   DOCX and RTF state the default when they are written (`w:pPrDefault`,
   `\widowctrl`). The ODT writer does not, so a DOCX saved as ODT loses it.

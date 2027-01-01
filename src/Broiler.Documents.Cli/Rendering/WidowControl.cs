@@ -12,8 +12,8 @@ namespace Broiler.Documents.Cli.Rendering;
 /// <remarks>
 /// <para>
 /// <c>DocumentLayout</c> keeps the lines a paragraph states together wherever the
-/// paragraph stands. Two places are different, and a document Word saved as RTF
-/// states the control on nearly every paragraph, so it meets both:
+/// paragraph stands. Three places are different, and a document Word saved as RTF
+/// states the control on nearly every paragraph, so it meets them all:
 /// </para>
 /// <para>
 /// <b>A table row that may split.</b> Writer turns the control off there "for
@@ -28,6 +28,13 @@ namespace Broiler.Documents.Cli.Rendering;
 /// generated sections, 29 came out with LibreOffice's number of pages that way,
 /// and all 48 do without the control. Columns nothing follows are filled one
 /// after the other, and keep it.
+/// </para>
+/// <para>
+/// <b>A paragraph that anchors a shape placed by the page.</b> Where its first
+/// lines do not fit, the layout moves the paragraph to the next page, but leaves
+/// the shape behind and draws it again there. Of 270 generated documents, 23
+/// showed their picture twice, and so did <c>tdf135581.odt</c> saved as RTF. A
+/// shape placed by its paragraph moves with it, and keeps the control.
 /// </para>
 /// </remarks>
 internal static class WidowControl
@@ -48,6 +55,8 @@ internal static class WidowControl
             MarkSplittingRows(table, off);
         foreach (DocumentSection section in document.Sections.Where(section => IsBalanced(document, section)))
             Mark(off, section.ParagraphIndex, section.ParagraphCount, true);
+        foreach (DocumentShape shape in document.Shapes.Where(shape => shape.OffsetFromPage))
+            Mark(off, shape.ParagraphIndex, 1, true);
 
         for (int start = 0; start < off.Length; start++)
         {

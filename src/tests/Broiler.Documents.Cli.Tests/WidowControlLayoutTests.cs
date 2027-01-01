@@ -91,6 +91,23 @@ public sealed class WidowControlLayoutTests
         Assert.Equal([10, 5], lines);
     }
 
+    [Theory]
+    // Placed by the page, the picture would be drawn on both pages with the
+    // control, so its paragraph breaks where it meets the foot of the first.
+    [InlineData("shpbypage", 1440, 10)]
+    // Placed by its paragraph, it goes along to the next page.
+    [InlineData("shpbypara", 0, 9)]
+    public void A_Shape_Is_Drawn_Once(string placedBy, int top, int firstPage)
+    {
+        string shape = @"{\shp{\*\shpinst\shpleft4000\shptop" + top + @"\shpright5000\shpbottom" + (top + 400) +
+            @"\shpbxcolumn\" + placedBy + @"\shpwr3{\sp{\sn shapeType}{\sv 1}}}}";
+        string fill = string.Concat(Enumerable.Repeat(Lines(1) + @"\par ", 9));
+        LayoutPage[] pages = Pages(Read(Head + fill + Lines(4, On + shape) + @"\par}"));
+
+        Assert.Equal([firstPage, 13 - firstPage], pages.Select(page => page.Lines.Count));
+        Assert.Single(pages.SelectMany(page => page.Shapes));
+    }
+
     [Fact]
     public void The_Document_Keeps_What_It_States()
     {
