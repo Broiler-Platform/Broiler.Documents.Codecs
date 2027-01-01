@@ -67,4 +67,45 @@ public sealed class SheetRowsTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public void A_Formula_Is_Calculated_From_The_Cells_It_Names()
+    {
+        string directory = Directory.CreateTempSubdirectory("sheet-rows").FullName;
+        try
+        {
+            string source = Path.Combine(directory, "source.xlsx");
+            string target = Path.Combine(directory, "target.csv");
+            WriteWorkbook(source,
+                "<row r=\"2\"><c r=\"A2\"><v>1</v></c></row><row r=\"4\"><c r=\"A4\"><v>2</v></c></row>" +
+                "<row r=\"6\"><c r=\"A6\"><f>A2+A4</f></c></row>");
+
+            // It was #REF!: the rows had closed up, and there was no A4.
+            Assert.Equal(0, Program.Run(["extract", source, "--evaluate", "--to", "csv", "--out", target], TextWriter.Null, TextWriter.Null));
+            Assert.Equal("|1||2||3", File.ReadAllText(target).TrimEnd().ReplaceLineEndings("|"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_Sheet_Is_Found_By_Its_First_Text_Below_Blank_Rows()
+    {
+        string directory = Directory.CreateTempSubdirectory("sheet-rows").FullName;
+        try
+        {
+            string source = Path.Combine(directory, "source.xlsx");
+            string target = Path.Combine(directory, "target.csv");
+            WriteWorkbook(source, "<row r=\"3\"><c r=\"A3\" t=\"str\"><v>Title</v></c></row>");
+
+            Assert.Equal(0, Program.Run(["convert", source, "--sheet", "Title", "--out", target], TextWriter.Null, TextWriter.Null));
+            Assert.Equal("Title", File.ReadAllText(target).Trim());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

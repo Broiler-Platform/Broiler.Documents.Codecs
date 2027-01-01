@@ -346,7 +346,7 @@ broilerdoc extract report.pdf --to html --out tables.html
 - **Selection (`--table`, `--all`)**: extract a single table by 0-based index or all tables.
 - **Sub-setting (`--range`)**: extract a rectangular subgrid, column slice, or row slice (e.g. `A1:D10`, `B:D`, `2:5`).
 - **Formulas & formatting**: `--evaluate` recalculates formulas into concrete values; `--formatted` applies cell number formats.
-- **Headers & records (`--headers`)**: treats the first row as column headers, emitting JSON records (`[{"Item": "Apple", ...}]`).
+- **Headers & records (`--headers`)**: treats the first row as column headers - without `--range`, the first that holds something - emitting JSON records (`[{"Item": "Apple", ...}]`).
 - **Merged cell handling (`--fill-merged`)**: repeats root cell values across covered continuation slots.
 - **Customization (`--delimiter`, `--empty`)**: configure CSV delimiter and empty cell representation.
 

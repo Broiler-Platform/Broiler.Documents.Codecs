@@ -263,9 +263,10 @@ public static class DocumentOptions
                         return i;
                 }
 
-                if (t.Rows.Count > 0 && t.Rows[0].Cells.Count > 0)
+                // The blank rows a sheet may start with have no cells.
+                if (t.Rows.FirstOrDefault(row => row.Cells.Count > 0) is { } first)
                 {
-                    TableCell cell = t.Rows[0].Cells[0];
+                    TableCell cell = first.Cells[0];
                     if (cell.ParagraphCount > 0 && cell.ParagraphIndex < document.ParagraphCount)
                     {
                         string cellText = document.Paragraphs[cell.ParagraphIndex].Text.Trim();
