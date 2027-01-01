@@ -58,6 +58,7 @@ The result looks right and is not. The writers warn about none of it.
 | Number formats: `$13,333.33` becomes `13333.3333333333`, `12/08/08` becomes `2008-12-08` | ODS to XLSX | |
 | Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
 | List items move left: the usual 36 points of an RTF list become 18 | RTF to ODT: 20 files | `RtfReader` states no exact indent for a multiple of 18 points, and `OdtWriter` puts such an item where a level stands by default |
+| The space between the text and a header or footer that needs more room than its band: the text of the DOCX runs on into it, by 14 points in `tdf146491.odt` | ODT to DOCX | `DocxWriter` does not write `PageGeometry.HeaderSpacing` and `FooterSpacing`, which a DOCX can state only as a larger margin |
 | Tracked moves become plain insertions and deletions | DOCX to ODT | The ODT codec does not know them |
 | Vertical alignment of table cells | To RTF: 80 DOCX and 30 ODT files | `RtfWriter` and `RtfReader` know no `\clvertalc` |
 
@@ -147,7 +148,7 @@ saves Calc's samples in their own format, so nobody saw it.
 
 **Widow and orphan control in RTF**, 2027-01-01. The codec reads and writes
 `\widctlpar`, `\nowidctlpar` and, for the document, `\widowctrl`. 1,117 conversions
-came off the lists and none was added:
+came off the two lists and none was added to them:
 
 | Conversion | Failed in the first run | Now |
 | --- | ---: | ---: |
@@ -161,4 +162,7 @@ formatting of a note's last paragraph, among other things.
 
 Word states the control on nearly every paragraph of an RTF, which the layout here
 cannot take everywhere. What `broilerdoc` does about that is in the
-[roadmap](../roadmap.md), under the widow and orphan default.
+[roadmap](../roadmap.md), under the widow and orphan default. It changed the list of
+ODT to DOCX by two documents. `tdf135581.odt` passes now. `tdf146491.odt` does not
+any more: its columns used to be wrong in the same way on both sides, which hid
+that a DOCX loses the space above a footer.
