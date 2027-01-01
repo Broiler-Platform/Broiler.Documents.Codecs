@@ -593,21 +593,21 @@ public static class RtfWriter
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> reported)
     {
-        int leftTwips = (int)Math.Round(table.LeftIndent * 20);
-        double[]? prefixWidths = null;
-        if (table.ColumnWidths.Count > 0)
-        {
-            prefixWidths = new double[table.ColumnWidths.Count + 1];
-            for (int i = 0; i < table.ColumnWidths.Count; i++)
-                prefixWidths[i + 1] = prefixWidths[i] + table.ColumnWidths[i];
-        }
-
-        // The end of the last paragraph a cell wrote.
-        int written = 0;
         // RTF has only cells to say where a row starts and ends: LibreOffice passes
         // over a row's own \trleft, and stretches a row that ends before a later
         // one does to the width of that.
         var rowCells = new TableRowCells(table, wholeRows: true);
+        int leftTwips = (int)Math.Round(table.LeftIndent * 20);
+        double[]? prefixWidths = null;
+        if (rowCells.Widths.Count > 0)
+        {
+            prefixWidths = new double[rowCells.Widths.Count + 1];
+            for (int i = 0; i < rowCells.Widths.Count; i++)
+                prefixWidths[i + 1] = prefixWidths[i] + rowCells.Widths[i];
+        }
+
+        // The end of the last paragraph a cell wrote.
+        int written = 0;
         foreach (TableRow row in table.Rows)
         {
             IReadOnlyList<RowCell> cells = rowCells.Next(row);

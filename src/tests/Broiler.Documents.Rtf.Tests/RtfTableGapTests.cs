@@ -103,6 +103,16 @@ public sealed class RtfTableGapTests
     }
 
     [Fact]
+    public void A_Table_With_Wide_Gaps_Has_Widths_Of_Its_Own()
+    {
+        string rtf = Write(Table(0, [(0, 1), (70, 1)]));
+
+        // 48 points a column, where the table has none.
+        Assert.Contains(@"\cellx960\cellx" + 70 * 960 + @"\", rtf.Replace(@"\clbrdrt\brdrnone\clbrdrb\brdrnone\clbrdrl\brdrnone\clbrdrr\brdrnone", ""));
+        Assert.Contains(@"\cellx" + 71 * 960, rtf);
+    }
+
+    [Fact]
     public void Columns_Nobody_Uses_Are_Not_Filled() =>
         Assert.Equal([[1, 2]], Edges(Write(Table(16384, [(0, 1), (1, 1)]))));
 

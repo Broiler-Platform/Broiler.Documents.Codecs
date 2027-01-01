@@ -100,6 +100,30 @@ public sealed class DocxTableGapTests
         Assert.Equal(Texts(document), Texts(RoundTrip(document)));
     }
 
+    [Fact]
+    public void A_Table_With_Very_Many_Gaps_Gets_One_Cell_For_Each()
+    {
+        // 1,000 rows of 60 empty columns each.
+        RichTextDocument document = Table(0, [.. Enumerable.Range(0, 1000).Select(_ => new[] { (0, 1), (61, 1) })]);
+        XElement table = Written(document);
+
+        Assert.All(table.Elements(W + "tr"), row => Assert.Equal(3, row.Elements(W + "tc").Count()));
+        Assert.Equal(Texts(document), Texts(RoundTrip(document)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void A_Table_With_Wide_Gaps_Gives_Every_Column_A_Width(int widths)
+    {
+        // LibreOffice cannot tell where a wide cell ends otherwise.
+        XElement[] grid = [.. Written(Table(widths, [(0, 1), (70, 1)])).Element(W + "tblGrid")!.Elements(W + "gridCol")];
+
+        Assert.Equal(71, grid.Length);
+        Assert.Equal(widths, grid.Count(column => (string?)column.Attribute(W + "w") == "1000"));
+        Assert.Equal(71 - widths, grid.Count(column => (string?)column.Attribute(W + "w") == "960"));
+    }
+
     [Theory]
     // A width or two past the last cell is the table's.
     [InlineData(4, 4)]

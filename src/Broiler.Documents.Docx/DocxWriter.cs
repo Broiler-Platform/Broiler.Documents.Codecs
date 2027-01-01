@@ -780,7 +780,7 @@ public static partial class DocxWriter
         var element = new XElement(
             DocxNamespaces.Wordprocessing + "tbl",
             BuildTableProperties(table, document.StyleDefaults.ShrinksJustifiedLines ? 15 : -1),
-            BuildTableGrid(table, rowCells.Columns));
+            BuildTableGrid(rowCells.Widths));
 
         foreach (TableRow row in table.Rows)
         {
@@ -928,10 +928,10 @@ public static partial class DocxWriter
             WordAttribute("w", twips),
             WordAttribute("type", "dxa"));
 
-    private static XElement BuildTableGrid(DocumentTable table, int columns)
+    private static XElement BuildTableGrid(IReadOnlyList<double> widths)
     {
         var grid = new XElement(DocxNamespaces.Wordprocessing + "tblGrid");
-        foreach (double width in table.ColumnWidths.Take(columns))
+        foreach (double width in widths)
             grid.Add(new XElement(DocxNamespaces.Wordprocessing + "gridCol", WordAttribute("w", Twips(width))));
 
         return grid;

@@ -11,7 +11,7 @@ The categories below are exercised by `RtfConformanceTests`, `RtfLimitTests`,
 `RtfRoundTripTests`, `RtfLineSpacingTests`, `RtfSpaceRunTests`,
 `RtfDefaultFontTests`, `RtfFontNameTests`, `RtfExactLeftIndentTests`,
 `RtfUnicodeFallbackTests`, `RtfPlainCodePageTests`, `RtfTableTests` and
-`RtfParagraphPaginationTests`, plus
+`RtfParagraphPaginationTests`, `RtfTableGapTests`, plus
 `RtfResourceTableTests` (resource collection across body, running content and
 shape text), `RtfDefaultSizeTests` (inherited font sizes on export),
 `RtfSkippedDestinationTests` (what a skipped destination keeps to itself) and
@@ -388,6 +388,8 @@ no widths and is divided evenly, as a table stating no grid is.
 - `\clcbpat` is the cell's background.
 - Merged cells (`\clmgf`, `\clmrg`, `\clvmgf`, `\clvmrg`) resolve into spanned
   opening cells and continuation cells.
+- `{\*\brnocell}` in a cell says that only the file has it, as the writer does
+  (see below): the cell and its paragraph are left out, unless it holds text.
 - `\trleft`'s offset of the table from the margin is kept.
 - Positioned floating tables (`\tpos*`, `\tdfrmtxt*`, `\tpv*`, `\tph*`,
   `\tbloverlap`) are read into `TablePosition`.
@@ -562,6 +564,14 @@ mode, so `AsciiOnly=false` is reported once as
   becomes text in the outer cell, with its nested grid lost. The writer emits
   `rtf.table.nested` once and returns `Partial` with the written RTF.
   Use DOCX or ODT when the nested grid must survive.
+- **Every row has a cell in every column** up to the last the table uses, because
+  an RTF row is nothing but its cells. Where the model has none - an empty cell of
+  a sheet, one a merge above covers, a row that starts late or ends early - the
+  file gets an empty one marked `{\*\brnocell}`. Other programs have to skip a
+  `\*` group they do not know; this reader leaves the cell out again. LibreOffice
+  needs the cells at both ends: it passes over a row's own `\trleft`, and
+  stretches a row that ends before a later one does. A gap is one wide cell under
+  the same conditions as in a [DOCX](docx.md#tables).
 - **Shapes** are written as a `\shp` group at the head of the anchored
   paragraph, carrying box, fill, outline and text - all the reader takes back.
   A floating picture is instead written into its paragraph
