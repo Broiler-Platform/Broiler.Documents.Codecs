@@ -1,0 +1,119 @@
+# Cross-format re-saves: the first complete run
+
+What `office-resave-cross.yml` finds, from running every conversion of its nightly
+set over the complete corpus (LibreOffice `54dd3de`, `sw/qa/extras` and
+`sc/qa/unit/data`) before the workflow was added. The codecs are those of commit
+`9e3ac90`, where every document survives a re-save in its own format. The
+[guide](../guides/office-conformance.md#cross-format-re-save-conformance) says what a
+conversion is held to, and the lists in `tests/office/resave-cross/` are this run's.
+
+| Conversion | Documents | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| ODT to DOCX | 1,492 | 1,148 (77%) | 340 | 4 |
+| DOCX to ODT | 1,809 | 1,423 (79%) | 376 | 10 |
+| ODT to RTF | 1,492 | 419 (28%) | 1,069 | 4 |
+| RTF to ODT | 557 | 273 (49%) | 284 | 0 |
+| DOCX to RTF | 1,809 | 1,215 (67%) | 588 | 6 |
+| RTF to DOCX | 557 | 293 (53%) | 264 | 0 |
+| ODT to XLSX | 1,492 | 1,293 (87%) | 195 | 4 |
+| DOCX to XLSX | 1,809 | 1,521 (84%) | 282 | 6 |
+| ODT to ODS | 1,492 | 1,299 (87%) | 189 | 4 |
+| DOCX to ODS | 1,809 | 1,543 (86%) | 260 | 6 |
+| XLSX to ODS | 364 | 209 (57%) | 155 | 0 |
+| ODS to XLSX | 891 | 86 (10%) | 803 | 2 |
+| XLSX to ODT | 364 | 243 (67%) | 121 | 0 |
+| XLSX to DOCX | 364 | 234 (64%) | 130 | 0 |
+| ODS to ODT | 891 | 370 (42%) | 516 | 5 |
+| ODS to DOCX | 891 | 129 (15%) | 760 | 2 |
+
+Of 18,083 conversions none crashed or hung, and all 45 crash-regression inputs ended
+in a documented exit. Four wrote a part above this repository's own XML limit, which
+its reader then refused: `ods/tdf154005.ods` as DOCX and as ODT, and
+`ods/tdf168979.ods` and `xlsx/column-style-autofilter.xlsx` as DOCX.
+
+A failure is a document with at least one difference, often a small one. The
+sections below are ordered by what a loss costs the reader, not by how many
+documents it touches.
+
+## The document says something else
+
+The result looks right and is not. The writers warn about none of it.
+
+| What happens | Example | Conversions | Where |
+| --- | --- | --- | --- |
+| Text in a table cell that could be read as a number becomes one. Decimal commas are taken for thousands separators, and leading zeros and identifiers are lost | `2,345` is written as 2345, `007` as 7, `160E30` as 1.6E+32 | Text to XLSX and ODS: 24 DOCX, 11 ODT files as XLSX | `SpreadsheetWorkbook.FromRichTextDocument` in Core (`Broiler.Documents.Model`) types a cell that states no value of its own, as no text format's reader does. It keeps one that is stated, so `SpreadsheetDocumentProjection` here could state the text |
+| Text deleted by a tracked change, and hidden text, come back as ordinary text | Offer: ~~our secret price is 100~~ see annex | Text to XLSX and ODS: 60 DOCX files as XLSX, 80 ODT files as XLSX | The same two |
+| The space before a tracked change is read as part of the change, so once a replaced word is accepted it runs into the one before | the ~~old~~ new price ends as "thenew price" | Whatever is read from an ODT. Only DOCX to ODT shows it, in 13 files, because the original was read by another codec | `OdtDocumentBuilder.AppendCore` marks the space, which is still pending, with the change that comes after it |
+| Cells after a gap in a row move left | `D1` lands in column B | Sheets to DOCX (577 ODS and 99 XLSX files) and RTF | `DocxWriter.BuildTable` writes `w:gridBefore` and `w:gridAfter` and nothing for a gap between two cells; `RtfWriter` has the same gap. `OdtWriter` fills it |
+| Results that are errors disappear | `#DIV/0!`, `Err:502` | ODS to XLSX: 422 files | `OdsReader` takes the empty `office:string-value` that LibreOffice states beside the displayed error for the cell's text |
+| Formulas that refer to another sheet keep OpenDocument's notation, which is no formula in an XLSX | `SUM([Two.A1:.A2])` | ODS to XLSX. The suite cannot see it: the XLSX reader here accepts it | `OdsReader.OpenFormulaRefRegex` translates references within a sheet only |
+
+## Something is missing
+
+| What happens | Conversions | Where |
+| --- | --- | --- |
+| The font and size of text that states none. An RTF in Arial, 12 points, becomes a DOCX that names neither, and opens in the program's own | 515 ODS, 261 RTF, 77 DOCX files as ODT; 255 RTF, 499 ODS, 176 ODT files as DOCX; 550 ODS files as XLSX | `OdtWriter.BuildDefaultStyle` and `DocxWriter.BuildDocumentDefaults` leave a document's default out where text relies on it, since stated it would come back as the text's own. Saved in its own format the reader fills it in again; in another it fills in that format's |
+| Pictures and notes are dropped, and the cell keeps the character U+FFFC that stood for them. The CSV writer reports both, the XLSX and ODS writers neither | Text to XLSX and ODS: 201 DOCX files as XLSX, 115 ODT files as XLSX | `SpreadsheetDocumentProjection` |
+| Number formats: `$13,333.33` becomes `13333.3333333333`, `12/08/08` becomes `2008-12-08` | ODS to XLSX | |
+| Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
+| List items move left: the usual 36 points of an RTF list become 18 | RTF to ODT: 20 files | `RtfReader` states no exact indent for a multiple of 18 points, and `OdtWriter` puts such an item where a level stands by default |
+| Tracked moves become plain insertions and deletions | DOCX to ODT | The ODT codec does not know them |
+| Vertical alignment of table cells | To RTF: 80 DOCX and 30 ODT files | `RtfWriter` and `RtfReader` know no `\clvertalc` |
+
+Some documents fail by their pages alone: 74 ODTs as DOCX, 57 DOCX files as ODT, and 118 in the other
+conversions that compare pages. Their models are equal, and the pages show what
+the model comparison does not look at: the size of a page, its background, or where
+an object stands.
+
+## One cause, many documents
+
+Each of these is a single cause behind much of a conversion's list, and a good
+place to start. *Alone* counts the documents with no other difference reported, which
+should pass once it is fixed.
+
+| Difference | Conversion | Documents | Alone | Cause |
+| --- | --- | ---: | ---: | --- |
+| The default font and size | ODS to ODT | 515 | 507 | Left out by every writer but RTF's. The XLSX one puts Calibri, 11 points, in its place |
+|  | RTF to ODT | 261 | 238 |  |
+|  | RTF to DOCX | 255 | 237 |  |
+|  | ODS to DOCX | 499 | 177 |  |
+|  | ODT to DOCX | 176 | 163 |  |
+|  | DOCX to ODT | 77 | 61 |  |
+|  | ODS to XLSX | 550 | 142 |  |
+| Widow and orphan control | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
+|  | DOCX to RTF | 370 | 310 |  |
+| Column widths a sheet leaves to the default | XLSX to ODT | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX |
+|  | XLSX to ODS | 118 | 106 |  |
+| Names of character styles | DOCX to ODT | 143 | 122 | The ODT codec does not know them |
+| A note's reference is superscript by formatting, not by being a note | ODT to DOCX | 55 | 29 | `DocxWriter` raises the reference, as Word does, and `DocxReader` takes that for formatting of its own |
+|  | RTF to DOCX | 9 | 1 |  |
+
+## What the comparison does not look at
+
+`roundtrip` compares text, paragraph and character formatting, tables, notes and
+pictures. The rest of the model shows only in the pages, if at all. A survey of the
+same documents, with the two models compared directly, counts what else is lost:
+
+| Lost | Documents |
+| --- | --- |
+| The language of text | 1,165 DOCX and 874 ODT files as RTF, 26 DOCX files as ODT |
+| Heading levels | 165 DOCX and 169 ODT files as RTF |
+| Words in headers and footers | 30 of the 223 DOCX files that have any, as ODT. 8 of them lose all. `n780843.docx` keeps its hidden footer and loses the one that is shown |
+| Right-to-left direction of paragraphs | 20 DOCX files as ODT, 20 as RTF |
+| The widow control a DOCX has by default (`w:pPrDefault`) | 1,223 as ODT, 1,269 as RTF. The layout here does not apply it to body text yet either |
+
+The RTF codec knows neither headings nor languages, and neither it nor the ODT codec
+knows right-to-left paragraphs. Comparing all of this belongs in `roundtrip` itself,
+for every suite that runs it.
+
+No nightly saves Calc's samples in their own format either. Over the cells that hold
+something, 12 of 887 ODS files and 48 of 364 XLSX files change, 18 of the latter only
+in how many digits the same number is written with.
+
+## How the lists were made
+
+With `broilerdoc-office --resave --resave-from <from> --resave-to <to>` on Ubuntu
+24.04 at the workflow's defaults (144 dpi, 80%, 400 pages) and DejaVu Sans as the
+host face, the one the workflow makes sure of. A hosted runner may still disagree
+about a page close to the threshold. Such a document shows up as a new failure once;
+commit the lists of that run if it does.

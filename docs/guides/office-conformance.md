@@ -1147,6 +1147,94 @@ The committed failure list initially comes from the model-only recheck recorded
 in [issue #258's investigation](../notes/office-resave-issue-258.md). A full
 render-enabled run regenerates it with the new visual verdict; an incremental
 run checks only already tracked failures and cannot discover new visual failures.
+
+## Cross-format re-save conformance
+
+`office-resave-cross.yml` is the suite above for a second format: each document is
+saved in another format than its own, read back, and compared with the original.
+It finds what saving in the own format cannot, because there the reader and the
+writer agree on what to leave out. The first complete run is described in
+[its note](../notes/office-resave-cross-format.md).
+
+A conversion is written `odt>docx`, and `odt<>docx` is both directions. Every
+direction is a job of its own, and one issue joins their results. The nightly set
+is `odt<>docx odt<>rtf docx<>rtf odt<>xlsx docx<>xlsx odt<>ods docx<>ods ods<>xlsx`.
+The `pairs` dispatch input runs others: any source of `docx`, `odt`, `rtf`, `html`,
+`md`, `pdf`, `xlsx`, `ods`, `csv` and `tsv`, and any of those but `pdf` as a target,
+or `doc` and `xls`. Documents come from Writer's samples (`sw/qa/extras`) and
+spreadsheets from Calc's (`sc/qa/unit/data`), both at the pinned `corpusRevision`.
+Documents converted there and back again are not a mode of their own: if neither
+the conversion nor the format's own re-save loses anything, neither do the two.
+
+### What a conversion is held to
+
+| Conversion | Compared | `roundtrip` options |
+| --- | --- | --- |
+| Text to text | What `roundtrip` compares of the model, and every page, as in the same format | `--allow-rounding` |
+| Sheet to sheet | The same, over the cells that hold something. A sheet has no size of its own, and every reader stops somewhere else | `--allow-rounding --ignore-empty` |
+| Sheet to text | The model over the same cells, by a formula's result, which is all a text document keeps of one. Not the pages: a sheet wider than its page goes on to the right, and a text document cannot | `--allow-rounding --ignore-empty --ignore-formulas` |
+| Text to sheet | The text and whether it is shown, where each table cell stands, pictures and notes. Pages and formatting are not: paragraphs become rows | `--content-only` |
+| Anything to CSV, TSV or Markdown | As text to sheet | `--content-only` |
+
+[The command line guide](cli.md#through-a-format-other-than-the-documents-own)
+says exactly what each option leaves out. Page comparison, its threshold, the
+known rejections and the crash-regression families work as in the same format;
+a crash-regression input is converted and has to end in a documented exit. A
+document whose content is already in the target format, whatever its name says,
+is skipped.
+
+Text that states no font or size has its document's, and each format has others to
+fall back to. A default that got lost is a difference, in the model. The pages show
+only its size: the renderer is given no font directory, so it draws every family
+with one host face, and lines and pages break alike. The workflow makes sure this
+face is DejaVu Sans, which the lists below were made with.
+
+### Known failures
+
+No conversion is free of losses, so a run that failed on any of them would always
+be red and say nothing. Each conversion therefore has a list of the documents
+known to fail, `tests/office/resave-cross/<from>-to-<to>.txt`, and **its job fails
+only for a document that is not on it**. The issue counts all failures, names the
+new ones, and names listed documents that pass now.
+
+A listed document is a known failure, not an accepted one. No workflow commits the
+lists. After a fix, take them from the run's `resave-cross-lists` artifact and commit
+them with the change: a document that stays listed after it passes could fail again
+unnoticed. A run without images takes none off where pages count, because it has not
+looked at them. Adding a document takes its loss out of the verdict, and belongs in a
+commit that says why.
+
+The report leads with the **most common differences**, each counted once per
+document and without its particulars, since one missing feature can fail hundreds
+of documents. *Silent* counts the documents whose writer warned about nothing. Look
+at those first: a codec that knows it dropped something says so, and a loss nobody
+mentioned is the one a user finds out about later.
+
+### What it cannot tell you
+
+The comparison covers text, paragraph and character formatting, tables, notes and
+pictures. Headings, languages, text direction, page breaks, page setup, headers,
+footers and shapes show only in the pages, if they show there at all. The note on
+the first run [counts what gets lost of these](../notes/office-resave-cross-format.md#what-the-comparison-does-not-look-at).
+
+Every converted file is read back by this repository's own reader. What that reader
+accepts and another program does not passes here, such as a formula an XLSX keeps in
+OpenDocument's notation. And a pass is about what the source's reader imported, not
+about what it left out; the [upstream ranking](#the-upstream-ranking) looks at that.
+
+### Running one
+
+```bash
+bash eng/run-office-conformance.sh --resave --resave-from odt --resave-to docx \
+  --extras-url https://github.com/LibreOffice/core/tree/54dd3de1c918cfdde2aa261dd4fb9745520bd40b/sw/qa/extras
+bash eng/run-office-conformance.sh --resave --resave-from odt --resave-to docx --extras-dir /path/to/extras --incremental
+```
+
+`--only`, `--sample-list`, `--max-files`, `--jobs`, `--keep`, `--threshold` and the
+others apply as above. The exit code counts every failure, known or not; the
+workflow reads `newFailures` from the JSON report. Each failure's `re-run` line
+reproduces its verdict with `broilerdoc` alone.
+
 ## Legacy Office previews
 
 The DOC and XLS job runs on the digest-pinned office image independently

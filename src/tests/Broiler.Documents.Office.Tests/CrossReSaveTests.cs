@@ -32,6 +32,19 @@ public sealed class CrossReSaveTests : IDisposable
         Assert.Null(Program.Options.Parse(["--resave"]).Conversion);
     }
 
+    [Fact]
+    public void A_Committed_List_Names_Documents_Of_Its_Own_Source_Format()
+    {
+        // The lists come out of a run's artifact by hand, sixteen at a time.
+        string[] lists = Directory.GetFiles(Path.Combine(RepositoryRoot(), "tests", "office", "resave-cross"), "*.txt");
+        Assert.NotEmpty(lists);
+        foreach (string list in lists)
+        {
+            string source = Path.GetFileName(list).Split("-to-")[0];
+            Assert.All(FailedDocuments.Load(list), id => Assert.Equal(source, ExtrasConformance.FormatForExtension(id)));
+        }
+    }
+
     [Theory]
     [InlineData("--resave", "--resave-from", "odt")]
     [InlineData("--resave", "--resave-to", "docx")]

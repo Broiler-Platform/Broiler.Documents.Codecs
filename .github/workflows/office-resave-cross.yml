@@ -1,0 +1,255 @@
+name: Office cross-format re-save conformance
+
+# office-resave.yml for a second format: saves LibreOffice's sample documents in
+# another format than their own (ODT as DOCX, DOCX as XLSX, ...) with broilerdoc and
+# reports what changed. Each direction is a job of its own; one issue joins them.
+#
+# A conversion cannot keep everything, so the failures each one is known to have are
+# listed in tests/office/resave-cross/<from>-to-<to>.txt, and only a document that
+# is not listed fails its job. See docs/guides/office-conformance.md for details.
+
+on:
+  schedule:
+    # 04:15 UTC, after office-resave.
+    - cron: '15 4 * * *'
+  workflow_dispatch:
+    inputs:
+      pairs:
+        description: 'Conversions, e.g. "odt<>docx, odt>xlsx" (<> is both directions). Empty runs the nightly set'
+        required: false
+        default: ''
+      render:
+        description: Compare before/after rendered images too, where the two formats can look alike
+        type: boolean
+        required: false
+        default: true
+      threshold:
+        description: Minimum matching pixels per page, 0 to 100 percent (100 requires exact equality)
+        required: false
+        default: '80'
+      dpi:
+        description: Before/after image resolution in dots per inch
+        required: false
+        default: '144'
+      maxPages:
+        description: Maximum rendered pages per document; reaching the limit fails the image check
+        required: false
+        default: '400'
+      incremental:
+        description: 'Recheck only the failed documents each conversion tracks in the repository'
+        type: boolean
+        required: false
+        default: false
+      only:
+        description: Substring filter, or @path/to/sample-list.txt in the checkout for exact sample IDs
+        required: false
+        default: ''
+      jobs:
+        description: Concurrent documents per conversion (use fewer to reduce peak memory)
+        required: false
+        default: '4'
+      maxFiles:
+        description: Optional cap on the number of sample files per conversion
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: office-resave-cross-${{ inputs.incremental && 'incremental' || 'full' }}-${{ inputs.only && github.run_id || inputs.pairs || 'nightly' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.conversions.outputs.matrix }}
+      corpusRevision: ${{ steps.corpus.outputs.corpusRevision }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Resolve the pinned corpus revision
+        id: corpus
+        run: python3 eng/office-reference-archive.py config
+
+      - name: List the conversions
+        id: conversions
+        env:
+          OFFICE_PAIRS: ${{ inputs.pairs || '' }}
+        run: python3 eng/office-resave-cross.py matrix --pairs "$OFFICE_PAIRS"
+
+  resave:
+    name: ${{ matrix.from }} to ${{ matrix.to }}
+    needs: plan
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 120
+
+    strategy:
+      # One conversion's result says nothing about another's.
+      fail-fast: false
+      # Leaves runners for the other nightly suites and for pull requests.
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Configure temporary storage
+        run: printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # Given no font directory the renderer draws every family with one host face,
+      # and DejaVu Sans is the first it looks for. The lists of known failures were
+      # made with it, and a different face breaks lines and pages elsewhere.
+      - name: Make sure of the face that pages are drawn with
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          fi
+
+      # Inputs reach the script through the environment rather than through string
+      # interpolation, as in the other office workflows.
+      - name: Run the conversion
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OFFICE_FROM: ${{ matrix.from }}
+          OFFICE_TO: ${{ matrix.to }}
+          OFFICE_RENDER: ${{ github.event_name != 'workflow_dispatch' && 'true' || inputs.render && 'true' || 'false' }}
+          OFFICE_THRESHOLD: ${{ inputs.threshold || '80' }}
+          OFFICE_DPI: ${{ inputs.dpi || '144' }}
+          OFFICE_MAX_PAGES: ${{ inputs.maxPages || '400' }}
+          OFFICE_INCREMENTAL: ${{ inputs.incremental && 'true' || 'false' }}
+          OFFICE_ONLY: ${{ inputs.only || '' }}
+          OFFICE_EXTRAS_URL: ${{ format('https://github.com/LibreOffice/core/tree/{0}/{1}', needs.plan.outputs.corpusRevision, matrix.corpus) }}
+          OFFICE_JOBS: ${{ inputs.jobs || '4' }}
+          OFFICE_MAX_FILES: ${{ inputs.maxFiles || '' }}
+        run: |
+          CONVERSION="$OFFICE_FROM-to-$OFFICE_TO"
+          TRACKED="tests/office/resave-cross/$CONVERSION.txt"
+          RESULTS="$GITHUB_WORKSPACE/test-results/$CONVERSION"
+          ARGS=(
+            --output-dir "$RESULTS"
+            --jobs "$OFFICE_JOBS"
+            --resave
+            --resave-from "$OFFICE_FROM"
+            --resave-to "$OFFICE_TO"
+            --extras-url "$OFFICE_EXTRAS_URL"
+            --threshold "$OFFICE_THRESHOLD"
+            --dpi "$OFFICE_DPI"
+            --max-pages "$OFFICE_MAX_PAGES"
+          )
+          if [ "$OFFICE_RENDER" = "false" ]; then
+            ARGS+=(--no-resave-render)
+          fi
+          if [ "$OFFICE_INCREMENTAL" = "true" ]; then
+            ARGS+=(--incremental)
+          fi
+          if [ -n "$OFFICE_ONLY" ]; then
+            ARGS+=(--only "$OFFICE_ONLY")
+          fi
+          if [ -n "$OFFICE_MAX_FILES" ]; then
+            ARGS+=(--max-files "$OFFICE_MAX_FILES")
+          fi
+          RUNNER_STATUS=0
+          bash eng/run-office-conformance.sh "${ARGS[@]}" || RUNNER_STATUS=$?
+          if [ -f "$TRACKED" ]; then
+            cp "$TRACKED" "$RESULTS/"
+          fi
+          # 0 to 98 count failed documents; the report then says which are new.
+          if [ "$RUNNER_STATUS" -gt 98 ] || [ ! -s "$RESULTS/office-results.json" ]; then
+            echo "::error::The suite could not run (exit $RUNNER_STATUS). This is a defect in the harness and not a verdict."
+            exit 1
+          fi
+          NEW="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["newFailures"]))' "$RESULTS/office-results.json")"
+          if [ "$NEW" -gt 0 ]; then
+            echo "::error::$NEW document(s) failed that $TRACKED does not list."
+            exit 1
+          fi
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: office-resave-cross-${{ matrix.from }}-to-${{ matrix.to }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 30
+          # Re-running only the failed jobs replaces what they uploaded.
+          overwrite: true
+
+  report:
+    name: Report
+    needs: [plan, resave]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      # Every artifact holds one directory named after its conversion, so merging
+      # them gives the same layout for one conversion as for many.
+      - name: Download every conversion's results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: office-resave-cross-*
+          path: results
+          merge-multiple: true
+
+      - name: Join the reports
+        id: report
+        env:
+          OFFICE_MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          python3 eng/office-resave-cross.py report --matrix "$OFFICE_MATRIX" --results results --out report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p lists
+          find results -name '*-to-*.txt' -exec cp {} lists/ \;
+
+      - name: Create a new issue for this run
+        uses: actions/github-script@v8
+        env:
+          OFFICE_VERDICT: ${{ steps.report.outputs.verdict }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const attempt = process.env.GITHUB_RUN_ATTEMPT || '1';
+            const verdict = process.env.OFFICE_VERDICT;
+            const report = fs.readFileSync('report.md', 'utf8');
+            // Keep room for metadata within GitHub's issue body limit.
+            const details = report.length > 55000
+              ? report.slice(0, 55000) + '\n\nReport truncated; download the full artifacts.'
+              : report;
+            const issue = await github.rest.issues.create({
+              ...context.repo,
+              title: `Office cross-format re-save: run ${context.runNumber}, attempt ${attempt} (${verdict})`,
+              body: `Workflow run: ${runUrl} (attempt ${attempt})\nResult: **${verdict}**\nCommit: ${context.sha}\nTrigger: ${context.eventName}\nIncremental: ${context.payload.inputs?.incremental || 'false'}\n\n${details}`,
+            });
+            core.info(`Created ${issue.data.html_url}`);
+            await core.summary.addLink('Office cross-format re-save issue', issue.data.html_url).write();
+
+      - name: Upload the updated lists of known failures
+        uses: actions/upload-artifact@v7
+        with:
+          name: resave-cross-lists
+          path: lists/
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: true
