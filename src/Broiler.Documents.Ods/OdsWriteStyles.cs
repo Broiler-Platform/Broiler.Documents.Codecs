@@ -64,7 +64,7 @@ internal sealed class OdsWriteStyles(Action reportUnsupportedFormat)
             Bold = cell.Font.Bold, Italic = cell.Font.Italic, Underline = cell.Font.Underline, Strikethrough = cell.Font.Strikethrough,
         }, cell.WrapText)
         {
-            StatesLeft = cell.Alignment == Broiler.Documents.Model.TextAlignment.Left && (cell.Value.IsNumber || cell.Value.IsBoolean),
+            StatesLeft = cell.Alignment == Broiler.Documents.Model.TextAlignment.Left && (cell.Value.IsNumber || cell.Value.IsBoolean || cell.Value.IsError),
         };
         // A cell with no style is Calc's standard: text at the foot of the
         // cell. A top-aligned cell, the model's default, needs a style to say

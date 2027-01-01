@@ -968,12 +968,19 @@ internal static class OdsReader
                         }
                     }
                     string textContent = sb.ToString();
+                    string shown = textContent.Length > 0 ? textContent : stringValue ?? string.Empty;
+                    FormulaError? error = OdsErrorValue.Read(cElem, shown);
 
                     CellValue cellVal;
                     string cachedText;
                     bool parsedIsoDate = false;
 
-                    if (valueType is "float" or "percentage" or "currency" &&
+                    if (error is { } formulaError)
+                    {
+                        cellVal = CellValue.FromError(formulaError);
+                        cachedText = shown;
+                    }
+                    else if (valueType is "float" or "percentage" or "currency" &&
                         double.TryParse(valueAttr, NumberStyles.Float, CultureInfo.InvariantCulture, out double numVal))
                     {
                         cellVal = CellValue.FromNumber(numVal);
@@ -997,12 +1004,6 @@ internal static class OdsReader
                         {
                             cellVal = CellValue.FromText(cachedText);
                         }
-                    }
-                    else if ((string?)cElem.Attribute(OdsNamespaces.Calcext + "value-type") == "error" &&
-                             FormulaErrorExtensions.TryParse(stringValue ?? textContent, out var formulaErr))
-                    {
-                        cachedText = stringValue ?? textContent;
-                        cellVal = CellValue.FromError(formulaErr);
                     }
                     else
                     {
@@ -1091,7 +1092,7 @@ internal static class OdsReader
                         {
                             appearance = appearance with
                             {
-                                Alignment = valueType is "float" or "percentage" or "currency" or "date" or "time" or "boolean"
+                                Alignment = error is not null || valueType is "float" or "percentage" or "currency" or "date" or "time" or "boolean"
                                     ? TextAlignment.Right
                                     : TextAlignment.Left,
                             };

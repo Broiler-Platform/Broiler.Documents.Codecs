@@ -15,8 +15,8 @@ internal readonly record struct OdsCellAppearance(BColor Fill, CellBorders Borde
 
     /// <summary>
     /// Whether a left alignment is written out rather than left unstated: for
-    /// a number or truth value, whose unstated alignment Calc sets to the
-    /// right (<see cref="OdsCellStyles.StatesAlignment"/>).
+    /// a number, a truth value or an error, whose unstated alignment Calc sets
+    /// to the right (<see cref="OdsCellStyles.StatesAlignment"/>).
     /// </summary>
     public bool StatesLeft { get; init; }
 

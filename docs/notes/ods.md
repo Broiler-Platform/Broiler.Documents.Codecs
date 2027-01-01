@@ -51,12 +51,30 @@ unbounded expansion would be an out-of-memory denial of service:
 | `float` / `currency` / `percentage` cell | `office:value` |
 | `boolean` cell | `office:boolean-value` |
 | `date` cell | `office:date-value` |
+| A cell that shows an error | That error, and the text that shows it (see [Errors](#errors)) |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | `table:formula` | `TableCell.Formula`, the OpenFormula prefixes (`of:=...` or `:=...`) normalized to standard formula syntax |
 | `table:number-columns-spanned`, `table:number-rows-spanned` | Cell spans; the `<table:covered-table-cell>` elements after them are skipped or spanned accordingly |
 
 `OdsReadResult` carries both the `RichTextDocument` and the typed
 `SpreadsheetWorkbook`.
+
+### Errors
+
+ODF has no type for the error a formula comes to. LibreOffice states an empty text and
+marks the cell (`calcext:value-type="error"`). OpenOffice and old versions of
+LibreOffice state the number 0. So the reader goes by what the cell shows:
+
+- A name is the error it names, in every language LibreOffice has: `#REF!`, `#BEZUG!`,
+  `#REF !`.
+- A code is the error LibreOffice writes for it into an XLSX: `Err:502` is `#VALUE!`,
+  `Err:523` is `#N/A`. The word before the number has a form in each language too.
+- A marked cell that shows anything else is the error its `office:string-value` names, as
+  this writer states it, or `#N/A`.
+
+The text stays as it was shown, and an ODS gets it back. A cell that is not marked only
+counts as an error if it states 0, or a text that it does not show. An error stands on
+the right, like a number, unless its style says otherwise.
 
 ## Writing
 

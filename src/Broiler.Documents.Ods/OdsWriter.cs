@@ -445,7 +445,7 @@ internal static class OdsWriter
                     {
                         cellElem.Add(new XAttribute(OdsNamespaces.Office + "value-type", "string"));
                         cellElem.Add(new XAttribute(OdsNamespaces.Calcext + "value-type", "error"));
-                        cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value", cell.Value.Error.ToErrorString()));
+                        cellElem.Add(new XAttribute(OdsNamespaces.Office + "string-value", SpreadsheetErrors.NameOf(cell.Value.Error)));
                     }
                     else if (cell.Value.IsText || string.IsNullOrEmpty(cell.Formula))
                     {
