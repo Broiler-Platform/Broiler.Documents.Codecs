@@ -3,8 +3,6 @@
 # Rechecked when running the office conformance suite with --incremental.
 globalfilter/data/document_with_two_images.odt
 globalfilter/data/images_with_special_IDs.odt
-indexing/data/IndexingExport_Tables.odt
-layout/data/2024-01-19_merged-cells-on-separate-pages-vertical-alignment.odt
 layout/data/C4_must_start_on_p1.fodt
 layout/data/Cool16067_footnoteSpaceFreedBySplit.fodt
 layout/data/Cool16071_footnoteTailKeptWhenTruncated.fodt
@@ -38,7 +36,6 @@ layout/data/tdf116501.odt
 layout/data/tdf119875.odt
 layout/data/tdf122607.odt
 layout/data/tdf122607_leerzeile.odt
-layout/data/tdf128966-2-min.odt
 layout/data/tdf135035.odt
 layout/data/tdf145826.odt
 layout/data/tdf146272.odt
@@ -46,9 +43,6 @@ layout/data/tdf146704_EndnoteInSection.odt
 layout/data/tdf148897.odt
 layout/data/tdf155177-1-min.odt
 layout/data/tdf160526.fodt
-layout/data/tdf161508.fodt
-layout/data/tdf162614.fodt
-layout/data/tdf166181.fodt
 layout/data/tdf167583.fodt
 layout/data/tdf168873-paragraph-reflow.fodt
 layout/data/tdf169999.fodt
@@ -72,7 +66,6 @@ odfexport/data/spellout-numberingtypes.odt
 odfexport/data/sw_hatch.odt
 odfexport/data/tdf133507_contextualSpacingSection.odt
 odfexport/data/tdf143793_noBodyWrapping.odt
-odfexport/data/tdf159027.odt
 odfexport/data/tdf160253_ordinary_numbering.fodt
 odfexport/data/tdf160253_outline_numbering.fodt
 odfexport/data/tdf169882.odt
@@ -91,7 +84,6 @@ odfimport/data/tdf152015.odt
 odfimport/data/tdf165156.odt
 odfimport/data/tdf76349_1columnBreak.odt
 odfimport/data/tdf92586.odt
-odfimport/data/vmerge-cell-border.odt
 ooxmlexport/data/footnotesep.fodt
 ooxmlexport/data/ooo96040-2.odt
 ooxmlexport/data/page-graphic-background.odt
@@ -135,7 +127,6 @@ tiledrendering/data/numrules.odt
 uiwriter/data/DUMMY2.odt
 uiwriter/data/DUMMY2B.odt
 uiwriter/data/IndexElementsInHiddenSections.fodt
-uiwriter/data/fdo114306.odt
 uiwriter/data/fdo114306_2.odt
 uiwriter/data/fdo70807.odt
 uiwriter/data/hiddenSectionsAroundPageBreak.fodt
@@ -144,20 +135,16 @@ uiwriter/data/tdf100018-1.odt
 uiwriter/data/tdf104440.odt
 uiwriter/data/tdf113153.fodt
 uiwriter/data/tdf113445.fodt
-uiwriter/data/tdf123102.odt
 uiwriter/data/tdf130680.odt
 uiwriter/data/tdf132160.odt
 uiwriter/data/tdf132597.odt
 uiwriter/data/tdf134252.fodt
 uiwriter/data/tdf134253.odt
-uiwriter/data/tdf134931.odt
 uiwriter/data/tdf134965.odt
 uiwriter/data/tdf135056.odt
-uiwriter/data/tdf135733.odt
 uiwriter/data/tdf139127.fodt
 uiwriter/data/tdf139843.odt
 uiwriter/data/tdf140061.odt
-uiwriter/data/tdf144840.odt
 uiwriter/data/tdf34957.odt
 uiwriter/data/tdf77014.odt
 uiwriter/data/tdf87922.odt

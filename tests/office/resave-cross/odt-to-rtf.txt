@@ -14,8 +14,6 @@ htmlexport/data/tableRight.fodt
 htmlexport/data/table_cell_padding.fodt
 htmlexport/data/table_with_wide_horizontal_border.fodt
 htmlexport/data/tdf161979_metafile.fodt
-indexing/data/IndexingExport_Tables.odt
-layout/data/2024-01-19_merged-cells-on-separate-pages-vertical-alignment.odt
 layout/data/C4_must_start_on_p1.fodt
 layout/data/U-min.fodt
 layout/data/abi11870-2.odt
@@ -106,7 +104,6 @@ odfexport/data/tdf135338_firstLeftPageFooter.odt
 odfexport/data/tdf139126.odt
 odfexport/data/tdf143793_noBodyWrapping.odt
 odfexport/data/tdf150149.fodt
-odfexport/data/tdf159027.odt
 odfexport/data/tdf160253_ordinary_numbering.fodt
 odfexport/data/tdf160253_outline_numbering.fodt
 odfexport/data/tdf169882.odt
@@ -125,7 +122,6 @@ odfimport/data/tdf103025.odt
 odfimport/data/tdf123829.odt
 odfimport/data/tdf165156.odt
 odfimport/data/tdf76349_1columnBreak.odt
-odfimport/data/vmerge-cell-border.odt
 ooxmlexport/data/floattable-nested-cell-start.odt
 ooxmlexport/data/footnotesep.fodt
 ooxmlexport/data/formula-result.fodt
@@ -192,7 +188,6 @@ uiwriter/data/DUMMY2B.odt
 uiwriter/data/FrameInHiddenSection.fodt
 uiwriter/data/HiddenSection.odt
 uiwriter/data/IndexElementsInHiddenSections.fodt
-uiwriter/data/fdo114306.odt
 uiwriter/data/fdo114306_2.odt
 uiwriter/data/fdo70807.odt
 uiwriter/data/hiddenSectionsAroundPageBreak.fodt
@@ -209,7 +204,6 @@ uiwriter/data/tdf113445.fodt
 uiwriter/data/tdf115065.odt
 uiwriter/data/tdf116789.fodt
 uiwriter/data/tdf118311.fodt
-uiwriter/data/tdf123102.odt
 uiwriter/data/tdf125154.odt
 uiwriter/data/tdf130680.odt
 uiwriter/data/tdf130685.odt
@@ -223,7 +217,6 @@ uiwriter/data/tdf134931.odt
 uiwriter/data/tdf134965.odt
 uiwriter/data/tdf135056.odt
 uiwriter/data/tdf135061.odt
-uiwriter/data/tdf135733.odt
 uiwriter/data/tdf136452.fodt
 uiwriter/data/tdf139127.fodt
 uiwriter/data/tdf139843.odt
@@ -231,7 +224,6 @@ uiwriter/data/tdf140061.odt
 uiwriter/data/tdf142715.odt
 uiwriter/data/tdf144058.fodt
 uiwriter/data/tdf144317.odt
-uiwriter/data/tdf144840.odt
 uiwriter/data/tdf147180.fodt
 uiwriter/data/tdf148849.fodt
 uiwriter/data/tdf149061_moveNumParas.odt
