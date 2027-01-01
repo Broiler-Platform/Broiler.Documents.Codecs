@@ -69,6 +69,18 @@
       "sha256": "b32a363ba0993431ce8e1113534437bcf2be70913c88e33caa0d8c22a1a148c6",
       "reason": "Malformed upstream XML, not well-formed by design: a mismatched end tag in its styles. LibreOffice 24.2 refuses it too.",
       "expectedExitCode": 3
+    },
+    {
+      "id": "ods/password.ods",
+      "sha256": "93a2f2109b3e195decbd02d1dfc4c8e8035688aefe8473764ce3ad76b78b19ad",
+      "reason": "Encrypted/password-protected upstream sample (sc/qa/unit/data); no password supplied.",
+      "expectedExitCode": 3
+    },
+    {
+      "id": "ods/passwordOld.ods",
+      "sha256": "f70f7d95f3b22fed83beeac2ea031a9d3dce56147e96b2a6f1d48a3f1f2d88aa",
+      "reason": "Encrypted/password-protected upstream sample (sc/qa/unit/data); no password supplied.",
+      "expectedExitCode": 3
     }
   ]
 }

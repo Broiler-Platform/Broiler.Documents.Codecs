@@ -49,6 +49,9 @@
 #     --update-baseline        Regenerate the baseline from this run
 #     --restamp                Permit --update-baseline to change the toolchain stamp
 #     --resave                 Check normalized fidelity and images without Office tools
+#     --resave-from <format>   With --resave and --resave-to: save the corpus's documents of
+#     --resave-to <format>     one format in another instead of their own, e.g. odt and docx.
+#                              Uses tests/office/resave-cross/<from>-to-<to>.txt for tracking
 #     --no-resave-render       Disable image comparison (default: enabled, --threshold 80)
 #     --resave-render          Enable before/after image comparison
 #                              Uses tests/office/resave-failed-documents.txt for tracking
@@ -105,6 +108,8 @@ ALLOW_PENDING=false
 UPDATE_BASELINE=false
 RESTAMP=false
 RESAVE=false
+RESAVE_FROM=""
+RESAVE_TO=""
 RESAVE_RENDER=true
 FONT_SET="${BROILER_OFFICE_FONT_SET:-}"
 KEEP=false
@@ -161,6 +166,8 @@ while [[ $# -gt 0 ]]; do
         --update-baseline) UPDATE_BASELINE=true; shift ;;
         --restamp) RESTAMP=true; shift ;;
         --resave) RESAVE=true; shift ;;
+        --resave-from) RESAVE_FROM="$2"; shift 2 ;;
+        --resave-to) RESAVE_TO="$2"; shift 2 ;;
         --resave-render) RESAVE_RENDER=true; shift ;;
         --no-resave-render) RESAVE_RENDER=false; shift ;;
         --font-set) FONT_SET="$2"; shift 2 ;;
@@ -463,6 +470,8 @@ fi
 [[ "$RESTAMP" == "true" ]] && RUNNER_ARGS+=(--restamp)
 if [[ "$RESAVE" == "true" ]]; then
     RUNNER_ARGS+=(--resave)
+    [[ -n "$RESAVE_FROM" ]] && RUNNER_ARGS+=(--resave-from "$RESAVE_FROM")
+    [[ -n "$RESAVE_TO" ]] && RUNNER_ARGS+=(--resave-to "$RESAVE_TO")
     if [[ "$RESAVE_RENDER" == "false" ]]; then
         RUNNER_ARGS+=(--no-resave-render)
     fi

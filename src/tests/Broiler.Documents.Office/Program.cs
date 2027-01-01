@@ -85,7 +85,7 @@ internal static class Program
 
         Guard(workspace, root);
 
-        string failedDocsPath = options.FailedDocumentsPath ?? (options.ReSave ? ReSaveConformance.DefaultFailedPath(root) : FailedDocuments.DefaultPath(root));
+        string failedDocsPath = options.FailedDocumentsPath ?? (options.ReSave ? ReSaveConformance.DefaultFailedPath(root, options.Conversion) : FailedDocuments.DefaultPath(root));
         if (options.Incremental) _ = FailedDocuments.Load(failedDocsPath);
         if (options.SampleList is not null || options.SingleSample is not null) _ = ExtrasSelection.Resolve(options.SampleList, options.SingleSample);
         if (options.PreviousTriage is not null) _ = ExtrasTriage.Load(options.PreviousTriage);
@@ -936,7 +936,8 @@ internal static class Program
         string? FailedDocumentsPath = null,
         bool ReSave = false,
         bool ReSaveRender = true,
-        bool Legacy = false)
+        bool Legacy = false,
+        ReSaveConversion? Conversion = null)
     {
         public bool IsExtrasRun => !SeedCorpus && (ExtrasUrl is not null || ExtrasDirectory is not null ||
             SampleList is not null || SingleSample is not null || Incremental || TriageDirectory is not null || ReferencesDirectory is not null || PrepareReferences is not null || ReSave);
@@ -948,7 +949,7 @@ internal static class Program
             string? extrasUrl = null, extrasDir = null, issueOut = null, githubRepo = null;
             string? crashRegressions = null, sampleList = null, singleSample = null, triageDirectory = null, previousTriage = null;
             string? referencesDirectory = null, prepareReferences = null, referenceProducer = null, referenceDefects = null;
-            string? failedDocumentsPath = null;
+            string? failedDocumentsPath = null, resaveFrom = null, resaveTo = null;
             bool incremental = false, resaveRender = true, legacy = false;
             string axis = "all";
             var fontDirectories = new List<string>();
@@ -1033,6 +1034,8 @@ internal static class Program
                     case "--restamp": restamp = true; break;
                     case "--allow-pending-tools": allowPending = true; break;
                     case "--resave": resave = true; break;
+                    case "--resave-from": resaveFrom = Value(argument).ToLowerInvariant(); break;
+                    case "--resave-to": resaveTo = Value(argument).ToLowerInvariant(); break;
                     case "--resave-render": resaveRender = true; break;
                     case "--no-resave-render": resaveRender = false; break;
                     case "--accept-reference-mismatch": acceptReferenceMismatch = true; break;
@@ -1057,6 +1060,16 @@ internal static class Program
             if (resave && (seedCorpus || update || restamp || referencesDirectory is not null ||
                 prepareReferences is not null || previousTriage is not null || createIssue))
                 throw new ArgumentException("--resave cannot be combined with seed/baseline, reference archive, previous triage, or ranking issue options.");
+            if (resaveFrom is not null || resaveTo is not null)
+            {
+                if (!resave || resaveFrom is null || resaveTo is null)
+                    throw new ArgumentException("--resave-from and --resave-to go together, and with --resave.");
+                string[] sources = [.. ExtrasConformance.SupportedExtensions.Values.Distinct(StringComparer.Ordinal)];
+                if (!sources.Contains(resaveFrom, StringComparer.Ordinal))
+                    throw new ArgumentException("'--resave-from' takes " + string.Join(", ", sources) + ", not '" + resaveFrom + "'.");
+                if (resaveFrom == resaveTo)
+                    throw new ArgumentException("--resave alone saves every document in its own format; --resave-from and --resave-to need two formats.");
+            }
             if (legacy && (resave || seedCorpus || update || extrasUrl is not null ||
                 prepareReferences is not null || referencesDirectory is not null))
                 throw new ArgumentException("--legacy runs the dedicated DOC and XLS reference samples.");
@@ -1099,7 +1112,8 @@ internal static class Program
                 maxFiles, createIssue, seedCorpus, keep, verbose, update, restamp, allowPending, help,
                 jobs, dpi, threshold, maxPages ?? (resave ? ReSaveConformance.DefaultMaxPages : 40), TimeSpan.FromSeconds(timeout), sampleList, singleSample, triageDirectory, previousTriage,
                 referencesDirectory, prepareReferences, referenceProducer, referenceDefects, acceptReferenceMismatch,
-                incremental, failedDocumentsPath, resave, resaveRender, legacy);
+                incremental, failedDocumentsPath, resave, resaveRender, legacy,
+                resaveTo is null ? null : new ReSaveConversion(resaveFrom!, resaveTo));
         }
 
         public static void WriteUsage(TextWriter output)
@@ -1143,7 +1157,8 @@ internal static class Program
             output.WriteLine("  --font-set <name>        The name the baseline stamp records for that set.");
             output.WriteLine("  --axis <kind>            semantic, pixel, or all. (default all)");
             output.WriteLine("  --incremental            Recheck only previously failed documents tracked in the repository.");
-            output.WriteLine("  --failed-documents <path> Override tracked list (tests/office/failed-documents.txt; --resave uses resave-failed-documents.txt).");
+            output.WriteLine("  --failed-documents <path> Override tracked list (tests/office/failed-documents.txt; --resave uses resave-failed-documents.txt,");
+            output.WriteLine("                           and a conversion resave-cross/<from>-to-<to>.txt).");
             output.WriteLine("  --sample <id>            Exact extras ID to evaluate alone without a sample list file.");
             output.WriteLine("  --sample-list <path>     Exact extras IDs, one per line; fails if any is missing.");
             output.WriteLine("  --triage-dir <path>      Write structured triage, Markdown summary and top-sample replay list.");
@@ -1162,6 +1177,8 @@ internal static class Program
             output.WriteLine("  --restamp                Permit --update-baseline to change the toolchain stamp.");
             output.WriteLine("  --allow-pending-tools    Drive tools whose register row is not approved.");
             output.WriteLine("  --resave                 Compare normalized round-trip fidelity and rendered images.");
+            output.WriteLine("  --resave-from <format>   With --resave-to: save the corpus's documents of this format ...");
+            output.WriteLine("  --resave-to <format>     ... in this one instead of their own, e.g. odt and docx.");
             output.WriteLine("  --no-resave-render       Disable before/after image comparison (enabled by default).");
             output.WriteLine("  --resave-render          Enable image comparison; --threshold defaults to 80% matching pixels.");
             output.WriteLine("  -h, --help               Show this and exit 0.");

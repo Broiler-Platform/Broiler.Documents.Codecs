@@ -8,12 +8,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Broiler.Documents.Corpus;
 
 namespace Broiler.Documents.Office;
 
-/// <summary>Normalized same-format round trips, independent of the rendering toolchain.</summary>
+/// <summary>
+/// Normalized round trips, independent of the rendering toolchain: each document
+/// in its own format, or with a <see cref="ReSaveConversion"/> in another.
+/// </summary>
 internal static class ReSaveConformance
 {
     /// <summary>
@@ -22,13 +26,15 @@ internal static class ReSaveConformance
     /// </summary>
     public const int DefaultMaxPages = 400;
 
-    public static string DefaultFailedPath(string root) =>
-        Path.Combine(root, "tests", "office", "resave-failed-documents.txt");
+    public static string DefaultFailedPath(string root, ReSaveConversion? conversion = null) => conversion is null
+        ? Path.Combine(root, "tests", "office", "resave-failed-documents.txt")
+        : Path.Combine(root, "tests", "office", "resave-cross", conversion.Name + ".txt");
 
     public static async Task<int> RunAsync(Program.Options options, BroilerDocTool tool,
         string workspace, string root)
     {
-        string trackedPath = options.FailedDocumentsPath ?? DefaultFailedPath(root);
+        ReSaveConversion? conversion = options.Conversion;
+        string trackedPath = options.FailedDocumentsPath ?? DefaultFailedPath(root, conversion);
         var prior = FailedDocuments.Load(trackedPath);
         IReadOnlySet<string>? selected = options.Incremental ? prior :
             ExtrasSelection.Resolve(options.SampleList, options.SingleSample);
@@ -43,11 +49,8 @@ internal static class ReSaveConformance
 
         IReadOnlyList<ExtrasSample> samples = selected is { Count: 0 } ? [] :
             await ExtrasConformance.AcquireSamplesAsync(workspace, options.ExtrasUrl, options.ExtrasDirectory,
-                options.Incremental ? null : options.Only, options.MaxFiles, selected).ConfigureAwait(false);
+                options.Incremental ? null : options.Only, options.MaxFiles, selected, conversion?.From).ConfigureAwait(false);
         ExtrasSelection.RequireAll(selected, samples);
-        Console.WriteLine("corpus      " + samples.Count + " re-save sample(s)");
-        Console.WriteLine("axis        normalized round-trip fidelity" + (options.ReSaveRender
-            ? " + images (" + options.Threshold.ToString(CultureInfo.InvariantCulture) + "% matching pixels)" : string.Empty));
         Console.WriteLine("workspace   " + workspace);
 
         var crashes = CrashRegressions.Load(options.CrashRegressions ??
@@ -59,10 +62,32 @@ internal static class ReSaveConformance
             throw new InvalidDataException("Could not read the tool's format capabilities: " + catalogRun.StandardError);
         var writable = formats.EnumerateArray().Where(f => f.GetProperty("canWrite").GetBoolean())
             .Select(f => f.GetProperty("name").GetString()!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string? target = conversion is null ? null : CodecFor(formats, conversion.To);
+        ReSaveCriterion criterion = target is null ? ReSaveCriterion.SameFormat
+            : ReSaveCriterion.For(CodecFor(formats, conversion!.From, writing: false), target);
+        bool render = options.ReSaveRender && criterion.Pages;
+        Console.WriteLine("corpus      " + samples.Count + " re-save sample(s)" + (conversion is null ? string.Empty : ", " + conversion));
+        Console.WriteLine("axis        " + criterion.Policy + (render
+            ? " + images (" + options.Threshold.ToString(CultureInfo.InvariantCulture) + "% matching pixels)" : string.Empty));
         var rows = new ConcurrentBag<ReSaveReading>();
         await Parallelism.ForEachAsync(samples, options.Jobs, async sample =>
         {
             string? family = crashes.FamilyOf(sample);
+            if (family is not null && target is not null)
+            {
+                // Its own format is checked by the same-format run. Here the
+                // conversion has to end in an answer too, whatever it holds.
+                ToolRun converted = await tool.RunAsync(["roundtrip", sample.LocalPath, "--via", target, "--json", "--quiet"])
+                    .ConfigureAwait(false);
+                string name = "resave/" + sample.Id;
+                rows.Add(new ReSaveReading(sample.Id, "crash-regression", ExtrasConformance.IsHandledExit(converted.ExitCode)
+                    ? CheckResult.Pass("resave", name, converted.Duration) with
+                    {
+                        Detail = "Crash-regression input: converted or refused with a documented exit; fidelity not compared.",
+                    }
+                    : CheckResult.ExpectExit("resave", name, 0, converted), Target: target));
+                return;
+            }
             if (family is not null)
             {
                 var robust = await ExtrasConformance.EvaluateCrashRegressionAsync(tool, sample, family,
@@ -78,21 +103,35 @@ internal static class ReSaveConformance
             }
             rows.Add(await EvaluateAsync(sample, Path.Combine(workspace, "resave", sample.Id),
                 writable, known, arguments => tool.RunAsync(arguments), options.ReSaveRender, options.Threshold,
-                options.Dpi, options.MaxPages, options.FontDirectories, options.Keep).ConfigureAwait(false));
+                options.Dpi, options.MaxPages, options.FontDirectories, options.Keep, target).ConfigureAwait(false));
         }).ConfigureAwait(false);
         ReSaveReading[] readings = rows.OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
         CheckResult[] results = readings.Select(r => r.Check).ToArray();
         var header = new RunHeader(tool.Description, null, null, options.FontSet,
-            System.Runtime.InteropServices.RuntimeInformation.OSDescription, options.ReSaveRender ? options.Dpi : 0, false);
+            System.Runtime.InteropServices.RuntimeInformation.OSDescription, render ? options.Dpi : 0, false);
+
+        // The list says which failures are known. What a conversion loses may stay
+        // known for long, so the two that matter are told apart from it: a document
+        // that failed and is not listed, and one that is listed and passed.
+        string[] failures = results.Where(r => r.Outcome == CheckOutcome.Failed)
+            .Select(r => r.Name["resave/".Length..]).ToArray();
+        string[] newFailures = [.. failures.Where(id => !prior.Contains(id))];
+        string[] nowPassing = [.. samples.Select(s => s.Id).Where(prior.Contains).Except(failures, StringComparer.Ordinal)];
+        IReadOnlyList<ReSaveDifference> common = CommonDifferences(readings, options.Threshold);
         if (options.JsonReport is not null)
         {
             OfficeReporting.WriteJson(options.JsonReport, results, [], [], header, threshold: options.Threshold);
             var json = JsonNode.Parse(File.ReadAllText(options.JsonReport))!.AsObject();
-            json["comparisonPolicy"] = options.ReSaveRender ? "normalized-roundtrip-render-v1" : "normalized-roundtrip-v1";
-            json["renderEnabled"] = options.ReSaveRender;
+            var camelCase = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            json["comparisonPolicy"] = criterion.Policy + (render ? "-render-v1" : "-v1");
+            json["renderEnabled"] = render;
             json["renderThreshold"] = options.Threshold;
-            json["resaves"] = JsonSerializer.SerializeToNode(readings,
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            json["from"] = conversion?.From;
+            json["to"] = conversion?.To;
+            json["newFailures"] = JsonSerializer.SerializeToNode(newFailures);
+            json["nowPassing"] = JsonSerializer.SerializeToNode(nowPassing);
+            json["commonDifferences"] = JsonSerializer.SerializeToNode(common, camelCase);
+            json["resaves"] = JsonSerializer.SerializeToNode(readings, camelCase);
             File.WriteAllText(options.JsonReport, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         if (options.JUnitReport is not null)
@@ -100,11 +139,10 @@ internal static class ReSaveConformance
         if (options.IssueReport is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(options.IssueReport))!);
-            File.WriteAllText(options.IssueReport, Markdown(readings, options.ReSaveRender, options.Threshold));
+            File.WriteAllText(options.IssueReport, Markdown(readings, render, options.Threshold,
+                conversion, criterion, newFailures, nowPassing, common));
         }
 
-        string[] failures = results.Where(r => r.Outcome == CheckOutcome.Failed)
-            .Select(r => r.Name["resave/".Length..]).ToArray();
         if (options.Incremental || (options.Only is null && options.MaxFiles is null && selected is null))
             FailedDocuments.Save(trackedPath, !options.Incremental ? failures :
                 FailedDocuments.UpdateTracked(prior, samples.Select(s => s.Id), failures));
@@ -112,10 +150,25 @@ internal static class ReSaveConformance
         return OfficeExitCodes.ForFailures(failures.Length);
     }
 
+    /// <summary>The codec that owns a format key, as <c>roundtrip</c> names it: <c>md</c> is Markdown.</summary>
+    private static string CodecFor(JsonElement formats, string key, bool writing = true)
+    {
+        foreach (JsonElement format in formats.EnumerateArray())
+        {
+            string name = format.GetProperty("name").GetString()!;
+            if ((string.Equals(name, key, StringComparison.OrdinalIgnoreCase) ||
+                 format.GetProperty("fileExtensions").EnumerateArray().Any(extension => extension.GetString() == "." + key)) &&
+                (!writing || format.GetProperty("canWrite").GetBoolean()))
+                return name;
+        }
+
+        throw new InvalidDataException("This tool " + (writing ? "does not write " : "has no codec for ") + key + ".");
+    }
+
     internal static async Task<ReSaveReading> EvaluateAsync(ExtrasSample sample, string outputDirectory,
         IReadOnlySet<string> writable, ReSaveRejections known, Func<string[], Task<ToolRun>> run,
         bool render = true, double threshold = 80, int dpi = 144, int maxPages = DefaultMaxPages,
-        IReadOnlyList<string>? fontDirectories = null, bool keepImages = false)
+        IReadOnlyList<string>? fontDirectories = null, bool keepImages = false, string? target = null)
     {
         string name = "resave/" + sample.Id;
         ToolRun info = await run(["info", sample.LocalPath, "--json", "--quiet"]).ConfigureAwait(false);
@@ -132,14 +185,21 @@ internal static class ReSaveConformance
             return new(sample.Id, "invalid-report", CheckResult.Fail("resave", name,
                 "info succeeded without a detected format in its JSON report.", info.CommandLine()));
         string format = formatValue.GetString()!;
-        if (!writable.Contains(format))
+        string via = target ?? format;
+        if (target is not null && string.Equals(format, target, StringComparison.OrdinalIgnoreCase))
+            return new(sample.Id, "same-format", CheckResult.Skip("resave", name, "Detected " + format +
+                ", the target format: the same-format re-save covers it.") with { Command = info.CommandLine() }, format, Info: source, Target: target);
+        if (!writable.Contains(via))
             return new(sample.Id, "unsupported-write", CheckResult.Skip("resave", name,
                 "Detected " + format + ": the composed codec cannot write this format.") with { Command = info.CommandLine() }, format, Info: source);
 
+        ReSaveCriterion criterion = ReSaveCriterion.For(format, via);
+        render &= criterion.Pages;
         Directory.CreateDirectory(outputDirectory);
         // The CLI picks its canonical extension and reads the serialized file back.
-        var arguments = new List<string> { "roundtrip", sample.LocalPath, "--via", format,
+        var arguments = new List<string> { "roundtrip", sample.LocalPath, "--via", via,
             "--keep", outputDirectory, "--json", "--quiet" };
+        arguments.AddRange(criterion.Arguments);
         if (render)
         {
             arguments.AddRange(["--render", "--max-different-ratio", ((100 - threshold) / 100).ToString("R", CultureInfo.InvariantCulture),
@@ -150,10 +210,10 @@ internal static class ReSaveConformance
                     "--diff", Path.Combine(outputDirectory, "diff-{page}.png")]);
         }
         ToolRun trip = await run([.. arguments]).ConfigureAwait(false);
-        return EvaluateRoundtrip(sample, format, source, trip, render, threshold);
+        return EvaluateRoundtrip(sample, format, source, trip, render, threshold, target) with { Target = target };
     }
 
-    internal static ReSaveReading EvaluateRoundtrip(ExtrasSample sample, string format, JsonElement? source, ToolRun run, bool render = true, double threshold = 80)
+    internal static ReSaveReading EvaluateRoundtrip(ExtrasSample sample, string format, JsonElement? source, ToolRun run, bool render = true, double threshold = 80, string? target = null)
     {
         string name = "resave/" + sample.Id;
         JsonElement? report = run.Json();
@@ -165,7 +225,7 @@ internal static class ReSaveConformance
             JsonElement result = report.Value.GetProperty("results")[0];
             if (report.Value.GetProperty("results").GetArrayLength() != 1 ||
                 !string.Equals(report.Value.GetProperty("sourceFormat").GetString(), format, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(result.GetProperty("format").GetString(), format, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(result.GetProperty("format").GetString(), target ?? format, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("roundtrip reported a different format or result count");
             if ((result.TryGetProperty("writeStatus", out JsonElement writeStatus) && writeStatus.GetString() == "rejected") ||
                 (result.TryGetProperty("readStatus", out JsonElement readStatus) && readStatus.GetString() == "rejected"))
@@ -253,13 +313,114 @@ internal static class ReSaveConformance
         return page.GetProperty("sizeDiffers").GetBoolean();
     }
 
-    internal static string Markdown(IReadOnlyList<ReSaveReading> readings, bool render = true, double threshold = 80)
+    /// <summary>
+    /// What the failures have in common: each difference without its particulars,
+    /// the most widespread first. One missing feature can fail hundreds of
+    /// documents, and a list of documents does not show that.
+    /// </summary>
+    internal static IReadOnlyList<ReSaveDifference> CommonDifferences(IReadOnlyList<ReSaveReading> readings, double threshold = 80)
     {
-        var text = new StringBuilder("# Office re-save conformance\n\n");
-        text.AppendLine("Comparison: **normalized round-trip fidelity**. Byte identity is informational.");
+        var groups = new Dictionary<string, (int Samples, int Silent, string Example)>(StringComparer.Ordinal);
+        foreach (ReSaveReading reading in readings.Where(r => r.Check.Outcome == CheckOutcome.Failed))
+        {
+            (IReadOnlyCollection<string> differences, bool reported) = DifferencesOf(reading, threshold);
+            foreach (string difference in differences)
+            {
+                (int samples, int silent, string example) = groups.GetValueOrDefault(difference, (0, 0, reading.Id));
+                groups[difference] = (samples + 1, silent + (reported ? 0 : 1), example);
+            }
+        }
+
+        return [.. groups.Select(group => new ReSaveDifference(
+                group.Key, group.Value.Samples, group.Value.Silent, group.Value.Example))
+            .OrderByDescending(difference => difference.Samples)
+            .ThenBy(difference => difference.Text, StringComparer.Ordinal)
+            .Take(50)];
+    }
+
+    /// <returns>A reading's distinct differences, and whether a codec warned that it dropped or changed something.</returns>
+    private static (IReadOnlyCollection<string> Differences, bool Reported) DifferencesOf(ReSaveReading reading, double threshold)
+    {
+        if (reading.Category is "read-failure" or "invalid-report" ||
+            reading.Roundtrip is not JsonElement roundtrip ||
+            !roundtrip.TryGetProperty("results", out JsonElement results) || results.GetArrayLength() != 1)
+            return ([reading.Category], false);
+
+        JsonElement result = results[0];
+        string[] errors = [.. Codes(result, "error")];
+        bool reported = errors.Length > 0 || Codes(result, "warning").Any();
+        if (reading.Category == "roundtrip-failure")
+            return (errors.Length > 0 ? [.. errors.Select(code => "rejected: " + code).Distinct()] : [reading.Category], reported);
+
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement difference in result.GetProperty("comparison").GetProperty("differences").EnumerateArray())
+            found.Add(Generalize(difference.GetProperty("detail").GetString() ?? string.Empty));
+        if (result.TryGetProperty("render", out JsonElement render) && !EvaluateRender(render, threshold).Equal)
+        {
+            // Once a page is added, every page after it shows other content, so
+            // the pixels of those say nothing more.
+            found.Add(render.GetProperty("beforeTruncated").GetBoolean() || render.GetProperty("afterTruncated").GetBoolean()
+                ? "images: more pages than --max-pages"
+                : render.GetProperty("beforePageCount").GetInt32() != render.GetProperty("afterPageCount").GetInt32()
+                ? "images: number of pages"
+                : render.GetProperty("pages").EnumerateArray().Any(HasDistinctPageSize) ? "images: size of a page"
+                : "images: a page below the threshold");
+        }
+
+        return (found, reported);
+    }
+
+    private static IEnumerable<string> Codes(JsonElement result, string severity) =>
+        new[] { "writeDiagnostics", "readDiagnostics" }
+            .Where(list => result.TryGetProperty(list, out _))
+            .SelectMany(list => result.GetProperty(list).EnumerateArray())
+            .Where(diagnostic => diagnostic.GetProperty("severity").GetString() == severity)
+            .Select(diagnostic => diagnostic.GetProperty("code").GetString() ?? "?");
+
+    /// <summary>
+    /// A difference without what belongs to one sample: its text, its numbers and
+    /// its column. Whether there was any text stays, because an empty paragraph
+    /// too many and a sentence lost are different findings.
+    /// </summary>
+    internal static string Generalize(string detail)
+    {
+        // A document's text may hold quotes of its own, so it is cut off rather than matched.
+        Match text = Regex.Match(detail, "(?<what>(text|value) differs|document|only on (left|right)): \"(?<empty>\"\\)?$)?");
+        if (text.Success)
+        {
+            detail = detail[..(text.Groups["what"].Index + text.Groups["what"].Length)] +
+                (text.Groups["empty"].Success ? " (empty)" : string.Empty) +
+                (detail[..text.Index].Contains("note content differs (", StringComparison.Ordinal) ? ")" : string.Empty);
+        }
+
+        detail = Regex.Replace(detail, "\"[^\"]+\"", "\"...\"");
+        detail = Regex.Replace(detail, "^column [A-Z]+ ", "column ");
+        return Regex.Replace(detail, @"-?\d+(\.\d+)?", "#");
+    }
+
+    internal static string Markdown(IReadOnlyList<ReSaveReading> readings, bool render = true, double threshold = 80,
+        ReSaveConversion? conversion = null, ReSaveCriterion? criterion = null, IReadOnlyList<string>? newFailures = null,
+        IReadOnlyList<string>? nowPassing = null, IReadOnlyList<ReSaveDifference>? common = null)
+    {
+        criterion ??= ReSaveCriterion.SameFormat;
+        var text = new StringBuilder("# Office re-save conformance" + (conversion is null ? string.Empty : ": " + conversion) + "\n\n");
+        text.AppendLine(criterion.Description + " Byte identity is informational.");
         text.AppendLine(render ? $"Images: enabled; every page must have at least {threshold.ToString(CultureInfo.InvariantCulture)}% matching pixels, equal page counts/sizes, and no truncation."
             : "Images: disabled (model-only comparison).");
         text.AppendLine($"\nSamples: {readings.Count}; passed: {readings.Count(r => r.Check.Outcome == CheckOutcome.Passed)}; failed: {readings.Count(r => r.Check.Outcome == CheckOutcome.Failed)}; skipped: {readings.Count(r => r.Check.Outcome == CheckOutcome.Skipped)}.");
+        if (newFailures is { Count: > 0 })
+            text.AppendLine($"\nFailing and not in the tracked list: {newFailures.Count}. {Ids(newFailures)}");
+        if (nowPassing is { Count: > 0 })
+            text.AppendLine($"\nIn the tracked list and not failing any more: {nowPassing.Count}. {Ids(nowPassing)}");
+        if (common is { Count: > 0 })
+        {
+            text.AppendLine("\n## Most common differences\n");
+            text.AppendLine("One document can have several. *Silent* counts those for which no codec warned about anything.\n");
+            text.AppendLine("| Documents | Silent | Difference | Example |");
+            text.AppendLine("| ---: | ---: | --- | --- |");
+            foreach (ReSaveDifference difference in common.Take(12))
+                text.AppendLine($"| {difference.Samples} | {difference.Silent} | {difference.Text.Replace("|", "\\|", StringComparison.Ordinal)} | `{difference.Example}` |");
+        }
         foreach (var group in readings.GroupBy(r => r.Category).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             text.AppendLine($"\n## {group.Key}: {group.Count()}\n");
@@ -274,7 +435,17 @@ internal static class ReSaveConformance
         text.AppendLine("\nDownload the workflow artifact for every sample, full diagnostics, and reproduction commands.");
         return text.ToString();
     }
+
+    private static string Ids(IReadOnlyList<string> ids) =>
+        string.Join(", ", ids.Take(20).Select(id => "`" + id + "`")) + (ids.Count > 20 ? ", ..." : ".");
 }
 
+/// <param name="Format">The detected source format.</param>
+/// <param name="Target">The format saved in, or null for the document's own.</param>
 internal sealed record ReSaveReading(string Id, string Category, CheckResult Check, string? Format = null,
-    bool? ByteIdentical = null, JsonElement? Info = null, JsonElement? Roundtrip = null, double? MinimumPageSimilarity = null);
+    bool? ByteIdentical = null, JsonElement? Info = null, JsonElement? Roundtrip = null, double? MinimumPageSimilarity = null,
+    string? Target = null);
+
+/// <summary>One difference many samples share.</summary>
+/// <param name="Silent">How many of them no codec warned about: by this project's contract, the defects.</param>
+internal sealed record ReSaveDifference(string Text, int Samples, int Silent, string Example);
