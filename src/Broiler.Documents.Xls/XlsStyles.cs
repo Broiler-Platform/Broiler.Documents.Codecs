@@ -172,7 +172,7 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
                 return (value, value.Format());
             }
 
-            var date = CellDateSerial.FromSerial(serial);
+            var date = CellDateSerial.FromSerial(SpreadsheetNumberFormats.ToShow(serial));
             if (date == DateTime.MinValue || date == DateTime.MaxValue)
             {
                 WarnNumber(offset);
@@ -196,7 +196,7 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
 
         if (recognized)
         {
-            try { return (value, CellNumberFormatter.Format(value, format).Text); }
+            try { return (value, CellNumberFormatter.Format(clock ? CellValue.FromNumber(SpreadsheetNumberFormats.ToShow(serial)) : value, format).Text); }
             catch (FormatException) { /* Keep the underlying typed value. */ }
             catch (ArgumentException) { /* Keep the underlying typed value. */ }
         }

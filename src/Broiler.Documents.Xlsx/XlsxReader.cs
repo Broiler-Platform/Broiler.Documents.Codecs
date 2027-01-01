@@ -700,7 +700,7 @@ internal static class XlsxReader
                             }
                             else
                             {
-                                DateTime dt = CellDateSerial.FromSerial(cellVal.Number);
+                                DateTime dt = CellDateSerial.FromSerial(SpreadsheetNumberFormats.ToShow(cellVal.Number));
                                 if (dt == DateTime.MinValue || dt == DateTime.MaxValue)
                                 {
                                     cachedText = cellVal.Format();
@@ -717,7 +717,8 @@ internal static class XlsxReader
                         }
                         else if (SpreadsheetNumberFormats.IsDateOrTimeFormat(numFmtId, formatCode))
                         {
-                            cachedText = CellNumberFormatter.Format(cellVal, formatCode).Text;
+                            cachedText = CellNumberFormatter.Format(
+                                CellValue.FromNumber(SpreadsheetNumberFormats.ToShow(cellVal.Number)), formatCode).Text;
                         }
                         else
                         {

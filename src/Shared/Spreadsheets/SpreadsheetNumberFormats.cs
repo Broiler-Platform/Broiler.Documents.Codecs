@@ -116,6 +116,14 @@ internal static class SpreadsheetNumberFormats
         return calendar || clock || elapsed;
     }
 
+    /// <summary>
+    /// A serial number to take apart into a date and a time for showing it. The part of
+    /// a day that stands for a time is seldom exact: 01:00 may be stored a hair too low,
+    /// and cut off at the minute that says 00:59. This adds a tenth of a millisecond,
+    /// more than such an error and less than any format shows.
+    /// </summary>
+    public static double ToShow(double serial) => serial + 0.0001 / 86_400;
+
     public static double Normalize1904Serial(double serial)
     {
         double shifted = serial + 1462;
