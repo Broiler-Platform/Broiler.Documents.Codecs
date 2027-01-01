@@ -584,7 +584,7 @@ internal static class XlsxWriter
                     else if (cell.Value.IsError)
                     {
                         cElem.SetAttributeValue("t", "e");
-                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", cell.Value.Error.ToErrorString()));
+                        cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", SpreadsheetErrors.NameOf(cell.Value.Error)));
                     }
                     else if (cell.Value.IsText || !string.IsNullOrEmpty(cell.CachedText))
                     {
@@ -606,7 +606,7 @@ internal static class XlsxWriter
                 else if (cell.Value.IsError)
                 {
                     cElem.Add(new XAttribute("t", "e"));
-                    cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", cell.Value.Error.ToErrorString()));
+                    cElem.Add(new XElement(XlsxNamespaces.Spreadsheet + "v", SpreadsheetErrors.NameOf(cell.Value.Error)));
                 }
                 else
                 {

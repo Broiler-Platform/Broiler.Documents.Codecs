@@ -696,10 +696,11 @@ internal static class XlsxReader
                     }
                     else if (typeAttr == "e")
                     {
-                        FormulaError err = FormulaError.Syntax;
-                        if (!string.IsNullOrEmpty(valStr))
-                            FormulaErrorExtensions.TryParse(valStr, out err);
-                        cellVal = CellValue.FromError(err);
+                        // The model has no name for #NULL!. An unknown error is #N/A, as in LibreOffice.
+                        cellVal = CellValue.FromError(
+                            string.IsNullOrEmpty(valStr) ? FormulaError.Syntax :
+                            FormulaErrorExtensions.TryParse(valStr, out FormulaError known) ? known :
+                            valStr == "#NULL!" ? FormulaError.None : FormulaError.NA);
                         cachedText = valStr ?? "#ERROR!";
                     }
                     else if (typeAttr == "str")

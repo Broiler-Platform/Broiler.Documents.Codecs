@@ -57,7 +57,7 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 | `t="s"` | Shared string, by index |
 | `t="inlineStr"` | Inline string from `<is><t>` |
 | `t="b"` | Boolean (`1` true, `0` false) |
-| `t="e"` | Error text (e.g. `#REF!`, `#VALUE!`, `#DIV/0!`) |
+| `t="e"` | Error (e.g. `#REF!`, `#VALUE!`, `#DIV/0!`). `#NULL!`, for which the model has no name, is one without a name, and an unknown one is `#N/A`, as in LibreOffice |
 | `t="str"` | Cached string result of a formula |
 | No type / numeric | IEEE 754 floating-point or integer; a serial date with a date number format becomes an ISO-8601 date |
 | `t="d"` | A date, a time, both or a duration in ISO 8601, as the serial number it stands for. Excel writes these into Strict workbooks, other programs into any |
@@ -112,7 +112,8 @@ The writer produces an OPC XLSX package:
 - `xl/worksheets/sheet{N}.xml`: sheet dimensions, column widths, rows, cells
   (coordinates, types, values, and formulas), and merge cells. Typed formula
   caches carry their value type, including Boolean, error, and empty strings.
-  A formula with an empty model value has no saved cache.
+  A formula with an empty model value has no saved cache. An error gets a name
+  the format knows, the nearest one where the model's or an ODS's has no equal.
 
 ## Diagnostics
 
