@@ -54,6 +54,24 @@ public sealed class RoundtripRenderTests : IDisposable
     }
 
     [Fact]
+    public void A_Page_Only_One_Side_Has_Is_Kept_And_Not_Compared()
+    {
+        // Markdown has no page break, so the second page is lost.
+        string source = _cli.Path("breaks.html");
+        File.WriteAllText(source, "<p>first</p><p style='page-break-before:always'>second</p>");
+        var json = CliHarness.RunExpecting(5, "roundtrip", source, "--via", "markdown", "--render",
+            "--dpi", "24", "--render-out", _cli.Path("{side}-{page}.png"), "--json", "--quiet").Json();
+        JsonNode render = json["results"]![0]!["render"]!;
+        Assert.Equal(2, render["beforePageCount"]!.GetValue<int>());
+        Assert.Equal(1, render["afterPageCount"]!.GetValue<int>());
+        Assert.Equal([_cli.Path("before-001.png"), _cli.Path("before-002.png")],
+            render["beforeImages"]!.AsArray().Select(path => path!.GetValue<string>()));
+        Assert.Single(render["afterImages"]!.AsArray());
+        Assert.True(File.Exists(_cli.Path("before-002.png")));
+        Assert.Equal(1, Assert.Single(render["pages"]!.AsArray())!["page"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void A_Picture_That_States_No_Size_Survives_An_Odt_Re_Save()
     {
         // tdf148897.odt: ODF cannot say "the picture's own size", so the reader

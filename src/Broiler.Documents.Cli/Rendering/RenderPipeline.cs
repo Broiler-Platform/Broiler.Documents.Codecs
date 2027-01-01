@@ -57,6 +57,55 @@ public sealed class RenderOutcome : IDisposable
 }
 
 /// <summary>
+/// A document laid out and drawn one page at a time, for a caller that does not
+/// need every page at once. A page at 144 dpi is eight megabytes, and a sheet can
+/// run to hundreds of them.
+/// </summary>
+public sealed class RenderSession : IDisposable
+{
+    private readonly ImageStore _images;
+    private readonly DocumentRasterizer _rasterizer;
+    private bool _disposed;
+
+    internal RenderSession(LayoutResult layout, PageSetup setup, IReadOnlyList<LayoutPage> pages,
+        ImageStore images, DocumentRasterizer rasterizer)
+    {
+        Layout = layout;
+        Setup = setup;
+        Pages = pages;
+        _images = images;
+        _rasterizer = rasterizer;
+    }
+
+    public LayoutResult Layout { get; }
+
+    /// <inheritdoc cref="RenderOutcome.Setup"/>
+    public PageSetup Setup { get; }
+
+    /// <summary>The pages the caller selected, in page order.</summary>
+    public IReadOnlyList<LayoutPage> Pages { get; }
+
+    /// <summary>
+    /// Everything the render approximated, skipped, or fell back on. What a picture
+    /// could not do is known once its page is drawn, so read this after the last.
+    /// </summary>
+    public IReadOnlyList<string> Notes => [.. Layout.Notes, .. _images.Notes];
+
+    /// <summary>Draws one of <see cref="Pages"/>. The caller disposes the bitmap.</summary>
+    public BBitmap Draw(int index) => _rasterizer.Render(Pages[index], Layout.Setup, Setup);
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _rasterizer.Dispose();
+        _images.Dispose();
+    }
+}
+
+/// <summary>
 /// Assembles a render from the command line: page box, fonts, layout settings,
 /// page selection, and the encoder, in one place so <c>render</c>,
 /// <c>compare --render</c>, and <c>roundtrip --render</c> cannot drift apart.
@@ -219,38 +268,47 @@ public sealed class RenderPipeline
         };
     }
 
-    /// <summary>Lays a document out and rasterizes the selected pages.</summary>
-    public RenderOutcome Render(RichTextDocument document)
+    /// <summary>Lays a document out, ready to draw the selected pages one by one.</summary>
+    public RenderSession Open(RichTextDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        using var images = new ImageStore();
-        var layout = new DocumentLayout(SettingsFor(document), images);
-        PageSetup setup = _setup;
-        if (!_pageWasAskedFor && document.PageGeometry is PageGeometry geometry && geometry.IsUsable)
-            setup = _setup.WithGeometry(geometry);
-
-        LayoutResult result = layout.Layout(document, setup.ToPageBox());
-
-        var pages = new List<BBitmap>();
+        var images = new ImageStore();
         try
         {
-            using (var rasterizer = new DocumentRasterizer(_settings, images))
-            {
-                foreach (LayoutPage page in result.Pages.Where(page => IsSelected(page.Number)))
-                    pages.Add(rasterizer.Render(page, result.Setup, setup));
-            }
+            var layout = new DocumentLayout(SettingsFor(document), images);
+            PageSetup setup = _setup;
+            if (!_pageWasAskedFor && document.PageGeometry is PageGeometry geometry && geometry.IsUsable)
+                setup = _setup.WithGeometry(geometry);
 
-            var notes = new List<string>(result.Notes);
-            notes.AddRange(images.Notes);
-
-            if (pages.Count == 0)
+            LayoutResult result = layout.Layout(document, setup.ToPageBox());
+            LayoutPage[] pages = [.. result.Pages.Where(page => IsSelected(page.Number))];
+            if (pages.Length == 0)
             {
                 throw new UsageException(
                     "--pages selected no pages; the document laid out to " + result.Pages.Count + " page(s).");
             }
 
-            return new RenderOutcome(result, setup, pages, notes);
+            return new RenderSession(result, setup, pages, images, new DocumentRasterizer(_settings, images));
+        }
+        catch
+        {
+            images.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Lays a document out and rasterizes the selected pages.</summary>
+    public RenderOutcome Render(RichTextDocument document)
+    {
+        using RenderSession session = Open(document);
+        var pages = new List<BBitmap>(session.Pages.Count);
+        try
+        {
+            for (int i = 0; i < session.Pages.Count; i++)
+                pages.Add(session.Draw(i));
+
+            return new RenderOutcome(session.Layout, session.Setup, pages, session.Notes);
         }
         catch
         {
@@ -272,23 +330,31 @@ public sealed class RenderPipeline
         ArgumentNullException.ThrowIfNull(destination);
 
         int[] numbers = [.. outcome.Layout.Pages.Where(page => IsSelected(page.Number)).Select(page => page.Number)];
+        for (int i = 0; i < outcome.Pages.Count; i++)
+            outcome.WrittenPaths.Add(WritePage(outcome.Pages[i], numbers[i], outcome.Pages.Count, destination));
+    }
+
+    /// <summary>Writes one page where <see cref="Write"/> puts it, and returns the path.</summary>
+    /// <param name="number">The page's number in the document.</param>
+    /// <param name="count">How many pages the render writes in all.</param>
+    public string WritePage(BBitmap page, int number, int count, string destination)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(destination);
 
         // Several images concatenated on one stream is not a file anything can
         // open. Say so rather than producing one.
-        if (destination == DocumentIo.StandardStreamToken && outcome.Pages.Count > 1)
+        if (destination == DocumentIo.StandardStreamToken && count > 1)
         {
             throw new UsageException(
                 "--out - writes one image to standard output, but this render produced " +
-                outcome.Pages.Count + " pages. Select one with --pages, collapse the document " +
+                count + " pages. Select one with --pages, collapse the document " +
                 "with --continuous, or write to a path.");
         }
 
-        for (int i = 0; i < outcome.Pages.Count; i++)
-        {
-            string path = PathFor(destination, numbers[i], outcome.Pages.Count == 1);
-            DocumentIo.WriteAllBytes(path, outcome.Pages[i].Encode(_format, _quality));
-            outcome.WrittenPaths.Add(path);
-        }
+        string path = PathFor(destination, number, count == 1);
+        DocumentIo.WriteAllBytes(path, page.Encode(_format, _quality));
+        return path;
     }
 
     /// <summary>Everything about this render a later reader would need to reproduce or explain it.</summary>

@@ -11,6 +11,7 @@ using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.Cli.Rendering;
 using Broiler.Documents.Csv;
 using Broiler.Documents.Model;
+using Broiler.Graphics.Imaging;
 
 namespace Broiler.Documents.Cli.Commands;
 
@@ -307,8 +308,8 @@ public static class RoundtripCommand
         string formatName)
     {
         RenderPipeline pipeline = RenderPipeline.Create(context.Line);
-        using RenderOutcome before = pipeline.Render(left);
-        using RenderOutcome after = pipeline.Render(right);
+        using RenderSession before = pipeline.Open(left);
+        using RenderSession after = pipeline.Open(right);
 
         int tolerance = context.Line.GetInt32("tolerance", 0);
         if (tolerance is < 0 or > 255)
@@ -318,21 +319,25 @@ public static class RoundtripCommand
         DiffStyle? style = context.Line.Has("diff") ? ParseDiffStyle(context.Line) : null;
 
         bool equal = before.Pages.Count == after.Pages.Count && !before.Layout.Truncated && !after.Layout.Truncated;
-        if (context.Line.Has("render-out"))
-        {
-            string pattern = context.Line.Require("render-out")
-                .Replace("{via}", formatName.ToLowerInvariant(), StringComparison.Ordinal);
-            pipeline.Write(before, pattern.Replace("{side}", "before", StringComparison.Ordinal));
-            pipeline.Write(after, pattern.Replace("{side}", "after", StringComparison.Ordinal));
-        }
+        string? kept = context.Line.Has("render-out")
+            ? context.Line.Require("render-out").Replace("{via}", formatName.ToLowerInvariant(), StringComparison.Ordinal)
+            : null;
+        var beforeImages = new JsonArray();
+        var afterImages = new JsonArray();
         var pages = new JsonArray();
 
         context.Report("  render          " + before.Pages.Count + " vs " + after.Pages.Count + " page(s)");
 
-        for (int i = 0; i < Math.Min(before.Pages.Count, after.Pages.Count); i++)
+        // One page of each side at a time, so that memory does not grow with the
+        // document. A page only one side has is still drawn, for its notes and to keep.
+        for (int i = 0; i < Math.Max(before.Pages.Count, after.Pages.Count); i++)
         {
-            ImageComparison comparison = ImageComparison.Compare(
-                before.Pages[i], after.Pages[i], tolerance, style);
+            using BBitmap? beforePage = Draw(before, "before", i, beforeImages);
+            using BBitmap? afterPage = Draw(after, "after", i, afterImages);
+            if (beforePage is null || afterPage is null)
+                continue;
+
+            ImageComparison comparison = ImageComparison.Compare(beforePage, afterPage, tolerance, style);
 
             try
             {
@@ -375,10 +380,25 @@ public static class RoundtripCommand
             ["afterTruncated"] = after.Layout.Truncated,
             ["beforeNotes"] = new JsonArray([.. before.Notes.Select(n => (JsonNode?)n)]),
             ["afterNotes"] = new JsonArray([.. after.Notes.Select(n => (JsonNode?)n)]),
-            ["beforeImages"] = new JsonArray([.. before.WrittenPaths.Select(n => (JsonNode?)n)]),
-            ["afterImages"] = new JsonArray([.. after.WrittenPaths.Select(n => (JsonNode?)n)]),
+            ["beforeImages"] = beforeImages,
+            ["afterImages"] = afterImages,
             ["pages"] = pages,
         });
+
+        BBitmap? Draw(RenderSession side, string name, int index, JsonArray written)
+        {
+            if (index >= side.Pages.Count)
+                return null;
+
+            BBitmap page = side.Draw(index);
+            if (kept is not null)
+            {
+                written.Add(pipeline.WritePage(page, side.Pages[index].Number, side.Pages.Count,
+                    kept.Replace("{side}", name, StringComparison.Ordinal)));
+            }
+
+            return page;
+        }
     }
 
     private static string? KeepIfAsked(
