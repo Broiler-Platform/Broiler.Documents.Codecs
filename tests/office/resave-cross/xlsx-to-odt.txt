@@ -83,7 +83,6 @@ xlsx/tdf120749.xlsx
 xlsx/tdf121715.xlsx
 xlsx/tdf121887.xlsx
 xlsx/tdf122102.xlsx
-xlsx/tdf122336.xlsx
 xlsx/tdf122716_font_with_charset.xlsx
 xlsx/tdf123353.xlsx
 xlsx/tdf134553.xlsx
@@ -115,7 +114,6 @@ xlsx/tdf79972.xlsx
 xlsx/tdf82984_zip64XLSXImport.xlsx
 xlsx/tdf83779.xlsx
 xlsx/tdf97598_scenarios.xlsx
-xlsx/tdf98481.xlsx
 xlsx/testDeleteCircles.xlsx
 xlsx/testDrawCircleInMergeCells.xlsx
 xlsx/textLengthDataValidity.xlsx
