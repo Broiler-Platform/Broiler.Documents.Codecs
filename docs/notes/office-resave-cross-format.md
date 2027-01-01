@@ -5,7 +5,8 @@ set over the complete corpus (LibreOffice `54dd3de`, `sw/qa/extras` and
 `sc/qa/unit/data`) before the workflow was added. The codecs are those of commit
 `9e3ac90`, where every document survives a re-save in its own format. The
 [guide](../guides/office-conformance.md#cross-format-re-save-conformance) says what a
-conversion is held to, and the lists in `tests/office/resave-cross/` are this run's.
+conversion is held to. The lists in `tests/office/resave-cross/` began as this run's;
+[what was fixed since](#fixed-since) is at the end.
 
 | Conversion | Documents | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: | ---: |
@@ -52,7 +53,7 @@ The result looks right and is not. The writers warn about none of it.
 
 | What happens | Conversions | Where |
 | --- | --- | --- |
-| The font and size of text that states none. An RTF in Arial, 12 points, becomes a DOCX that names neither, and opens in the program's own | 515 ODS, 261 RTF, 77 DOCX files as ODT; 255 RTF, 499 ODS, 176 ODT files as DOCX; 550 ODS files as XLSX | `OdtWriter.BuildDefaultStyle` and `DocxWriter.BuildDocumentDefaults` leave a document's default out where text relies on it, since stated it would come back as the text's own. Saved in its own format the reader fills it in again; in another it fills in that format's |
+| **Fixed since.** The font and size of text that states none. An RTF in Arial, 12 points, becomes a DOCX that names neither, and opens in the program's own | 515 ODS, 261 RTF, 77 DOCX files as ODT; 255 RTF, 499 ODS, 176 ODT files as DOCX; 550 ODS files as XLSX | `OdtWriter.BuildDefaultStyle` and `DocxWriter.BuildDocumentDefaults` leave a document's default out where text relies on it, since stated it would come back as the text's own. Saved in its own format the reader fills it in again; in another it fills in that format's |
 | Pictures and notes are dropped, and the cell keeps the character U+FFFC that stood for them. The CSV writer reports both, the XLSX and ODS writers neither | Text to XLSX and ODS: 201 DOCX files as XLSX, 115 ODT files as XLSX | `SpreadsheetDocumentProjection` |
 | Number formats: `$13,333.33` becomes `13333.3333333333`, `12/08/08` becomes `2008-12-08` | ODS to XLSX | |
 | Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
@@ -73,7 +74,7 @@ should pass once it is fixed.
 
 | Difference | Conversion | Documents | Alone | Cause |
 | --- | --- | ---: | ---: | --- |
-| The default font and size | ODS to ODT | 515 | 507 | Left out by every writer but RTF's. The XLSX one puts Calibri, 11 points, in its place |
+| The default font and size (fixed since) | ODS to ODT | 515 | 507 | Left out by every writer but RTF's. The XLSX one puts Calibri, 11 points, in its place |
 |  | RTF to ODT | 261 | 238 |  |
 |  | RTF to DOCX | 255 | 237 |  |
 |  | ODS to DOCX | 499 | 177 |  |
@@ -117,3 +118,29 @@ With `broilerdoc-office --resave --resave-from <from> --resave-to <to>` on Ubunt
 host face, the one the workflow makes sure of. A hosted runner may still disagree
 about a page close to the threshold. Such a document shows up as a new failure once;
 commit the lists of that run if it does.
+
+## Fixed since
+
+**The default font and size**, 2027-01-01. DOCX, ODT, XLSX and ODS now state what the
+text of a document falls back to, wherever the new file would fall back to something
+else. 1,528 conversions came off the lists and none was added. Four of them are of
+workbooks that name no font anywhere, which no longer counts as a loss:
+
+| Conversion | Failed in the first run | Now |
+| --- | ---: | ---: |
+| ODS to ODT | 516 | 9 |
+| RTF to DOCX | 264 | 25 |
+| RTF to ODT | 284 | 46 |
+| ODS to DOCX | 760 | 583 |
+| ODT to DOCX | 340 | 177 |
+| ODS to XLSX | 803 | 663 |
+| DOCX to ODT | 376 | 316 |
+| XLSX to ODT | 121 | 119 |
+| XLSX to DOCX | 130 | 128 |
+
+LibreOffice 24.2, asked to draw samples of those files as DOCX and ODT, set 84% to 99%
+of their text in the font and size of the original. Before, that was 12% or less,
+except for RTF as ODT, whose Times New Roman looks like Writer's own font there.
+
+A sheet lost its font in ODS as well, its own format: 64 of 889 files. No nightly run
+saves Calc's samples in their own format, so nobody saw it.

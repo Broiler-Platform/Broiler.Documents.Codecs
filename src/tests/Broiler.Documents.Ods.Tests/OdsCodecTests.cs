@@ -40,6 +40,31 @@ public sealed class OdsCodecTests
         Assert.Equal(cell.VerticalAlignment, actual.VerticalAlignment);
     }
 
+    [Theory]
+    [InlineData("Arial", 10f)]
+    [InlineData("Times New Roman", 12f)]
+    [InlineData("Liberation Sans", 10.5f)]
+    [InlineData("Liberation Sans", 10f)] // Calc's own, which needs no saying.
+    public void Cells_Without_A_Font_Keep_The_One_Their_Document_Has(string family, float size)
+    {
+        var plain = new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("plain"));
+        var own = new SpreadsheetCell(new CellAddress(0, 1), CellValue.FromText("own")) { Font = new InlineStyle { FontFamily = "Georgia", FontSize = 9 } };
+        RichTextDocument source = new SpreadsheetWorkbook(
+            [new SpreadsheetWorksheet("Fonts", [new SpreadsheetRow(0, [plain, own])])]).ToRichTextDocument();
+        source = source.WithStyleDefaults(source.StyleDefaults with { FontFamily = family, FontSizePoints = size });
+        using var stream = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(source, stream).Status);
+        stream.Position = 0;
+
+        var result = Assert.IsType<OdsReadResult>(_codec.Read(stream));
+
+        Assert.Equal((family, size), (result.Document.StyleDefaults.FontFamily, result.Document.StyleDefaults.FontSizePoints));
+        SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
+        // Still the document's and not the cell's: an ODS saved again stays as it was.
+        Assert.Equal((null, null), (sheet[0, 0]!.Font.FontFamily, sheet[0, 0]!.Font.FontSize));
+        Assert.Equal(("Georgia", 9f), (sheet[0, 1]!.Font.FontFamily, sheet[0, 1]!.Font.FontSize));
+    }
+
     [Fact]
     public void Plain_Top_Aligned_Text_And_A_Left_Aligned_Number_Survive_The_Calc_Defaults()
     {

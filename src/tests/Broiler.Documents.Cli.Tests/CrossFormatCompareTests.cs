@@ -137,15 +137,53 @@ public sealed class CrossFormatCompareTests : IDisposable
             Assert.Equal("default font \"Arial\" vs \"Calibri\"", Difference(unstated, Document(null, null, "Calibri", 11, inNote), RoundedTo("DOCX")));
             Assert.Null(Difference(unstated, Document(null, null, "Calibri", 10, inNote), new ComparisonOptions()));
 
+            Assert.Null(Difference(Document("Arial", 9, null, 12, inNote), Document(null, null, "Arial", 9, inNote), RoundedTo("DOCX")));
+
+            // tdf104035.rtf names fonts but no valid default. It still has RTF's 12 points.
+            Assert.Equal("default font size 12 vs 11", Difference(Document("Arial", null, null, 12, inNote), Document("Arial", null, "Calibri", 11, inNote), RoundedTo("DOCX")));
+
             // A default no text relies on is nobody's.
             Assert.Null(Difference(Document("Arial", 11, "Arial", 11, inNote), Document("Arial", 11, "Calibri", 10, inNote), RoundedTo("DOCX")));
         }
+
+        // A CSV says nothing about fonts, so the target may choose.
+        RichTextDocument unnamed = Document(null, null, null, 12);
+        Assert.Null(Difference(unnamed, Document(null, null, "Calibri", 11), RoundedTo("DOCX")));
+        Assert.Null(Difference(unnamed, Document("Calibri", 11, "Calibri", 11), RoundedTo("XLSX")));
 
         // A picture is a character of the line without being text.
         static RichTextDocument Picture(float size) => RichTextDocument.FromParagraphs([RichTextParagraph.Create("\uFFFC",
                 InlineStyle.Default with { Image = new InlineImage(new byte[] { 1, 2, 3 }, "image/png", 12, 12) })])
             .WithStyleDefaults(DocumentStyleDefaults.Default with { FontSizePoints = size });
         Assert.Null(Difference(Picture(11), Picture(10), RoundedTo("DOCX")));
+    }
+
+    [Fact]
+    public void Every_Writer_Keeps_The_Font_Of_Text_That_Names_None()
+    {
+        string rtf = _cli.Path("plain.rtf");
+        File.WriteAllText(rtf, "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil Arial;}}\\pard Text\\par}");
+        CliHarness.RunExpecting(ExitCode.Ok, "roundtrip", rtf, "--via", "docx", "--via", "odt", "--via", "rtf", "--allow-rounding");
+
+        // The sheet's text is in the cells' default style, as Calc writes it.
+        string ods = _cli.Path("sheet.fods");
+        File.WriteAllText(ods,
+            "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" " +
+            "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" " +
+            "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" " +
+            "office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\"><office:styles>" +
+            "<style:default-style style:family=\"table-cell\"><style:text-properties fo:font-family=\"Arial\" fo:font-size=\"12pt\"/></style:default-style>" +
+            "</office:styles><office:body><office:spreadsheet><table:table table:name=\"S\"><table:table-column/><table:table-row>" +
+            "<table:table-cell office:value-type=\"string\"><text:p>Text</text:p></table:table-cell></table:table-row></table:table>" +
+            "</office:spreadsheet></office:body></office:document>");
+        JsonObject report = CliHarness.Run("roundtrip", ods, "--via", "ods", "--via", "xlsx", "--via", "odt", "--via", "docx",
+            "--allow-rounding", "--ignore-empty", "--ignore-formulas", "--json").Json();
+        Assert.Equal(4, report["results"]!.AsArray().Count);
+        foreach (JsonNode? result in report["results"]!.AsArray())
+        {
+            Assert.DoesNotContain(result!["comparison"]!["differences"]!.AsArray(),
+                difference => difference!["detail"]!.GetValue<string>().Contains("font", StringComparison.Ordinal));
+        }
     }
 
     [Fact]
@@ -519,7 +557,7 @@ public sealed class CrossFormatCompareTests : IDisposable
         Assert.Contains("image present only on the left", difference["detail"]!.GetValue<string>());
     }
 
-    /// <summary>The paragraph style P. It names a font, because no writer carries a document's default over yet.</summary>
+    /// <summary>The paragraph style P. It names a font, so that a comparison of what is stated finds nothing about fonts.</summary>
     private static string Style(string paragraphProperties = "") =>
         "<style:style style:name=\"P\" style:family=\"paragraph\">" + paragraphProperties +
         "<style:text-properties fo:font-family=\"Arial\" fo:font-size=\"12pt\"/></style:style>";

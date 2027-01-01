@@ -42,7 +42,7 @@ internal static class OdsWriter
             WriteManifestXml(archive, workbook);
 
             // 3. styles.xml
-            WriteStylesXml(archive);
+            WriteStylesXml(archive, SpreadsheetDocumentProjection.DefaultFont(request.Document), diagnostics, diagnosticOnce);
 
             // 4. content.xml
             WriteContentXml(archive, workbook, diagnostics, diagnosticOnce, cancellationToken);
@@ -173,15 +173,37 @@ internal static class OdsWriter
         WriteXmlEntry(archive, "settings.xml", new XDocument(root));
     }
 
-    private static void WriteStylesXml(ZipArchive archive)
+    private static void WriteStylesXml(
+        ZipArchive archive, InlineStyle defaultFont, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
     {
+        XElement? cells = BuildDefaultCellStyle(defaultFont, diagnostics, diagnosticOnce);
         var root = new XElement(OdsNamespaces.Office + "document-styles",
             new XAttribute(XNamespace.Xmlns + "office", OdsNamespaces.Office.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "style", OdsNamespaces.Style.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "number", OdsNamespaces.Number.NamespaceName),
-            new XElement(OdsNamespaces.Office + "styles"));
+            cells is null ? null : new XAttribute(XNamespace.Xmlns + "fo", OdsNamespaces.Fo.NamespaceName),
+            new XElement(OdsNamespaces.Office + "styles", cells));
 
         WriteXmlEntry(archive, "styles.xml", new XDocument(root));
+    }
+
+    /// <summary>
+    /// The font and size of cells that state none, or null where Calc falls back to
+    /// them anyway (<see cref="OdsCellStyles.DefaultFontFamily"/>).
+    /// </summary>
+    private static XElement? BuildDefaultCellStyle(
+        InlineStyle defaultFont, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
+    {
+        string? family = defaultFont.FontFamily is string name ? XmlText(name, diagnostics, diagnosticOnce) : null;
+        XAttribute? font = string.IsNullOrWhiteSpace(family) || family == "Liberation Sans"
+            ? null : new XAttribute(OdsNamespaces.Fo + "font-family", family);
+        XAttribute? size = defaultFont.FontSize is not float points || Math.Abs(points - 10) < 0.001f
+            ? null : new XAttribute(OdsNamespaces.Fo + "font-size", points.ToString("0.####", CultureInfo.InvariantCulture) + "pt");
+        return font is null && size is null
+            ? null
+            : new XElement(OdsNamespaces.Style + "default-style",
+                new XAttribute(OdsNamespaces.Style + "family", "table-cell"),
+                new XElement(OdsNamespaces.Style + "text-properties", font, size));
     }
 
     private static void WriteContentXml(

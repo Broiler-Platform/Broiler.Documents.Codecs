@@ -15,74 +15,85 @@ namespace Broiler.Documents.Docx;
 public static partial class DocxWriter
 {
     /// <summary>
-    /// The <c>w:docDefaults</c>, or null where the document is one the reader
-    /// takes for granted: the fallback font of a run that states none, and
-    /// the widow and orphan control a <c>w:pPrDefault</c> turns on by being
-    /// there (<see cref="DocxStyles.HasParagraphDefaults"/>).
+    /// The <c>w:docDefaults</c>, or null where there is nothing to state: the font
+    /// and size of text that has none of its own, and the widow and orphan control
+    /// a <c>w:pPrDefault</c> turns on by being there
+    /// (<see cref="DocxStyles.HasParagraphDefaults"/>).
     /// </summary>
     /// <remarks>
-    /// A size or family that is only the one an empty <c>w:rPrDefault</c> falls
-    /// back to is left out: stated, it would come back as every run's own.
-    /// Calibri is the family of a document with no <c>w:rPrDefault</c> at all,
-    /// so another size with it goes in the default paragraph style
-    /// (<see cref="BuildDefaultParagraphStyle"/>), unless the family is the
-    /// stated one (<see cref="IsCalibriStated"/>).
+    /// A DOCX that leaves them out falls back to one of two fonts: 10 point Times
+    /// New Roman with a <c>w:rPrDefault</c> and 11 point Calibri without. Text
+    /// read from a DOCX that relied on one relies on the same one again, since a
+    /// value stated here comes back as the text's own. Any other default is
+    /// stated: the text of an RTF or ODT would otherwise open in a font and size
+    /// it never had.
     /// </remarks>
-    private static XElement? BuildDocumentDefaults(RichTextDocument document)
+    private static XElement? BuildDocumentDefaults(RichTextDocument document, DocxWriteContext context)
     {
         DocumentStyleDefaults defaults = document.StyleDefaults;
         XNamespace w = DocxNamespaces.Wordprocessing;
-        XElement? runs = null;
-        if (!defaults.IsDefault && !string.IsNullOrWhiteSpace(defaults.FontFamily) &&
-            (defaults.FontFamily == "Times New Roman" || !AnyText(document, style => string.IsNullOrWhiteSpace(style.FontFamily))) &&
-            (defaults.FontFamily != "Calibri" || IsCalibriStated(document)))
-        {
-            var properties = new XElement(w + "rPr");
-            if (defaults.FontFamily != "Times New Roman")
-                properties.Add(new XElement(w + "rFonts", WordAttribute("ascii", defaults.FontFamily), WordAttribute("hAnsi", defaults.FontFamily)));
-            if (Math.Abs(defaults.FontSizePoints - 10) > 0.001f && !AnyText(document, style => style.FontSize is null))
-                properties.Add(new XElement(w + "sz", WordAttribute("val", ((int)Math.Round(defaults.FontSizePoints * 2)).ToString(CultureInfo.InvariantCulture))));
-            runs = new XElement(w + "rPrDefault", properties.HasElements ? properties : null);
-        }
-
+        XElement? runs = NamesNoFont(defaults) || FallsBackToCalibri(document)
+            ? null
+            : new XElement(w + "rPrDefault", BuildDefaultRunProperties(defaults, "Times New Roman", 10, context));
         XElement? paragraphs = defaults.WidowOrphanLines >= 2 ? new XElement(w + "pPrDefault") : null;
         return runs is null && paragraphs is null ? null : new XElement(w + "docDefaults", runs, paragraphs);
     }
 
-    /// <summary>
-    /// Whether 10 point Calibri is a stated family with the size an empty
-    /// <c>w:rPrDefault</c> falls back to, rather than a stated size with the
-    /// family of a document without one: only then does text come without a
-    /// size of its own.
-    /// </summary>
-    private static bool IsCalibriStated(RichTextDocument document) =>
-        document.StyleDefaults.FontFamily == "Calibri" &&
-        Math.Abs(document.StyleDefaults.FontSizePoints - 10) < 0.001f &&
-        AnyText(document, style => style.FontSize is null) &&
-        !AnyText(document, style => string.IsNullOrWhiteSpace(style.FontFamily));
+    /// <summary>Whether a document says nothing about fonts, as Markdown or a CSV does, and the program may choose.</summary>
+    private static bool NamesNoFont(DocumentStyleDefaults defaults) =>
+        string.IsNullOrWhiteSpace(defaults.FontFamily) && defaults.FontSizePoints == DocumentStyleDefaults.FallbackFontSizePoints;
 
     /// <summary>
-    /// Whether any body text's formatting meets <paramref name="condition"/>.
-    /// Text without a family or size has the fallback of the format it was
-    /// read from; stated as this document's default, it would come back as the
-    /// text's own.
+    /// Whether the document is written without a <c>w:rPrDefault</c> and so falls
+    /// back to 11 point Calibri: no text relies on another font or size, and the
+    /// family is Calibri or some text relies on the 11 points. A family or size
+    /// that differs is every text's own then, and is stated in the default
+    /// paragraph style (<see cref="BuildDefaultParagraphStyle"/>).
     /// </summary>
+    private static bool FallsBackToCalibri(RichTextDocument document)
+    {
+        DocumentStyleDefaults defaults = document.StyleDefaults;
+        bool calibri = string.IsNullOrWhiteSpace(defaults.FontFamily) || defaults.FontFamily == "Calibri";
+        bool eleven = Math.Abs(defaults.FontSizePoints - 11) < 0.001f;
+        bool familyImplied = AnyText(document, style => string.IsNullOrWhiteSpace(style.FontFamily));
+        bool sizeImplied = AnyText(document, style => style.FontSize is null);
+        return (calibri || !familyImplied) && (eleven || !sizeImplied) && (calibri || sizeImplied);
+    }
+
+    /// <summary>Whether any body text's formatting meets <paramref name="condition"/>.</summary>
     private static bool AnyText(RichTextDocument document, Func<InlineStyle, bool> condition) =>
         document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => condition(run.Style)));
 
-    /// <summary>The default paragraph style holding the size of text whose family no document default can state, or null.</summary>
+    /// <summary>The default font and size as run properties, without what the document falls back to anyway; null for neither.</summary>
+    private static XElement? BuildDefaultRunProperties(
+        DocumentStyleDefaults defaults, string fallbackFamily, float fallbackSize, DocxWriteContext context)
+    {
+        XNamespace w = DocxNamespaces.Wordprocessing;
+        var properties = new XElement(w + "rPr");
+        string family = defaults.FontFamily is null ? string.Empty : XmlText(defaults.FontFamily, context);
+        if (!string.IsNullOrWhiteSpace(family) && family != fallbackFamily)
+            properties.Add(new XElement(w + "rFonts", WordAttribute("ascii", family), WordAttribute("hAnsi", family)));
+        if (Math.Abs(defaults.FontSizePoints - fallbackSize) > 0.001f)
+        {
+            int halfPoints = Math.Max(1, (int)Math.Round(defaults.FontSizePoints * 2));
+            properties.Add(new XElement(w + "sz", WordAttribute("val", halfPoints.ToString(CultureInfo.InvariantCulture))));
+            context.UnstatedFontSize = halfPoints / 2f;
+        }
+
+        return properties.HasElements ? properties : null;
+    }
+
+    /// <summary>The default paragraph style stating what a document without a <c>w:rPrDefault</c> does not fall back to, or null.</summary>
     private static XElement? BuildDefaultParagraphStyle(RichTextDocument document, DocxWriteContext context)
     {
-        DocumentStyleDefaults defaults = document.StyleDefaults;
-        if (defaults.IsDefault || defaults.FontFamily != "Calibri" || Math.Abs(defaults.FontSizePoints - 11) < 0.001f ||
-            AnyText(document, style => style.FontSize is null))
+        if (NamesNoFont(document.StyleDefaults) || !FallsBackToCalibri(document) ||
+            BuildDefaultRunProperties(document.StyleDefaults, "Calibri", 11, context) is not XElement properties)
             return null;
 
         XNamespace w = DocxNamespaces.Wordprocessing;
         return new XElement(w + "style", WordAttribute("type", "paragraph"), WordAttribute("default", "1"), WordAttribute("styleId", "Default"),
             new XElement(w + "name", WordAttribute("val", context.ParagraphStyles.ContainsKey("Normal") ? "Default" : "Normal")),
-            new XElement(w + "rPr", new XElement(w + "sz",
-                WordAttribute("val", ((int)Math.Round(defaults.FontSizePoints * 2)).ToString(CultureInfo.InvariantCulture)))));
+            properties);
     }
 
     /// <summary>

@@ -90,7 +90,11 @@ Open XML WordprocessingML package parts.
   documents carry nearly all their formatting here. What neither the defaults
   nor the default style states is LibreOffice's (`StyleSheetTable`,
   tdf#108350): with a `w:rPrDefault`, 10 point Times New Roman; without, Calibri
-  11 (`DocxStyles.HasRunDefaults`; issue #180).
+  11 (`DocxStyles.HasRunDefaults`; issue #180). The writer states any other
+  default in `w:docDefaults`, so text from another format keeps its font. It writes
+  no `w:rPrDefault` where the text relies on Calibri 11, and puts a family or size
+  the document states besides in the default paragraph style
+  (`DocxWriter.FallsBackToCalibri`).
 - Only attributes `RichTextDocument` models are resolved: character
   spacing/scaling is ignored, and so are theme colors (`w:themeColor`), since
   Word writes the computed RGB into `w:val` beside them.

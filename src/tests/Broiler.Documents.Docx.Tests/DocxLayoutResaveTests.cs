@@ -25,30 +25,71 @@ public sealed class DocxLayoutResaveTests
     [InlineData("", "Calibri", 11f)]
     // floattable-anchorpos.docx: here the family is stated and the size is the one left out.
     [InlineData("<w:docDefaults><w:rPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/></w:rPr></w:style>", "Calibri", 10f)]
+    // No w:rPrDefault and a family in the default style: the size left out is 11, not 10.
+    [InlineData("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\"/></w:rPr></w:style>", "Arial", 11f)]
     public void The_Font_Text_Falls_Back_To_Is_Kept(string styles, string family, float size)
     {
-        RichTextDocument source = DocxTestPackage.ReadStyled(
-            "<w:p><w:r><w:rPr><w:sz w:val=\"24\"/></w:rPr><w:t>text</w:t></w:r></w:p><w:p/>", styles).Document;
-        Assert.Equal((family, size), (source.StyleDefaults.FontFamily, source.StyleDefaults.FontSizePoints));
+        foreach (string own in (string[])["<w:rPr><w:sz w:val=\"24\"/></w:rPr>", ""])
+        {
+            RichTextDocument source = DocxTestPackage.ReadStyled(
+                "<w:p><w:r>" + own + "<w:t>text</w:t></w:r></w:p><w:p/>", styles).Document;
+            Assert.Equal((family, size), (source.StyleDefaults.FontFamily, source.StyleDefaults.FontSizePoints));
 
-        RichTextDocument restored = Resave(source);
+            RichTextDocument restored = Resave(source);
 
-        Assert.Equal((family, size), (restored.StyleDefaults.FontFamily, restored.StyleDefaults.FontSizePoints));
-        Assert.Equal(source.Paragraphs[0].StyleAt(0), restored.Paragraphs[0].StyleAt(0));
+            Assert.Equal((family, size), (restored.StyleDefaults.FontFamily, restored.StyleDefaults.FontSizePoints));
+            Assert.Equal(source.Paragraphs[0].StyleAt(0), restored.Paragraphs[0].StyleAt(0));
+        }
     }
 
     [Theory]
-    [InlineData("Liberation Serif", 12f)]
+    [InlineData("Liberation Serif", 12f)] // An ODT that names no font.
+    [InlineData("Liberation Sans", 10f)] // An ODS.
+    [InlineData("Times New Roman", 12f)] // An RTF.
+    [InlineData("Arial", 12f)]
     [InlineData("Calibri", 10f)]
-    public void Another_Formats_Fallback_Font_Is_Not_Given_To_The_Text(string family, float size)
+    [InlineData("Calibri", 12f)]
+    public void Text_From_Another_Format_Keeps_The_Font_Its_Document_Has(string family, float size)
     {
-        RichTextDocument plain = RichTextDocument.FromPlainText("text");
+        RichTextDocument plain = RichTextDocument.FromPlainText("text\n");
         RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = family, FontSizePoints = size });
 
-        InlineStyle restored = Resave(source).Paragraphs[0].StyleAt(0);
+        RichTextDocument restored = Resave(source);
 
-        Assert.Null(restored.FontFamily);
-        Assert.Null(restored.FontSize);
+        InlineStyle text = restored.Paragraphs[0].StyleAt(0);
+        Assert.Equal((family, size), (restored.StyleDefaults.FontFamilyOf(text), restored.StyleDefaults.FontSizeOf(text)));
+        Assert.Equal((family, size), (restored.StyleDefaults.FontFamily, restored.StyleDefaults.FontSizePoints));
+    }
+
+    [Fact]
+    public void Lowered_Text_Without_A_Size_Is_Measured_At_Its_Documents()
+    {
+        // fdo36089.rtf: five points at the RTF's 12, and four and a half at 11.
+        var lowered = new BaselineShift(BaselinePosition.Offset, -5 / 12.0, 1);
+        RichTextDocument plain = RichTextDocument.FromParagraphs(
+            [RichTextParagraph.Create("text", InlineStyle.Default with { Shift = lowered })]);
+
+        InlineStyle text = Resave(plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = "Arial", FontSizePoints = 12 })).Paragraphs[0].StyleAt(0);
+
+        Assert.Equal(12, text.FontSize);
+        Assert.Equal(-5 / 12.0, text.Shift!.Value.Offset, 6);
+    }
+
+    [Fact]
+    public void A_Document_That_Says_Nothing_About_Fonts_Is_Given_None()
+    {
+        // Plain text or Markdown: what it opens in is the program's choice.
+        RichTextDocument restored = Resave(RichTextDocument.FromPlainText("text"));
+
+        Assert.Null(restored.Paragraphs[0].StyleAt(0).FontFamily);
+        Assert.Null(restored.Paragraphs[0].StyleAt(0).FontSize);
+    }
+
+    [Fact]
+    public void A_Default_Font_Name_Is_Cleaned_Like_Any_Text()
+    {
+        RichTextDocument plain = RichTextDocument.FromPlainText("text");
+        Assert.Equal("Arial", Resave(plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = "Ari\u0001al" })).StyleDefaults.FontFamily);
     }
 
     [Fact]

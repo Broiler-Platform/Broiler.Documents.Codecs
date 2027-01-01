@@ -63,7 +63,7 @@ The writer produces an OASIS OpenDocument Spreadsheet package:
 - `mimetype`: first in the ZIP archive, uncompressed (`NoCompression`),
   containing `application/vnd.oasis.opendocument.spreadsheet`.
 - `META-INF/manifest.xml`: declares the root, `content.xml`, and `styles.xml`.
-- `styles.xml`: the package styles part. The writer places deduplicated cell, data and dimension styles in `content.xml` as automatic styles.
+- `styles.xml`: the package styles part. It holds the default cell style with the document's font and size, where they are not Calc's own 10 point Liberation Sans. The writer places deduplicated cell, data and dimension styles in `content.xml` as automatic styles.
 - `content.xml`: `<office:spreadsheet>`, `<table:table>`,
   `<table:table-column>`, `<table:table-row>`, and typed `<table:table-cell>`
   elements, with formulas in OpenFormula syntax (`of:=...`). The writer brackets

@@ -77,7 +77,7 @@ The writer produces an OPC XLSX package:
 - `xl/workbook.xml`: sheets with unique names and sheet IDs.
 - `xl/_rels/workbook.xml.rels`: the workbook's links to each worksheet part,
   `styles.xml`, and `sharedStrings.xml`.
-- `xl/styles.xml`: base styles, default font and borders, plus deduplicated custom number formats and solid ARGB fills. Worksheets reference the combined cell styles, including on empty cells.
+- `xl/styles.xml`: base styles, default font and borders, plus deduplicated custom number formats and solid ARGB fills. Worksheets reference the combined cell styles, including on empty cells. A cell without a font gets the document's, or 11 point Calibri where the document names none.
 - `xl/sharedStrings.xml`: text strings across all sheets, deduplicated.
 - `xl/worksheets/sheet{N}.xml`: sheet dimensions, column widths, rows, cells
   (coordinates, types, values, and formulas), and merge cells. Typed formula

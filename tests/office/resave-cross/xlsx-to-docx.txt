@@ -96,9 +96,7 @@ xlsx/tdf118668.xlsx
 xlsx/tdf118990.xlsx
 xlsx/tdf119292.xlsx
 xlsx/tdf120749.xlsx
-xlsx/tdf121887.xlsx
 xlsx/tdf122102.xlsx
-xlsx/tdf122336.xlsx
 xlsx/tdf123139_applyAlignment.xlsx
 xlsx/tdf130959.xlsx
 xlsx/tdf131380.xlsx
