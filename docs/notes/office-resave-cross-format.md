@@ -81,7 +81,7 @@ should pass once it is fixed.
 |  | ODT to DOCX | 176 | 163 |  |
 |  | DOCX to ODT | 77 | 61 |  |
 |  | ODS to XLSX | 550 | 142 |  |
-| Widow and orphan control | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
+| Widow and orphan control (fixed since) | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
 |  | DOCX to RTF | 370 | 310 |  |
 | Column widths a sheet leaves to the default | XLSX to ODT | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX |
 |  | XLSX to ODS | 118 | 106 |  |
@@ -101,7 +101,7 @@ same documents, with the two models compared directly, counts what else is lost:
 | Heading levels | 165 DOCX and 169 ODT files as RTF |
 | Words in headers and footers | 30 of the 223 DOCX files that have any, as ODT. 8 of them lose all. `n780843.docx` keeps its hidden footer and loses the one that is shown |
 | Right-to-left direction of paragraphs | 20 DOCX files as ODT, 20 as RTF |
-| The widow control a DOCX has by default (`w:pPrDefault`) | 1,223 as ODT, 1,269 as RTF. The layout here does not apply it to body text yet either |
+| The widow control a DOCX has by default (`w:pPrDefault`) | 1,223 as ODT, 1,269 as RTF (fixed since for RTF). The layout here does not apply it to body text yet either |
 
 The RTF codec knows neither headings nor languages, and neither it nor the ODT codec
 knows right-to-left paragraphs. Comparing all of this belongs in `roundtrip` itself,
