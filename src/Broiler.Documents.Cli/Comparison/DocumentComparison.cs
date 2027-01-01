@@ -187,6 +187,10 @@ public sealed class DocumentComparison
     private DocumentStyleDefaults _leftDefaults = DocumentStyleDefaults.Default;
     private DocumentStyleDefaults _rightDefaults = DocumentStyleDefaults.Default;
 
+    // Whether the left document says nothing about fonts, in its defaults or its
+    // text, as a CSV does. What the right sets it in is then no change.
+    private bool _namesNoFont;
+
     private DocumentComparison(ComparisonOptions options) => Options = options;
 
     public ComparisonOptions Options { get; }
@@ -235,6 +239,9 @@ public sealed class DocumentComparison
             RightStatistics = DocumentReport.Measure(right),
             _leftDefaults = left.StyleDefaults,
             _rightDefaults = right.StyleDefaults,
+            _namesNoFont = options.Rounding.EffectiveValues && string.IsNullOrWhiteSpace(left.StyleDefaults.FontFamily) &&
+                left.StyleDefaults.FontSizePoints == DocumentStyleDefaults.FallbackFontSizePoints &&
+                !AnyText(left, style => style.FontFamily is not null || style.FontSize is not null),
         };
 
         string leftText = comparison.Normalize(comparison.TextOf(left));
@@ -307,7 +314,11 @@ public sealed class DocumentComparison
     /// </summary>
     private void CompareDefaults(RichTextDocument left, RichTextDocument right)
     {
-        if (!string.Equals(_leftDefaults.FontFamily, _rightDefaults.FontFamily, StringComparison.Ordinal) &&
+        if (_namesNoFont)
+            return;
+
+        // The size always has a value; a family may have none, and nothing to lose.
+        if (!string.IsNullOrWhiteSpace(_leftDefaults.FontFamily) && !string.Equals(_leftDefaults.FontFamily, _rightDefaults.FontFamily, StringComparison.Ordinal) &&
             AnyText(left, style => style.FontFamily is null) && AnyText(right, style => style.FontFamily is null))
         {
             Add("inline-style", null, null, "default font " + Quote(_leftDefaults.FontFamily) + " vs " + Quote(_rightDefaults.FontFamily));
@@ -319,11 +330,12 @@ public sealed class DocumentComparison
             Add("inline-style", null, null, "default font size " + OptionalNumber(_leftDefaults.FontSizePoints) + " vs " +
                 OptionalNumber(_rightDefaults.FontSizePoints));
         }
-
-        static bool AnyText(RichTextDocument document, Func<InlineStyle, bool> relies) =>
-            document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Length > 0 && run.Style.Image is null &&
-                (relies(run.Style) || run.Style.Note?.Paragraphs.Any(note => note.Runs.Any(inner => relies(inner.Style))) == true)));
     }
+
+    /// <summary>Whether any text, in the body or a note, has formatting that meets <paramref name="condition"/>.</summary>
+    private static bool AnyText(RichTextDocument document, Func<InlineStyle, bool> condition) =>
+        document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Length > 0 && run.Style.Image is null &&
+            (condition(run.Style) || run.Style.Note?.Paragraphs.Any(note => note.Runs.Any(inner => condition(inner.Style))) == true)));
 
     private void CompareParagraphs(
         RichTextDocument left,
@@ -1138,7 +1150,8 @@ public sealed class DocumentComparison
     /// The font and size of two runs: as each states them, or for
     /// <see cref="UnitRounding.EffectiveValues"/> the document's where only one states
     /// none. Where neither does, <see cref="CompareDefaults"/> has said so already, and
-    /// a picture, which stands on the line as a character, has neither to compare.
+    /// a picture, which stands on the line as a character, has neither to compare. Nor
+    /// has text whose document names none either.
     /// </summary>
     private string? DescribeFontDifference(InlineStyle left, InlineStyle right, UnitRounding rounding)
     {
@@ -1147,13 +1160,21 @@ public sealed class DocumentComparison
             if (left.Image is not null)
                 return null;
 
-            if (left.FontFamily is null != right.FontFamily is null)
+            if (left.FontFamily is null && string.IsNullOrWhiteSpace(_leftDefaults.FontFamily))
+            {
+                right = right with { FontFamily = null };
+            }
+            else if (left.FontFamily is null != right.FontFamily is null)
             {
                 left = left with { FontFamily = _leftDefaults.FontFamilyOf(left) };
                 right = right with { FontFamily = _rightDefaults.FontFamilyOf(right) };
             }
 
-            if (left.FontSize is null != right.FontSize is null)
+            if (left.FontSize is null && _namesNoFont)
+            {
+                right = right with { FontSize = null };
+            }
+            else if (left.FontSize is null != right.FontSize is null)
             {
                 left = left with { FontSize = _leftDefaults.FontSizeOf(left) };
                 right = right with { FontSize = _rightDefaults.FontSizeOf(right) };
