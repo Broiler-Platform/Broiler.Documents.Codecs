@@ -440,9 +440,11 @@ public static partial class OdtWriter
 
         int index = 0;
         int written = 0;
+        var numbering = new PlainNumbering();
         foreach (DocumentSection section in WrittenSections(document))
         {
-            foreach (XElement block in BuildBlocks(document, document.Tables, index, section.ParagraphIndex, context, bodyFlow: true))
+            foreach (XElement block in BuildBlocks(document, document.Tables, index, section.ParagraphIndex, context, bodyFlow: true,
+                numbering: numbering))
                 text.Add(block);
 
             var element = new XElement(
@@ -456,14 +458,15 @@ public static partial class OdtWriter
             if (section.Hidden)
                 element.Add(new XAttribute(OdtNamespaces.Text + "display", "none"));
             foreach (XElement block in BuildBlocks(document, document.Tables, section.ParagraphIndex, section.ParagraphEnd, context,
-                bodyFlow: !section.Hidden))
+                bodyFlow: !section.Hidden, numbering: numbering))
                 element.Add(block);
 
             text.Add(element);
             index = section.ParagraphEnd;
         }
 
-        foreach (XElement block in BuildBlocks(document, document.Tables, index, document.ParagraphCount, context, bodyFlow: true))
+        foreach (XElement block in BuildBlocks(document, document.Tables, index, document.ParagraphCount, context, bodyFlow: true,
+            numbering: numbering))
             text.Add(block);
 
         if (context.SoftPageNumber > 1)
@@ -751,22 +754,24 @@ public static partial class OdtWriter
         bool bodyFlow, int? softTableStart)
     {
         int index = cell.ParagraphIndex;
+        var numbering = new PlainNumbering();
         foreach (DocumentSection section in document.Sections.Where(section => section.Hidden &&
             section.ParagraphIndex >= cell.ParagraphIndex && section.ParagraphEnd <= cell.ParagraphEnd &&
             !InsideTable(section, cell.Tables)).OrderBy(section => section.ParagraphIndex))
         {
             if (section.ParagraphIndex < index) continue;
-            foreach (XElement block in BuildBlocks(document, cell.Tables, index, section.ParagraphIndex, context, bodyFlow, softTableStart))
+            foreach (XElement block in BuildBlocks(document, cell.Tables, index, section.ParagraphIndex, context, bodyFlow, softTableStart, numbering))
                 yield return block;
             var hidden = new XElement(OdtNamespaces.Text + "section",
                 new XAttribute(OdtNamespaces.Text + "name", "Hidden" + section.ParagraphIndex.ToString(CultureInfo.InvariantCulture)),
                 new XAttribute(OdtNamespaces.Text + "display", "none"));
-            foreach (XElement block in BuildBlocks(document, cell.Tables, section.ParagraphIndex, section.ParagraphEnd, context))
+            foreach (XElement block in BuildBlocks(document, cell.Tables, section.ParagraphIndex, section.ParagraphEnd, context,
+                numbering: numbering))
                 hidden.Add(block);
             yield return hidden;
             index = section.ParagraphEnd;
         }
-        foreach (XElement block in BuildBlocks(document, cell.Tables, index, cell.ParagraphEnd, context, bodyFlow, softTableStart))
+        foreach (XElement block in BuildBlocks(document, cell.Tables, index, cell.ParagraphEnd, context, bodyFlow, softTableStart, numbering))
             yield return block;
     }
 
@@ -783,6 +788,8 @@ public static partial class OdtWriter
     /// The block-level content of a paragraph range: lists, paragraphs, and a
     /// table wherever one starts. A cell's content goes through here too, so a
     /// table inside a cell is written by the walk that wrote the one around it.
+    /// A flow written in several ranges hands each the same
+    /// <paramref name="numbering"/>.
     /// </summary>
     private static IEnumerable<XElement> BuildBlocks(
         RichTextDocument document,
@@ -791,8 +798,10 @@ public static partial class OdtWriter
         int to,
         OdtWriteContext context,
         bool bodyFlow = false,
-        int? softTableStart = null)
+        int? softTableStart = null,
+        PlainNumbering? numbering = null)
     {
+        numbering ??= new PlainNumbering();
         IReadOnlyList<RichTextParagraph> paragraphs = document.Paragraphs;
         int index = Math.Max(0, from);
         int end = Math.Min(to, paragraphs.Count);
@@ -805,7 +814,8 @@ public static partial class OdtWriter
             {
                 List<XElement> changes = BuildDeletedStretch(stretch, context);
                 XElement? host = null;
-                foreach (XElement block in BuildBlocks(document, tables, stretch.End, stretch.End + 1, context, bodyFlow))
+                foreach (XElement block in BuildBlocks(document, tables, stretch.End, stretch.End + 1, context, bodyFlow,
+                    numbering: numbering))
                 {
                     if (host is null)
                     {
@@ -823,6 +833,7 @@ public static partial class OdtWriter
             {
                 bool tableFlow = bodyFlow && table.Position is null;
                 yield return BuildTable(document, table, context, tableFlow, softTableStart);
+                numbering.CutByTable();
                 index = table.ParagraphEnd;
                 continue;
             }
@@ -849,6 +860,8 @@ public static partial class OdtWriter
             ListKind kind = paragraphs[index].Style.ListKind;
             if (kind == ListKind.None || context.IsOutlineHeading(paragraphs[index]))
             {
+                if (paragraphs[index].Style is { List: null, ListKind: ListKind.None })
+                    numbering.Restart();
                 string? headerStyle = ListHeaderStyle(paragraphs[index].Style, context);
                 XElement element = BuildParagraph(paragraphs[index], context, inList: headerStyle is not null, bodyFlow, headerStyle);
                 AddAnchoredShapes(element, document, index, context);
@@ -863,12 +876,26 @@ public static partial class OdtWriter
 
             // One text:list per maximal run of same-kind list paragraphs. Starting
             // a fresh list for every item would restart the numbering at each one.
+            // A table ends the run even where its first paragraph is such an item.
             int listEnd = index;
+            int topLevel = MaxListLevels;
             while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null &&
-                !context.IsOutlineHeading(paragraphs[listEnd]))
+                !context.IsOutlineHeading(paragraphs[listEnd]) &&
+                DocumentTable.StartingAt(tables, listEnd) is null)
+            {
+                topLevel = Math.Min(topLevel, ItemLevel(paragraphs[listEnd].Style));
                 listEnd++;
+            }
 
-            yield return BuildList(document, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart);
+            XElement? earlier = kind == ListKind.Numbered ? numbering.CutListAt(ItemLevel(paragraphs[index].Style)) : null;
+            XElement list = BuildList(document, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart,
+                continueNestedAtStart: earlier is not null);
+            if (earlier is not null)
+                ContinueList(list, earlier, context);
+            if (kind == ListKind.Numbered)
+                numbering.Counted(list, topLevel, continued: earlier is not null);
+
+            yield return list;
             index = listEnd;
         }
     }
@@ -1164,10 +1191,7 @@ public static partial class OdtWriter
         for (int i = start; i < end; i++)
         {
             RichTextParagraph paragraph = document.Paragraphs[i];
-            int level = Math.Clamp(
-                paragraph.Style.List is ListReference reference ? reference.Level + 1 : Math.Max(1, paragraph.Style.IndentLevel),
-                1,
-                MaxListLevels);
+            int level = ItemLevel(paragraph.Style);
 
             while (open.Count > level)
                 open.RemoveAt(open.Count - 1);
@@ -1210,6 +1234,60 @@ public static partial class OdtWriter
         }
 
         return root;
+    }
+
+    /// <summary>The level, from one, a list paragraph is written at.</summary>
+    private static int ItemLevel(ParagraphStyle style) => Math.Clamp(
+        style.List is ListReference reference ? reference.Level + 1 : Math.Max(1, style.IndentLevel),
+        1,
+        MaxListLevels);
+
+    /// <summary>
+    /// Says that <paramref name="list"/> carries on <paramref name="earlier"/>.
+    /// It is named by its id, as <c>text:continue-numbering</c> would carry on
+    /// the last list in the same style, which a cell's may be.
+    /// </summary>
+    private static void ContinueList(XElement list, XElement earlier, OdtWriteContext context)
+    {
+        XName id = OdtNamespaces.Xml + "id";
+        if (earlier.Attribute(id) is null)
+            earlier.SetAttributeValue(id, context.NextListId());
+        list.SetAttributeValue(OdtNamespaces.Text + "continue-list", (string?)earlier.Attribute(id));
+    }
+
+    /// <summary>
+    /// The numbered items that name no list, in one flow: the body, or a cell.
+    /// The model counts them on past a table (<see cref="ListNumberer"/>) while
+    /// the items in its cells count from one, and starts again after a paragraph
+    /// in no list. ODF starts every <c>text:list</c> again, so one that a table
+    /// cut has to be carried on by name.
+    /// </summary>
+    private sealed class PlainNumbering
+    {
+        private XElement? _list;
+        private int _topLevel;
+        private bool _cut;
+
+        /// <summary>A paragraph in no list: the next item counts from one.</summary>
+        public void Restart() => _list = null;
+
+        /// <summary>A table: what was counted before it goes on in another list.</summary>
+        public void CutByTable() => _cut = true;
+
+        /// <summary>
+        /// The list a table cut that an item at <paramref name="level"/> carries
+        /// on, if any. An item above every level counted is the first at its
+        /// own, where a list carried on would take that level for begun.
+        /// </summary>
+        public XElement? CutListAt(int level) => _cut && level >= _topLevel ? _list : null;
+
+        /// <summary>Records the list just written and the highest level it counted.</summary>
+        public void Counted(XElement list, int topLevel, bool continued)
+        {
+            _topLevel = continued ? Math.Min(_topLevel, topLevel) : topLevel;
+            _list = list;
+            _cut = false;
+        }
     }
 
     /// <summary>
@@ -3183,6 +3261,7 @@ public static partial class OdtWriter
         private readonly Dictionary<string, string> _sectionStyleNames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _cellStyleNames = new(StringComparer.Ordinal);
         private int _tableCount;
+        private int _listCount;
         private readonly List<XElement> _gradients = [];
 
         /// <summary>Labels the notes as they are written, in the order they are cited.</summary>
@@ -3606,6 +3685,10 @@ public static partial class OdtWriter
         /// <summary>A name per table, which ODF requires and uses as its identity.</summary>
         public string NextTableName() =>
             "Table" + (++_tableCount).ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>An id for a list that a later one carries on.</summary>
+        public string NextListId() =>
+            "list" + (++_listCount).ToString(CultureInfo.InvariantCulture);
 
         /// <summary>
         /// The column style for one width, created on first use. ODF puts a
