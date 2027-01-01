@@ -33,6 +33,12 @@ internal static class XlsxWriter
             DocumentMetadataReport.StatedFields(request.Options.Metadata),
             diagnostics);
 
+        // What a cell is set in where it states no font or size of its own. Left to
+        // the workbook, it would turn into the writer's Calibri 11.
+        InlineStyle defaultFont = SpreadsheetDocumentProjection.DefaultFont(request.Document);
+        if (defaultFont.FontFamily is string defaultFamily)
+            defaultFont = defaultFont with { FontFamily = XmlText(defaultFamily, diagnostics, diagnosticOnce) };
+
         // Collect unique shared strings
         var styles = new Dictionary<CellStyle, int> { [default] = 0 };
         var sharedStrings = new List<string>();
@@ -59,7 +65,7 @@ internal static class XlsxWriter
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (SpreadsheetCell cell in row.Cells)
                 {
-                    styles.TryAdd(GetStyle(cell, diagnostics, diagnosticOnce), styles.Count);
+                    styles.TryAdd(GetStyle(cell, defaultFont, diagnostics, diagnosticOnce), styles.Count);
                     if (string.IsNullOrEmpty(cell.Formula) &&
                         (cell.Value.IsText || (!cell.Value.IsNumber && !cell.Value.IsBoolean && !cell.Value.IsError && !string.IsNullOrEmpty(cell.CachedText))))
                     {
@@ -99,7 +105,7 @@ internal static class XlsxWriter
             for (int i = 0; i < workbook.Sheets.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WriteWorksheetXml(archive, workbook.Sheets[i], i + 1, stringMap, styles, dxfStyles, diagnostics, diagnosticOnce);
+                WriteWorksheetXml(archive, workbook.Sheets[i], i + 1, stringMap, styles, defaultFont, dxfStyles, diagnostics, diagnosticOnce);
             }
         }
 
@@ -211,14 +217,14 @@ internal static class XlsxWriter
         TextAlignment Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText = false);
 
     private static CellStyle GetStyle(
-        SpreadsheetCell cell, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
+        SpreadsheetCell cell, InlineStyle defaultFont, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
     {
         string? format = cell.NumberFormat is null ? null : XmlText(cell.NumberFormat, diagnostics, diagnosticOnce);
         BColor fill = cell.Shading.A == 0 ? default : cell.Shading;
         InlineStyle font = new()
         {
-            FontFamily = cell.Font.FontFamily is { } family ? XmlText(family, diagnostics, diagnosticOnce) : null,
-            FontSize = cell.Font.FontSize is float size && float.IsFinite(size) && size > 0 ? size : null,
+            FontFamily = cell.Font.FontFamily is { } family ? XmlText(family, diagnostics, diagnosticOnce) : defaultFont.FontFamily,
+            FontSize = cell.Font.FontSize is float size && float.IsFinite(size) && size > 0 ? size : defaultFont.FontSize,
             Bold = cell.Font.Bold, Italic = cell.Font.Italic, Underline = cell.Font.Underline,
             Strikethrough = cell.Font.Strikethrough, Foreground = cell.Font.Foreground,
         };
@@ -416,6 +422,7 @@ internal static class XlsxWriter
         int sheetNumber,
         Dictionary<string, int> stringMap,
         Dictionary<CellStyle, int> styles,
+        InlineStyle defaultFont,
         Dictionary<ConditionalFormatStyle, int> dxfStyles,
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> diagnosticOnce)
@@ -559,7 +566,7 @@ internal static class XlsxWriter
                 string a1 = cell.Address.Format();
                 var cElem = new XElement(XlsxNamespaces.Spreadsheet + "c",
                     new XAttribute("r", a1));
-                int styleIndex = styles[GetStyle(cell, diagnostics, diagnosticOnce)];
+                int styleIndex = styles[GetStyle(cell, defaultFont, diagnostics, diagnosticOnce)];
                 if (styleIndex != 0)
                     cElem.Add(new XAttribute("s", styleIndex));
 

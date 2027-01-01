@@ -1,7 +1,7 @@
 {
   "$schema": "corpus-baseline.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-16",
+  "updated": "2027-01-01",
   "policy": {
     "records": "Only the round trips that lose something or warn about something. Everything this corpus can do that is absent from the list below is asserted to round trip clean, so a new loss fails by not being listed.",
     "reproduce": "A row that stops reproducing fails too. That is deliberate: a fix should arrive with this file updated, so the shrinking of the suspected-defect list is a thing somebody can point at.",
@@ -141,6 +141,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "alignment",
+      "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -376,6 +393,23 @@
     {
       "sample": "alignment",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "alignment",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -412,6 +446,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "alignment",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -457,15 +508,15 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -486,6 +537,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "alignment",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -546,10 +614,10 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -976,6 +1044,20 @@
     {
       "sample": "colour",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "colour",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -1182,6 +1264,20 @@
     {
       "sample": "colour",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "colour",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -1208,6 +1304,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "colour",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -1246,12 +1356,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -1270,6 +1380,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "colour",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -1327,7 +1451,7 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -1746,6 +1870,22 @@
     {
       "sample": "control-characters",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "control-characters",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -2028,6 +2168,22 @@
     {
       "sample": "control-characters",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "control-characters",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -2058,6 +2214,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "control-characters",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -2099,14 +2271,14 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -2123,6 +2295,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "control-characters",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -2162,9 +2350,9 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -2710,6 +2898,14 @@
       "source": "docx",
       "via": "odt",
       "differences": [
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p6: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p9: formatting differs from character 0: font family default vs \"Calibri\"",
         "table.cell-layout@p2: column width count 0 vs 2"
       ],
       "diagnostics": [],
@@ -2932,6 +3128,20 @@
     {
       "sample": "emphasis",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "emphasis",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -3143,6 +3353,20 @@
     {
       "sample": "emphasis",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "emphasis",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -3169,6 +3393,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "emphasis",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -3207,12 +3445,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -3231,6 +3469,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "emphasis",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -3675,6 +3927,22 @@
     {
       "sample": "empty-paragraphs",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "empty-paragraphs",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -3887,6 +4155,22 @@
     {
       "sample": "empty-paragraphs",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "empty-paragraphs",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -3929,6 +4213,22 @@
     {
       "sample": "empty-paragraphs",
       "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "empty-paragraphs",
+      "source": "ods",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 10",
@@ -3963,14 +4263,14 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -3989,6 +4289,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "empty-paragraphs",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -4044,9 +4360,9 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -4787,6 +5103,20 @@
     {
       "sample": "image",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "image",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -5164,12 +5494,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -5188,6 +5518,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "image",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -5259,7 +5603,7 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -5702,6 +6046,23 @@
     {
       "sample": "indent-spacing",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "indent-spacing",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -5964,6 +6325,23 @@
     {
       "sample": "indent-spacing",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "indent-spacing",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -5996,6 +6374,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "indent-spacing",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6037,15 +6432,15 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6070,6 +6465,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "indent-spacing",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6145,17 +6557,17 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p1: indent level 1 vs 0",
         "paragraph-style@p1: left indent 18 vs 0",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p2: indent level 2 vs 0",
         "paragraph-style@p2: left indent 36 vs 0",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p3: line spacing 1.5 vs 1",
         "paragraph-style@p3: spacing before 12 vs 0",
         "paragraph-style@p3: spacing after 12 vs 0",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -6580,6 +6992,20 @@
     {
       "sample": "links",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -6775,6 +7201,20 @@
     {
       "sample": "links",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -6801,6 +7241,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6839,12 +7293,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6863,6 +7317,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -6904,7 +7372,7 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -7252,6 +7720,20 @@
     {
       "sample": "links-rejected",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-rejected",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -7435,6 +7917,20 @@
     {
       "sample": "links-rejected",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-rejected",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -7461,6 +7957,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-rejected",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -7499,12 +8009,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -7521,6 +8031,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-rejected",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -7559,7 +8083,7 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -7905,6 +8429,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-relative",
+      "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -8114,6 +8654,22 @@
     {
       "sample": "links-relative",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-relative",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -8144,6 +8700,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-relative",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -8184,14 +8756,14 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -8210,6 +8782,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "links-relative",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -8251,9 +8839,9 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -8668,6 +9256,25 @@
     {
       "sample": "lists",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "lists",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -8989,6 +9596,25 @@
     {
       "sample": "lists",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "lists",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -9025,6 +9651,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "lists",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -9068,17 +9713,17 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -9108,6 +9753,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "lists",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -9171,24 +9835,24 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p1: list Bullet vs None",
         "paragraph-style@p1: indent level 1 vs 0",
         "paragraph-style@p1: left indent 18 vs 0",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
         "paragraph-style@p2: left indent 18 vs 0",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p3: list Numbered vs None",
         "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p3: left indent 18 vs 0",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p4: list Numbered vs None",
         "paragraph-style@p4: indent level 1 vs 0",
         "paragraph-style@p4: left indent 18 vs 0",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -9660,6 +10324,25 @@
     {
       "sample": "long-flow",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "long-flow",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -9887,6 +10570,25 @@
     {
       "sample": "long-flow",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "long-flow",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -9925,6 +10627,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "long-flow",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -9970,17 +10691,17 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -9999,6 +10720,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "long-flow",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -10055,12 +10795,12 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -10794,6 +11534,23 @@
     {
       "sample": "metacharacters",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "metacharacters",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -10989,6 +11746,23 @@
     {
       "sample": "metacharacters",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "metacharacters",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -11021,6 +11795,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "metacharacters",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -11062,15 +11853,15 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -11087,6 +11878,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "metacharacters",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -11125,10 +11933,10 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -11417,6 +12225,23 @@
     {
       "sample": "ods-package",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "ods-package",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 2 vs 0",
@@ -11455,6 +12280,23 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Since office issue 249 a cell that states no alignment reads as Calc shows it: text at the foot of the cell, and a number, date or truth value to the right (ScOutputData's standard justification). CSV, TSV and Markdown keep neither, so the authored fixture's unstated alignments come back as the defaults of those formats. The ODS writer states top and left where the model has them, so a sheet written by broilerdoc keeps them. Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "ods-package",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -11506,15 +12348,15 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -11584,7 +12426,16 @@
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size 18.2 vs 18",
         "paragraph-style@p1: left indent 28.346 vs 28.35",
-        "paragraph-style@p1: spacing before 5.669 vs 5.65"
+        "paragraph-style@p1: spacing before 5.669 vs 5.65",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p6: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p8: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p9: formatting differs from character 0: font family default vs \"Liberation Serif\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
@@ -11793,27 +12644,27 @@
         "paragraph-style@p1: left indent 28.346 vs 0",
         "paragraph-style@p1: line spacing 1.5 vs 1",
         "paragraph-style@p1: spacing before 5.669 vs 0",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p2: list Bullet vs None",
         "paragraph-style@p2: indent level 1 vs 0",
         "paragraph-style@p2: left indent 36 vs 0",
         "paragraph-style@p2: first line indent -18 vs 0",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p3: list Bullet vs None",
         "paragraph-style@p3: indent level 1 vs 0",
         "paragraph-style@p3: left indent 36 vs 0",
         "paragraph-style@p3: first line indent -18 vs 0",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "paragraph-style@p4: list Bullet vs None",
         "paragraph-style@p4: indent level 2 vs 0",
         "paragraph-style@p4: left indent 54 vs 0",
         "paragraph-style@p4: first line indent -18 vs 0",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "inline-style@p6: formatting differs from character 0: italic True vs False",
-        "inline-style@p7: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p8: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p9: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p7: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p8: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p9: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 1 vs 2",
         "table.grid-mismatch@p8: grid dimensions differ: 1x2 vs 8x1",
         "table.cell-layout@p8: padding 0 vs 5.4",
@@ -11948,6 +12799,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "page-break",
+      "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12162,6 +13029,22 @@
     {
       "sample": "page-break",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "page-break",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -12192,6 +13075,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "page-break",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12232,14 +13131,14 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12257,6 +13156,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "page-break",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12310,9 +13225,9 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -12695,6 +13610,22 @@
     {
       "sample": "plain",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "plain",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -12886,6 +13817,22 @@
     {
       "sample": "plain",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "plain",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -12916,6 +13863,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "plain",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12956,14 +13919,14 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -12980,6 +13943,22 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "plain",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -13018,9 +13997,9 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -13309,6 +14288,22 @@
     {
       "sample": "rtf-control-words",
       "source": "rtf",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Helvetica\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Helvetica\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Helvetica\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "rtf-control-words",
+      "source": "rtf",
       "via": "markdown",
       "differences": [
         "paragraph-style@p0: alignment Justify vs Left",
@@ -13357,6 +14352,22 @@
     {
       "sample": "rtf-control-words",
       "source": "rtf",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Helvetica\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Helvetica\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Helvetica\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "rtf-control-words",
+      "source": "rtf",
       "via": "tsv",
       "differences": [
         "paragraph-style@p0: alignment Justify vs Left",
@@ -13393,9 +14404,9 @@
         "paragraph-style@p0: left indent 36 vs 0",
         "paragraph-style@p0: spacing before 6 vs 0",
         "paragraph-style@p0: spacing after 6 vs 0",
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Helvetica\"",
         "inline-style@p1: formatting differs from character 0: bold True vs False",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Helvetica\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -13627,6 +14638,20 @@
     {
       "sample": "typography",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font size default vs 11"
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "typography",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11"
@@ -13838,6 +14863,20 @@
     {
       "sample": "typography",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "typography",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -13864,6 +14903,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "typography",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -13902,12 +14955,12 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -13926,6 +14979,20 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "typography",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font size default vs 12"
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -13983,7 +15050,7 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family \"monospace\" vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family \"monospace\" vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -14362,6 +15429,25 @@
     {
       "sample": "unicode",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "unicode",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -14565,6 +15651,25 @@
     {
       "sample": "unicode",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "unicode",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -14601,6 +15706,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "unicode",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -14644,17 +15768,17 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -14671,6 +15795,25 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "unicode",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -14709,12 +15852,12 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p5: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p5: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],
@@ -15139,6 +16282,24 @@
     {
       "sample": "whitespace",
       "source": "docx",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "whitespace",
+      "source": "docx",
       "via": "rtf",
       "differences": [
         "inline-style@p0: formatting differs from character 0: font size default vs 11",
@@ -15373,6 +16534,24 @@
     {
       "sample": "whitespace",
       "source": "ods",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "whitespace",
+      "source": "ods",
       "via": "html",
       "differences": [
         "table.cell-layout@p0: column width count 1 vs 0",
@@ -15407,6 +16586,24 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "whitespace",
+      "source": "ods",
+      "via": "odt",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -15450,16 +16647,16 @@
       "source": "ods",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p2: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\""
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Sans\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Sans\""
       ],
       "diagnostics": [],
       "state": "suspected-defect",
       "reference": null,
-      "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -15482,6 +16679,24 @@
       "state": "suspected-defect",
       "reference": null,
       "why": "Not yet classified. A row regenerated into this file starts as a suspected defect on purpose: an unreviewed difference should read as one until somebody says otherwise.",
+      "reviewer": null,
+      "decided": null
+    },
+    {
+      "sample": "whitespace",
+      "source": "odt",
+      "via": "docx",
+      "differences": [
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p2: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\""
+      ],
+      "diagnostics": [],
+      "state": "suspected-defect",
+      "reference": null,
+      "why": "The source leaves the font of this text to its document: 11 point Calibri in a DOCX without run defaults, 12 point Liberation Serif in an ODT, 10 point Liberation Sans in an ODS. The target falls back to another font, so the writer states this one, and it reads back as each run's own: the text is drawn in the font it had, and 'default' has become that font's name. Left out, the text changed font and this comparison, which is of what is stated, saw nothing (docs/notes/office-codecs-issue-75.md). Not yet reviewed.",
       "reviewer": null,
       "decided": null
     },
@@ -15528,11 +16743,11 @@
       "source": "odt",
       "via": "xlsx",
       "differences": [
-        "inline-style@p0: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p1: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p0: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p1: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "inline-style@p2: formatting differs from character 0: bold True vs False",
-        "inline-style@p3: formatting differs from character 0: font family default vs \"Calibri\"",
-        "inline-style@p4: formatting differs from character 0: font family default vs \"Calibri\"",
+        "inline-style@p3: formatting differs from character 0: font family default vs \"Liberation Serif\"",
+        "inline-style@p4: formatting differs from character 0: font family default vs \"Liberation Serif\"",
         "table.grid-mismatch@p?: table count differs: 0 vs 1"
       ],
       "diagnostics": [],

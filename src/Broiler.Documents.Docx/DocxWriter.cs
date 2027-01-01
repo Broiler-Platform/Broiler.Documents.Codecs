@@ -29,7 +29,7 @@ public static partial class DocxWriter
             (options ?? DocumentWriteOptions.Default).Resources);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
             context.AddParagraphStyle(style);
-        context.DocumentDefaults = BuildDocumentDefaults(document);
+        context.DocumentDefaults = BuildDocumentDefaults(document, context);
         context.DefaultParagraphStyle = BuildDefaultParagraphStyle(document, context);
         if (document.Sections.Any(section => section.Hidden))
             context.AddDiagnosticOnce("docx.section.hidden", "Hidden section visibility was not written; its retained content is exported as visible paragraphs.");
@@ -1605,7 +1605,7 @@ public static partial class DocxWriter
 
         if (style.Shift is { Position: BaselinePosition.Offset } offset && double.IsFinite(offset.Offset))
         {
-            double halfPoints = Math.Round(offset.Offset * (style.FontSize ?? 11f) * 2);
+            double halfPoints = Math.Round(offset.Offset * (style.FontSize ?? context.UnstatedFontSize) * 2);
             properties.Add(new XElement(DocxNamespaces.Wordprocessing + "position",
                 WordAttribute("val", Math.Clamp(halfPoints, -31680, 31680).ToString(CultureInfo.InvariantCulture))));
         }
@@ -3081,6 +3081,12 @@ public static partial class DocxWriter
 
         /// <summary>The default paragraph style, or null where the document needs none.</summary>
         public XElement? DefaultParagraphStyle { get; set; }
+
+        /// <summary>
+        /// The size text that states none is measured at: the one the document's
+        /// defaults state, else the 11 points <see cref="DocxReader"/> takes.
+        /// </summary>
+        public float UnstatedFontSize { get; set; } = 11;
 
         public bool HasStyles => CharacterStyles.Count > 0 || ParagraphStyles.Count > 0 || DocumentDefaults is not null || DefaultParagraphStyle is not null;
 

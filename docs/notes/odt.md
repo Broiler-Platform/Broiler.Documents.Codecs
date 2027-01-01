@@ -110,7 +110,9 @@ toolkit behind it.
   family's `style:default-style`, then the `style:parent-style-name` chain from
   its root down to the style the content names, then the next more specific
   style. Automatic and named styles resolve through the same chain, and a
-  content automatic style wins a name collision with a named style. Only the
+  content automatic style wins a name collision with a named style. Text that no
+  style gives a font has Writer's, 12 point Liberation Serif; the writer states any
+  other default of the document in the paragraph family's `style:default-style`. Only the
   attributes `RichTextDocument` models are resolved; character spacing and
   scaling, text position, borders, tab stops, drop caps, table and page styles,
   and list label geometry are ignored.

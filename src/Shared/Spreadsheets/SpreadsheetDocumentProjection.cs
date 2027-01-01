@@ -10,6 +10,19 @@ namespace Broiler.Documents.SpreadsheetInterop;
 
 internal static class SpreadsheetDocumentProjection
 {
+    /// <summary>
+    /// The font and size of cells that state none: the document's, or neither where
+    /// it says nothing about fonts, as a CSV does, and the program may choose.
+    /// </summary>
+    internal static InlineStyle DefaultFont(RichTextDocument document)
+    {
+        DocumentStyleDefaults defaults = document.StyleDefaults;
+        bool named = !string.IsNullOrWhiteSpace(defaults.FontFamily);
+        return !named && defaults.FontSizePoints == DocumentStyleDefaults.FallbackFontSizePoints
+            ? InlineStyle.Default
+            : InlineStyle.Default with { FontFamily = named ? defaults.FontFamily : null, FontSize = defaults.FontSizePoints };
+    }
+
     internal static SpreadsheetWorkbook CreateWorkbook(RichTextDocument document, CancellationToken cancellationToken)
     {
         SpreadsheetWorkbook tables = SpreadsheetWorkbook.FromRichTextDocument(document);

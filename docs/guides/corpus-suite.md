@@ -160,7 +160,13 @@ through DOCX, hanging indents are lost through other formats, ODT reports
 indent. Existing classification rationales are retained in those rows as history;
 they do not establish acceptance of the additional differences.
 
-This refresh repairs the stale publish expectations, not the codec losses.
+The 2027-01-01 refresh follows a fix. Text without a font now keeps its document's
+when it changes format, so 114 round trips read "font family default vs" that font.
+This suite compares what a document states, and cannot tell a font that was kept from
+one that was made up. The [cross-format re-saves](office-conformance.md#cross-format-re-save-conformance)
+can: they compare what the text comes to.
+
+The 2026-10-23 refresh repairs the stale publish expectations, not the codec losses.
 The corpus still compares every difference and diagnostic exactly, fails on a
 new loss, and fails when a recorded loss stops reproducing. No workflow check
 is skipped or relaxed. Fixing the recorded losses requires codec changes and

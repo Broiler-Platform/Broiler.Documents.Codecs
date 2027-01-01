@@ -70,8 +70,6 @@ public static partial class OdtWriter
             Notes = new NoteNumberer(document.NoteNumbering),
             CancellationToken = cancellationToken,
             StyleDefaults = document.StyleDefaults,
-            FamilyImplied = document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => string.IsNullOrWhiteSpace(run.Style.FontFamily))),
-            SizeImplied = document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Style.FontSize is null)),
         };
         document = RecordJoinedParts(unjoined, document, context);
         document = PlanDeletedStretches(unjoined, document, context);
@@ -2911,19 +2909,18 @@ public static partial class OdtWriter
     }
 
     /// <summary>
-    /// The paragraph family's <c>style:default-style</c>, or null where the
-    /// document's fallback font is the one a reader supplies anyway.
+    /// The paragraph family's <c>style:default-style</c> with the font and size of
+    /// text that states none, or null where an ODT falls back to them anyway.
     /// </summary>
-    /// <remarks>
-    /// Text without a family or size has the fallback of the format it was
-    /// read from; stated here, it would come back as the text's own.
-    /// </remarks>
-    private static XElement? BuildDefaultStyle(DocumentStyleDefaults defaults, bool familyImplied, bool sizeImplied)
+    private static XElement? BuildDefaultStyle(OdtWriteContext context)
     {
-        const string ReaderFamily = "Liberation Serif";
-        bool family = !string.IsNullOrWhiteSpace(defaults.FontFamily) && defaults.FontFamily != ReaderFamily && !familyImplied;
-        bool size = Math.Abs(defaults.FontSizePoints - DocumentStyleDefaults.FallbackFontSizePoints) > 0.001f && !sizeImplied;
-        if (defaults.IsDefault || (!family && !size))
+        // Writer's own, where a document states none (OdtReader.ReadStyleDefaults).
+        const string WriterFamily = "Liberation Serif";
+        DocumentStyleDefaults defaults = context.StyleDefaults;
+        string familyName = defaults.FontFamily is null ? string.Empty : XmlText(defaults.FontFamily, context);
+        bool family = !string.IsNullOrWhiteSpace(familyName) && familyName != WriterFamily;
+        bool size = Math.Abs(defaults.FontSizePoints - DocumentStyleDefaults.FallbackFontSizePoints) > 0.001f;
+        if (!family && !size)
             return null;
 
         return new XElement(
@@ -2931,7 +2928,7 @@ public static partial class OdtWriter
             new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
             new XElement(
                 OdtNamespaces.Style + "text-properties",
-                family ? new XAttribute(OdtNamespaces.Fo + "font-family", QuoteFontFamily(defaults.FontFamily!)) : null,
+                family ? new XAttribute(OdtNamespaces.Fo + "font-family", QuoteFontFamily(familyName)) : null,
                 size ? new XAttribute(OdtNamespaces.Fo + "font-size", OdtUnits.FormatPoints(defaults.FontSizePoints)) : null));
     }
 
@@ -3042,7 +3039,7 @@ public static partial class OdtWriter
                     new XAttribute(OdtNamespaces.Style + "name", "Standard"),
                     new XAttribute(OdtNamespaces.Style + "family", "paragraph"),
                     new XAttribute(OdtNamespaces.Style + "class", "text")),
-                BuildDefaultStyle(context.StyleDefaults, context.FamilyImplied, context.SizeImplied),
+                BuildDefaultStyle(context),
                 context.HasTextFrames
                     ? new XElement(OdtNamespaces.Style + "style",
                         new XAttribute(OdtNamespaces.Style + "name", OdtWriteContext.TextFrameStyle),
@@ -3152,11 +3149,6 @@ public static partial class OdtWriter
     {
         public DocumentStyleDefaults StyleDefaults { get; init; } = DocumentStyleDefaults.Default;
 
-        /// <summary>Whether some body text states no family, and so has the one its format falls back to.</summary>
-        public bool FamilyImplied { get; init; }
-
-        /// <summary>Whether some body text states no size, and so has the one its format falls back to.</summary>
-        public bool SizeImplied { get; init; }
         /// <summary>The deleted stretches holding tables, by the body paragraph each starts at.</summary>
         public Dictionary<int, DeletedStretch> DeletedStretches { get; } = [];
 

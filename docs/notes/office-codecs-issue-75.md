@@ -77,11 +77,15 @@ the summed page difference falls from 2.45 to 0.25.
 
 ## Default fonts between formats
 
-A document's default font and size are written only when all its text states
-them. Text that states none has the fallback of the format it came from
-(Calibri from a DOCX, Liberation Sans from an ODS). The corpus suite counts it
-as a change if a conversion makes that the text's own, so, as before, another
-format sets such text in its own fallback font.
+Text that states no font or size has its document's, or the fallback of the
+format it came from (Calibri from a DOCX, Liberation Sans from an ODS). A format
+with another fallback has that font stated, so the text keeps it. In the format it
+came from nothing is stated, and the text comes back stating nothing.
+
+At first the default was left out in both cases, because a stated font comes back
+as the text's own and the corpus suite counts that as a change. Text then changed
+font without a word, which the [cross-format re-saves](office-resave-cross-format.md)
+found. Its baseline rows say so now.
 
 ## Limits
 

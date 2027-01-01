@@ -140,11 +140,30 @@ public sealed class OdtLayoutResaveTests
         Assert.Contains("UseFormerLineSpacing", settings, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Another_Formats_Fallback_Font_Is_Not_Given_To_The_Text()
+    [Theory]
+    [InlineData("Calibri", 11f)] // A DOCX that names no font,
+    [InlineData("Times New Roman", 10f)] // or one that has run defaults and names none there.
+    [InlineData("Arial", 12f)]
+    [InlineData("Liberation Sans", 10f)] // An ODS.
+    [InlineData("Ari\u0001al", 12f)]
+    public void Text_From_Another_Format_Keeps_The_Font_Its_Document_Has(string family, float size)
     {
-        RichTextDocument plain = OdtTestPackage.ReadBody("<text:p>a</text:p>").Document;
-        RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = "Calibri", FontSizePoints = 11 });
+        RichTextDocument plain = OdtTestPackage.ReadBody("<text:p>a</text:p><text:p/>").Document;
+        RichTextDocument source = plain.WithStyleDefaults(plain.StyleDefaults with { FontFamily = family, FontSizePoints = size });
+
+        RichTextDocument restored = Read(Write(source));
+
+        InlineStyle text = restored.Paragraphs[0].StyleAt(0);
+        family = family.Replace("\u0001", string.Empty, StringComparison.Ordinal);
+        Assert.Equal((family, size), (restored.StyleDefaults.FontFamilyOf(text), restored.StyleDefaults.FontSizeOf(text)));
+        Assert.Equal((family, size), (restored.StyleDefaults.FontFamily, restored.StyleDefaults.FontSizePoints));
+    }
+
+    [Fact]
+    public void Writers_Own_Font_Is_Not_Given_To_Text_That_Names_None()
+    {
+        RichTextDocument source = OdtTestPackage.ReadBody("<text:p>a</text:p>").Document;
+        Assert.Equal("Liberation Serif", source.StyleDefaults.FontFamily);
 
         InlineStyle restored = Read(Write(source)).Paragraphs[0].StyleAt(0);
 

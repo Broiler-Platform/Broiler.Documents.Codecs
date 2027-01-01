@@ -25,6 +25,28 @@ public sealed class XlsxCodecTests
         Assert.Equal(Broiler.Graphics.Color.BColor.FromArgb(128, 128, 128), tinted);
     }
 
+    [Theory]
+    [InlineData("Liberation Sans", 10f, "Liberation Sans", 10f)] // An ODS that names no font.
+    [InlineData("Arial", 12f, "Arial", 12f)]
+    [InlineData(null, 12f, "Calibri", 11f)] // Nothing said about fonts at all.
+    public void Cells_Without_A_Font_Are_Set_In_The_One_Their_Document_Has(
+        string? family, float size, string expectedFamily, float expectedSize)
+    {
+        var plain = new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("plain"));
+        var own = new SpreadsheetCell(new CellAddress(0, 1), CellValue.FromText("own")) { Font = new InlineStyle { FontFamily = "Georgia", FontSize = 9 } };
+        RichTextDocument source = new SpreadsheetWorkbook(
+            [new SpreadsheetWorksheet("Fonts", [new SpreadsheetRow(0, [plain, own])])]).ToRichTextDocument();
+        source = source.WithStyleDefaults(source.StyleDefaults with { FontFamily = family, FontSizePoints = size });
+        using var stream = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, _codec.Write(source, stream).Status);
+        stream.Position = 0;
+
+        SpreadsheetWorksheet sheet = Assert.Single(Assert.IsType<XlsxReadResult>(_codec.Read(stream)).Workbook.Sheets);
+
+        Assert.Equal((expectedFamily, expectedSize), (sheet[0, 0]!.Font.FontFamily, sheet[0, 0]!.Font.FontSize));
+        Assert.Equal(("Georgia", 9f), (sheet[0, 1]!.Font.FontFamily, sheet[0, 1]!.Font.FontSize));
+    }
+
     [Fact]
     public void Cell_Font_Borders_And_Horizontal_Alignment_Roundtrip()
     {
