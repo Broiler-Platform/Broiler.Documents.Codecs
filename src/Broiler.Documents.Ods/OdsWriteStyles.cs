@@ -45,15 +45,14 @@ internal sealed class OdsWriteStyles(Action reportUnsupportedFormat)
         else if (cell.NumberFormat is { Length: > 0 } format && format != "General" &&
             !_formats.TryGetValue(format, out dataStyle))
         {
-            XElement? definition = OdsNumberStyles.Write(format);
-            if (definition is null)
-                reportUnsupportedFormat();
-            else
+            string formatName = "num" + _formats.Count.ToString(CultureInfo.InvariantCulture);
+            if (OdsNumberStyles.Write(format, formatName) is { } definitions)
             {
-                dataStyle = "num" + _formats.Count.ToString(CultureInfo.InvariantCulture);
-                definition.SetAttributeValue(OdsNamespaces.Style + "name", dataStyle);
-                Definitions.Add(definition);
+                dataStyle = formatName;
+                Definitions.Add(definitions);
             }
+            else
+                reportUnsupportedFormat();
             _formats.Add(format, dataStyle);
         }
 

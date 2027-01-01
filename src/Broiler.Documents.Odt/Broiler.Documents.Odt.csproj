@@ -18,6 +18,8 @@
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\OpenDocument\OdfDataStyles.cs" Link="OpenDocument\OdfDataStyles.cs" />
+    <Compile Include="..\Shared\OpenDocument\OdfLocale.cs" Link="OpenDocument\OdfLocale.cs" />
     <Compile Include="..\Shared\Packaging\OdfPackage.cs" Link="Packaging\OdfPackage.cs" />
     <Compile Include="..\Shared\Packaging\OdfZipPrefixScanner.cs" Link="Packaging\OdfZipPrefixScanner.cs" />
     <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />

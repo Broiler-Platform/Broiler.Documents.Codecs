@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Xml.Linq;
+using Broiler.Documents.OpenDocument;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Documents.Packaging;
@@ -101,7 +102,7 @@ internal static class OdsReader
                 return new OdsReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
             }
 
-            XDocument? contentXml = DocumentPackage.LoadEntryXml(contentEntry, options.Limits.MaxBinBytes, diagnostics, OdsDiagnosticCodes.ContentXmlInvalid, "Content XML");
+            XDocument? contentXml = DocumentPackage.LoadEntryXml(contentEntry, options.Limits.MaxBinBytes, diagnostics, OdsDiagnosticCodes.ContentXmlInvalid, "Content XML", LoadOptions.PreserveWhitespace);
             if (contentXml?.Root is null)
             {
                 return new OdsReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
@@ -117,7 +118,7 @@ internal static class OdsReader
 
             XElement? shared = OdfPackage.FindEntry(archive, "styles.xml") is { } stylesEntry
                 ? DocumentPackage.LoadEntryXml(stylesEntry, options.Limits.MaxBinBytes, diagnostics,
-                    OdsDiagnosticCodes.StylesInvalid, "Styles XML")?.Root
+                    OdsDiagnosticCodes.StylesInvalid, "Styles XML", LoadOptions.PreserveWhitespace)?.Root
                 : null;
 
             XElement? settingsRoot = OdfPackage.FindEntry(archive, "settings.xml") is { } settingsEntry
@@ -125,9 +126,21 @@ internal static class OdsReader
                     OdsDiagnosticCodes.Corrupt, "Settings XML")?.Root
                 : null;
 
+            DropLayoutWhitespace(contentXml.Root);
+            if (shared is not null)
+                DropLayoutWhitespace(shared);
+
             string? title = ReadTitle(archive, options);
             return ReadSpreadsheet(shared, contentXml.Root, spreadsheet, settingsRoot, title, options, diagnostics, cancellationToken);
         }
+    }
+
+    /// <summary>Drops white space alone everywhere but in a data style, where it is part of the format.</summary>
+    private static void DropLayoutWhitespace(XElement root)
+    {
+        foreach (XText text in root.DescendantNodes().OfType<XText>()
+            .Where(text => string.IsNullOrWhiteSpace(text.Value) && text.Parent is { } parent && !OdfDataStyles.IsLiteral(parent)).ToList())
+            text.Remove();
     }
 
     private static OdsReadResult ReadFlat(
@@ -137,10 +150,11 @@ internal static class OdsReader
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        XDocument? flatDoc = DocumentPackage.LoadXml(bytes, diagnostics, OdsDiagnosticCodes.ContentXmlInvalid, "Flat ODS XML");
+        XDocument? flatDoc = DocumentPackage.LoadXml(bytes, diagnostics, OdsDiagnosticCodes.ContentXmlInvalid, "Flat ODS XML", LoadOptions.PreserveWhitespace);
         if (flatDoc?.Root is not { } root)
             return new OdsReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
 
+        DropLayoutWhitespace(root);
         if (root.Name != OdsNamespaces.Office + "document")
         {
             diagnostics.Add(DocumentDiagnostic.Error(OdsDiagnosticCodes.Corrupt,
@@ -183,7 +197,7 @@ internal static class OdsReader
         CancellationToken cancellationToken)
     {
         var styles = new Dictionary<(string Family, string Name), XElement>();
-        var numberStyles = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var dataStyles = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (XElement? root in new[] { shared, contentRoot })
         {
             foreach (XElement group in root?.Elements().Where(e =>
@@ -194,13 +208,17 @@ internal static class OdsReader
                     if ((string?)definition.Attribute(OdsNamespaces.Style + "name") is not string name)
                         continue;
                     if (definition.Name.Namespace == OdsNamespaces.Number)
-                        numberStyles[name] = OdsNumberStyles.Read(definition);
+                        dataStyles[name] = definition;
                     else if (definition.Name == OdsNamespaces.Style + "style" &&
                         (string?)definition.Attribute(OdsNamespaces.Style + "family") is string family)
                         styles[(family, name)] = definition;
                 }
             }
         }
+
+        // A style's sections are other styles, so read them once all are known.
+        Dictionary<string, string?> numberStyles = dataStyles.ToDictionary(
+            entry => entry.Key, entry => OdsNumberStyles.Read(entry.Value, dataStyles), StringComparer.Ordinal);
 
         string? nullDate = (string?)spreadsheet.Element(OdsNamespaces.Table + "calculation-settings")?
             .Element(OdsNamespaces.Table + "null-date")?.Attribute(OdsNamespaces.Table + "date-value");
@@ -437,6 +455,23 @@ internal static class OdsReader
 
         return new OdsReadResult(document, workbook, diagnostics,
             diagnostics.Count == 0 ? DocumentResultStatus.Success : DocumentResultStatus.Partial);
+    }
+
+    /// <summary>Reads an <c>office:time-value</c> (<c>PT12H30M00S</c>) as the days a cell counts time in.</summary>
+    private static bool TryParseDuration(string? value, out double days)
+    {
+        days = 0;
+        if (string.IsNullOrEmpty(value))
+            return false;
+        try
+        {
+            days = System.Xml.XmlConvert.ToTimeSpan(value).TotalDays;
+            return true;
+        }
+        catch (Exception error) when (error is FormatException or OverflowException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -807,6 +842,7 @@ internal static class OdsReader
                     if (c.Attribute(OdsNamespaces.Office + "value") is not null ||
                         c.Attribute(OdsNamespaces.Office + "boolean-value") is not null ||
                         c.Attribute(OdsNamespaces.Office + "date-value") is not null ||
+                        c.Attribute(OdsNamespaces.Office + "time-value") is not null ||
                         c.Attribute(OdsNamespaces.Office + "string-value") is not null ||
                         c.Attribute(OdsNamespaces.Table + "formula") is not null ||
                         c.Attribute(OdsNamespaces.Table + "content-validation-name") is not null ||
@@ -927,6 +963,7 @@ internal static class OdsReader
                     CellValue cellVal;
                     string cachedText;
                     bool parsedIsoDate = false;
+                    bool parsedTime = false;
 
                     if (valueType is "float" or "percentage" or "currency" &&
                         double.TryParse(valueAttr, NumberStyles.Float, CultureInfo.InvariantCulture, out double numVal))
@@ -952,6 +989,12 @@ internal static class OdsReader
                         {
                             cellVal = CellValue.FromText(cachedText);
                         }
+                    }
+                    else if (valueType == "time" && TryParseDuration((string?)cElem.Attribute(OdsNamespaces.Office + "time-value"), out double days))
+                    {
+                        cachedText = !string.IsNullOrEmpty(textContent) ? textContent : days.ToString(CultureInfo.InvariantCulture);
+                        cellVal = CellValue.FromNumber(days);
+                        parsedTime = true;
                     }
                     else if ((string?)cElem.Attribute(OdsNamespaces.Calcext + "value-type") == "error" &&
                              FormulaErrorExtensions.TryParse(stringValue ?? textContent, out var formulaErr))
@@ -1027,6 +1070,8 @@ internal static class OdsReader
                         string? dataStyleName = (string?)resolvedStyle?.Attribute(OdsNamespaces.Style + "data-style-name");
                         string? numberFormat = dataStyleName is null ? null : numberStyles.GetValueOrDefault(dataStyleName);
                         localUnsupportedFormat |= dataStyleName is not null && numberFormat is null;
+                        if (numberFormat == OdsNumberStyles.General)
+                            numberFormat = null;
 
                         if (OdsNumberStyles.IsDate(numberFormat))
                         {
@@ -1036,10 +1081,21 @@ internal static class OdsReader
                                 projectedValue = CellValue.FromNumber(serial < 61 ? serial - 1 : serial);
                             }
                         }
+                        else if (parsedTime)
+                        {
+                            numberFormat ??= OdsNumberStyles.IsoTime;
+                        }
                         else if (parsedIsoDate)
                         {
                             numberFormat ??= OdsNumberStyles.IsoDate;
                         }
+
+                        // A serial number is no text for a date whose file states none.
+                        string shownText = cachedText;
+                        if (textContent.Length == 0 && !parsedIsoDate && projectedValue.IsNumber &&
+                            numberFormat is not null && OdsNumberStyles.IsDateOrTime(numberFormat) &&
+                            CellNumberFormatter.Format(projectedValue, numberFormat).Text is { Length: > 0 } formatted)
+                            shownText = formatted;
 
                         OdsCellAppearance appearance = OdsCellAppearance.Read(resolvedStyle);
                         if (!OdsCellStyles.StatesAlignment(resolvedStyle))
@@ -1073,7 +1129,7 @@ internal static class OdsReader
                             addr,
                             projectedValue,
                             formula: formula,
-                            cachedText: cachedText,
+                            cachedText: shownText,
                             columnSpan: colSpan,
                             rowSpan: rowSpan,
                             numberFormat: numberFormat,
