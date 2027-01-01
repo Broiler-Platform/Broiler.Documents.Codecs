@@ -338,7 +338,7 @@ internal static class ReSaveConformance
             .Take(50)];
     }
 
-    /// <returns>A reading's distinct differences, and whether a codec warned that it dropped or changed something.</returns>
+    /// <returns>A reading's distinct differences, and whether the writer warned that it dropped or changed something.</returns>
     private static (IReadOnlyCollection<string> Differences, bool Reported) DifferencesOf(ReSaveReading reading, double threshold)
     {
         if (reading.Category is "read-failure" or "invalid-report" ||
@@ -347,8 +347,9 @@ internal static class ReSaveConformance
             return ([reading.Category], false);
 
         JsonElement result = results[0];
-        string[] errors = [.. Codes(result, "error")];
-        bool reported = errors.Length > 0 || Codes(result, "warning").Any();
+        // What the reader says about the new file, nobody hears who saves one.
+        string[] errors = [.. Codes(result, "writeDiagnostics", "error"), .. Codes(result, "readDiagnostics", "error")];
+        bool reported = Codes(result, "writeDiagnostics", "error").Concat(Codes(result, "writeDiagnostics", "warning")).Any();
         if (reading.Category == "roundtrip-failure")
             return (errors.Length > 0 ? [.. errors.Select(code => "rejected: " + code).Distinct()] : [reading.Category], reported);
 
@@ -370,12 +371,12 @@ internal static class ReSaveConformance
         return (found, reported);
     }
 
-    private static IEnumerable<string> Codes(JsonElement result, string severity) =>
-        new[] { "writeDiagnostics", "readDiagnostics" }
-            .Where(list => result.TryGetProperty(list, out _))
-            .SelectMany(list => result.GetProperty(list).EnumerateArray())
-            .Where(diagnostic => diagnostic.GetProperty("severity").GetString() == severity)
-            .Select(diagnostic => diagnostic.GetProperty("code").GetString() ?? "?");
+    private static IEnumerable<string> Codes(JsonElement result, string list, string severity) =>
+        result.TryGetProperty(list, out JsonElement diagnostics)
+            ? diagnostics.EnumerateArray()
+                .Where(diagnostic => diagnostic.GetProperty("severity").GetString() == severity)
+                .Select(diagnostic => diagnostic.GetProperty("code").GetString() ?? "?")
+            : [];
 
     /// <summary>
     /// A difference without what belongs to one sample: its text, its numbers and
@@ -415,7 +416,7 @@ internal static class ReSaveConformance
         if (common is { Count: > 0 })
         {
             text.AppendLine("\n## Most common differences\n");
-            text.AppendLine("One document can have several. *Silent* counts those for which no codec warned about anything.\n");
+            text.AppendLine("One document can have several. *Silent* counts those whose writer warned about nothing.\n");
             text.AppendLine("| Documents | Silent | Difference | Example |");
             text.AppendLine("| ---: | ---: | --- | --- |");
             foreach (ReSaveDifference difference in common.Take(12))
@@ -447,5 +448,5 @@ internal sealed record ReSaveReading(string Id, string Category, CheckResult Che
     string? Target = null);
 
 /// <summary>One difference many samples share.</summary>
-/// <param name="Silent">How many of them no codec warned about: by this project's contract, the defects.</param>
+/// <param name="Silent">How many of them the writer warned about nothing in: by this project's contract, the defects.</param>
 internal sealed record ReSaveDifference(string Text, int Samples, int Silent, string Example);

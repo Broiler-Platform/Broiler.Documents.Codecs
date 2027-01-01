@@ -175,14 +175,15 @@ public sealed class CrossReSaveTests : IDisposable
         Assert.Equal(general, ReSaveConformance.Generalize(detail));
 
     [Fact]
-    public void A_Difference_Counts_Each_Document_Once_And_Says_When_No_Codec_Mentioned_It()
+    public void A_Difference_Counts_Each_Document_Once_And_Says_When_The_Writer_Mentioned_Nothing()
     {
         static ReSaveReading Reading(string id, string severity, params string[] details) => new(id, "model-difference",
             CheckResult.Fail("resave", "resave/" + id, "changed"), Roundtrip: JsonSerializer.SerializeToElement(new
             {
                 results = new[] { new {
                     writeDiagnostics = new[] { new { severity, code = "docx.something" } },
-                    readDiagnostics = Array.Empty<object>(),
+                    // Heard only here, where the new file is read back.
+                    readDiagnostics = new[] { new { severity = "warning", code = "docx.table.rowheight" } },
                     comparison = new { differences = details.Select(detail => new { kind = "x", detail }) },
                 } },
             }));
