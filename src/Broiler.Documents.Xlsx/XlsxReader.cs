@@ -276,6 +276,8 @@ internal static class XlsxReader
             var sheets = new List<SpreadsheetWorksheet>();
             int declaredSheetCount = 0;
             int skippedSheetCount = 0;
+            var blankRows = new SpreadsheetBlankRows(options.Limits.MaxParagraphCount);
+            var documentSheets = new List<SpreadsheetWorksheet>();
             XElement? sheetsElem = workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "sheets");
             bool use1904 = (string?)workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "workbookPr")?
                 .Attribute("date1904") is "1" or "true";
@@ -411,6 +413,7 @@ internal static class XlsxReader
                         sheetNotes,
                         sheetHyperlinks);
                     sheets.Add(sheet);
+                    documentSheets.Add(blankRows.Fill(sheet, BlankRowsOf(sheetXml.Root)));
                 }
             }
 
@@ -420,16 +423,29 @@ internal static class XlsxReader
             }
 
             if (sheets.Count == 0)
+            {
                 sheets.Add(new SpreadsheetWorksheet("Sheet1", []));
+                documentSheets.AddRange(sheets);
+            }
+
+            if (blankRows.LeftOut)
+                diagnostics.Add(DocumentDiagnostic.Warning(XlsxDiagnosticCodes.BlankRowLimit, SpreadsheetBlankRows.LeftOutMessage));
 
             var workbook = new SpreadsheetWorkbook(sheets);
-            RichTextDocument document = workbook.ToRichTextDocument();
+            RichTextDocument document = new SpreadsheetWorkbook(documentSheets).ToRichTextDocument();
 
             DocumentResultStatus status = skippedSheetCount > 0 || diagnostics.Count > 0
                 ? DocumentResultStatus.Partial
                 : DocumentResultStatus.Success;
             return new XlsxReadResult(document, workbook, diagnostics, status);
         }
+    }
+
+    /// <summary>Makes the rows a worksheet leaves out, which <c>zeroHeight</c> hides.</summary>
+    private static Func<int, SpreadsheetRow> BlankRowsOf(XElement worksheetRoot)
+    {
+        bool hidden = (string?)worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "sheetFormatPr")?.Attribute("zeroHeight") is "1" or "true";
+        return index => new SpreadsheetRow(index, [], hidden: hidden);
     }
 
     private static SpreadsheetWorksheet ReadWorksheet(

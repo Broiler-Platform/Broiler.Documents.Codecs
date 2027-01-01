@@ -35,6 +35,8 @@ unbounded expansion would be an out-of-memory denial of service:
 
 - Empty repeats longer than ten rows retain at most one row before trimming
   trailing padding. Other row repeats expand to at most 256 rows per run.
+  The document's table gets the others back where something follows them, as
+  rows without cells and [with the same ceilings as in an XLSX](xlsx.md#blank-rows).
 - Cell repeats expand to at most 1,024 cells per run.
 - Across the workbook, row and cell expansion each use
   `DocumentLimits.MaxParagraphCount` as a ceiling. Exceeding either produces a
@@ -68,7 +70,8 @@ The writer produces an OASIS OpenDocument Spreadsheet package:
   `<table:table-column>`, `<table:table-row>`, and typed `<table:table-cell>`
   elements, with formulas in OpenFormula syntax (`of:=...`). The writer brackets
   same-sheet references in simple arithmetic and carries typed caches, including
-  explicit empty strings.
+  explicit empty strings. A row without cells gets a bare `<table:table-cell/>`, since
+  ODF wants one in every row, and the reader leaves it out again.
 
 The number format subset covers codes such as `0.00`, `#,##0.00`, `0.0%` and
 `$#,##0.00`. Supported dates (`yyyy-mm-dd`, `dd.mm.yyyy`, `mm/dd/yyyy`) normalize
@@ -97,4 +100,5 @@ The codec projects a single font per cell through the shared table model.
 | `ods.number-format` | A cell number format was omitted because it could not be translated. |
 | `ods.text.control` | A control character that XML cannot represent was dropped. |
 | `ods.limit.grid-expansion` | Workbook row or cell expansion reached `DocumentLimits.MaxParagraphCount`; remaining rows or cells were omitted. |
+| `ods.limit.blank-rows` | More blank rows stand above something in the workbook than are kept. Some were left out, so what comes after them stands higher in the document than in the file. |
 | `ods.limit.group-depth` | Nested row/column groups or header/footer inline elements exceeded `DocumentLimits.MaxGroupDepth`; deeper elements were omitted. |

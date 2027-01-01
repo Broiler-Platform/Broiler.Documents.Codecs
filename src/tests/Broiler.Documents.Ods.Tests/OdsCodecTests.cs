@@ -963,7 +963,9 @@ public sealed class OdsCodecTests
         var options = new DocumentReadOptions(new DocumentLimits(maxParagraphCount: 2));
         var result = Assert.IsType<OdsReadResult>(_codec.Read(stream, options));
 
-        Assert.Equal(DocumentResultStatus.Success, result.Status);
+        // The document would need more rows than allowed to have the value in its own.
+        Assert.Equal(DocumentResultStatus.Partial, result.Status);
+        Assert.Equal("ods.limit.blank-rows", Assert.Single(result.Diagnostics).Code);
         SpreadsheetWorksheet sheet = Assert.Single(result.Workbook.Sheets);
         Assert.Single(sheet.Rows);
         Assert.Equal(500, sheet.Rows[0].RowIndex);
