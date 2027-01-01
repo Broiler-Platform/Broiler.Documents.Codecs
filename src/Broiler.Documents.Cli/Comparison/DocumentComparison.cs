@@ -887,8 +887,15 @@ public sealed class DocumentComparison
             yield return "alignment " + left.Alignment + " vs " + right.Alignment;
         if (left.ListKind != right.ListKind)
             yield return "list " + left.ListKind + " vs " + right.ListKind;
-        if (left.IndentLevel != right.IndentLevel)
-            yield return "indent level " + left.IndentLevel + " vs " + right.IndentLevel;
+        if (!rounding.DerivedLevels)
+        {
+            if (left.IndentLevel != right.IndentLevel)
+                yield return "indent level " + left.IndentLevel + " vs " + right.IndentLevel;
+        }
+        else if (left.ListKind != ListKind.None && right.ListKind != ListKind.None && ListLevel(left) != ListLevel(right))
+        {
+            yield return "list level " + ListLevel(left) + " vs " + ListLevel(right);
+        }
         if (!Near((float)left.LeftIndentIn(), (float)right.LeftIndentIn(), rounding.Length))
             yield return "left indent " + Number((float)left.LeftIndentIn()) + " vs " + Number((float)right.LeftIndentIn());
         if (!Near((float)left.RightIndentIn, (float)right.RightIndentIn, rounding.Length))
@@ -914,6 +921,13 @@ public sealed class DocumentComparison
         if (((left.TabStops?.Count ?? 0) > 0 || (right.TabStops?.Count ?? 0) > 0) && !TabStopsEqual(left.TabStops, right.TabStops, rounding))
             yield return "tab stops differ";
     }
+
+    /// <summary>
+    /// How deep a list item is nested, from one. An item whose source named no list
+    /// has only its indent to say so, and the writers go by that as well.
+    /// </summary>
+    private static int ListLevel(ParagraphStyle style) =>
+        style.List is ListReference list ? list.Level + 1 : Math.Max(1, style.IndentLevel);
 
     private static bool TabStopsEqual(ParagraphTabStops? left, ParagraphTabStops? right, UnitRounding rounding)
     {
@@ -1013,6 +1027,21 @@ public sealed class DocumentComparison
                 (revision.Author is string author ? " by " + Quote(author) : string.Empty) +
                 (revision.Date is DateTimeOffset date ? " on " + date.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture) : string.Empty);
 
+    /// <summary>
+    /// The same shift. The model holds an offset as a share of the text's size, and
+    /// <paramref name="allowance"/> is in points, as the formats that round one state it.
+    /// </summary>
+    private static bool SameShift(InlineStyle left, InlineStyle right, double allowance)
+    {
+        if (left.Shift is not BaselineShift before || right.Shift is not BaselineShift after)
+            return left.Shift == right.Shift;
+
+        // Text that states no size is 11 points to the DOCX codec and 12 to the RTF one.
+        double size = Math.Max(1, Math.Min(left.FontSize ?? 11, right.FontSize ?? 11));
+        return before.Position == after.Position &&
+            Near(before.Scale, after.Scale) && Near(before.Offset, after.Offset, allowance / size);
+    }
+
     private static string DescribeShift(BaselineShift? shift) =>
         shift is not BaselineShift value
             ? "none"
@@ -1042,7 +1071,7 @@ public sealed class DocumentComparison
             return "hidden " + left.Hidden + " vs " + right.Hidden;
         if (left.Capitalization != right.Capitalization)
             return "capitalization " + left.Capitalization + " vs " + right.Capitalization;
-        if (left.Shift != right.Shift)
+        if (!SameShift(left, right, options.Rounding.FontSize))
             return "baseline shift " + DescribeShift(left.Shift) + " vs " + DescribeShift(right.Shift);
         if (!string.Equals(left.FontFamily, right.FontFamily, StringComparison.Ordinal))
             return "font family " + Quote(left.FontFamily) + " vs " + Quote(right.FontFamily);

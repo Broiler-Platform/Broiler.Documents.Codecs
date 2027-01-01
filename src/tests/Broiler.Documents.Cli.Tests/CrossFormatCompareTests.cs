@@ -60,6 +60,70 @@ public sealed class CrossFormatCompareTests : IDisposable
         Assert.Equal(equal, DocumentComparison.Compare(Sized(left), Sized(right), RoundedTo("DOCX")).Equal);
 
     [Theory]
+    [InlineData("DOCX", -0.25, -3 / 11.0, true)] // 2.75 points, written as three.
+    [InlineData("RTF", -0.25, -3 / 11.0, true)]
+    [InlineData("ODT", -0.25, -3 / 11.0, false)]
+    [InlineData("DOCX", -0.25, -4 / 11.0, false)]
+    [InlineData("ODT", -1 / 22.0, -0.04545, true)] // A percentage of three decimals.
+    public void Lowered_Text_Rounds_To_Half_Points(string format, double left, double right, bool equal)
+    {
+        static RichTextDocument Lowered(double offset, double scale = 1) => RichTextDocument.FromParagraphs(
+            [RichTextParagraph.Create("text", InlineStyle.Default with { FontSize = 11, Shift = new BaselineShift(BaselinePosition.Offset, offset, scale) })]);
+
+        Assert.Equal(equal, DocumentComparison.Compare(Lowered(left), Lowered(right), RoundedTo(format)).Equal);
+        Assert.False(DocumentComparison.Compare(Lowered(left), Lowered(left, 0.58), RoundedTo(format)).Equal);
+        Assert.False(DocumentComparison.Compare(Lowered(left), Lowered(0), RoundedTo(format)).Equal);
+    }
+
+    [Fact]
+    public void The_Level_Of_An_Indent_Is_Compared_As_What_It_Is_Derived_From()
+    {
+        var numbers = new ListDefinition([new ListLevel { Template = "%1." }, new ListLevel { Template = "%2)" }]);
+        static RichTextDocument Document(ParagraphStyle style) =>
+            RichTextDocument.FromParagraphs([RichTextParagraph.Create("text", InlineStyle.Default, style)]);
+        RichTextDocument Item(int level, int indentLevel, float left = 36) => Document(ParagraphStyle.Default with
+        {
+            List = new ListReference(numbers, level), ListKind = ListKind.Numbered, IndentLevel = indentLevel, LeftIndent = left,
+        });
+        static RichTextDocument Unnamed(int indentLevel) => Document(ParagraphStyle.Default with
+        {
+            ListKind = ListKind.Bullet, IndentLevel = indentLevel, LeftIndent = 36,
+        });
+        static string[] Differences(RichTextDocument left, RichTextDocument right, ComparisonOptions options) =>
+            [.. DocumentComparison.Compare(left, right, options).Differences.Select(difference => difference.Detail)];
+
+        // ODT counts the lists an item is in, DOCX the steps to its label.
+        foreach (string format in (string[])["DOCX", "RTF", "ODT"])
+        {
+            Assert.Empty(Differences(Item(0, 1), Item(0, 2), RoundedTo(format)));
+            Assert.Equal(["list level 1 vs 2"], Differences(Item(0, 1), Item(1, 1), RoundedTo(format)));
+            Assert.Equal(["left indent 36 vs 18"], Differences(Item(0, 1), Item(0, 1, left: 18), RoundedTo(format)));
+
+            // A source that names no list leaves only the indent to go by.
+            Assert.Equal(["list level 1 vs 2"], Differences(Unnamed(1), Unnamed(2), RoundedTo(format)));
+        }
+
+        Assert.Equal(["indent level 1 vs 2"], Differences(Item(0, 1), Item(0, 2), new ComparisonOptions()));
+    }
+
+    [Fact]
+    public void A_List_Keeps_Its_Place_Through_A_Format_That_Derives_Another_Level()
+    {
+        string source = _cli.Path("list.fodt");
+        File.WriteAllText(source, Fodt(
+            "<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\" style:num-suffix=\".\">" +
+            "<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment " +
+            "text:label-followed-by=\"listtab\" fo:margin-left=\"72pt\" fo:text-indent=\"-18pt\"/></style:list-level-properties>" +
+            "</text:list-level-style-number></text:list-style>",
+            "<text:list text:style-name=\"L\"><text:list-item><text:p>item</text:p></text:list-item></text:list>"));
+
+        JsonArray differences = CliHarness.RunExpecting(ExitCode.Different, "roundtrip", source, "--via", "docx", "--json")
+            .Json()["results"]![0]!["comparison"]!["differences"]!.AsArray();
+        Assert.Equal("indent level 1 vs 3", Assert.Single(differences)!["detail"]!.GetValue<string>());
+        CliHarness.RunExpecting(ExitCode.Ok, "roundtrip", source, "--via", "docx", "--allow-rounding");
+    }
+
+    [Theory]
     [InlineData("XLSX", 64.006, 63.75, true)]
     [InlineData("XLSX", 64.006, 63, false)]
     [InlineData("RTF", 100.045, 100, true)]

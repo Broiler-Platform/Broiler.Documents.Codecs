@@ -20,6 +20,10 @@ namespace Broiler.Documents.Cli.Comparison;
 /// edges, DOCX draws no line thinner than one eighth of a point, and the time of a
 /// tracked change loses its seconds in RTF and DOC.
 /// </para>
+/// <para>
+/// <see cref="FontSize"/> also holds for how far text is raised or lowered, which the
+/// formats that count font sizes in half points count in half points too.
+/// </para>
 /// </remarks>
 public sealed record UnitRounding(
     double Length,
@@ -34,10 +38,21 @@ public sealed record UnitRounding(
     private const double Half240thOfALine = 1 / 480.0;
     private const double HalfPixel = 0.75 / 2;
 
-    /// <summary>A format that states measurements as decimals, or a comparison that allows no rounding.</summary>
-    public static UnitRounding None { get; } = new(0, 0, 0, 0, 0);
+    /// <summary>A comparison that allows no rounding.</summary>
+    public static UnitRounding None { get; } = new(0, 0, 0, 0, 0) { DerivedLevels = false };
 
-    /// <summary>What the named codec rounds to, or <see cref="None"/> when it states decimals.</summary>
+    /// <summary>A format that states measurements as decimals.</summary>
+    public static UnitRounding Decimals { get; } = new(0, 0, 0, 0, 0);
+
+    /// <summary>
+    /// Compare an indent in points and a list item by its nesting, not by the level of
+    /// the indent. No format states that level, so every reader works it out from what
+    /// its own does state: DOCX counts 18-point steps to the label, RTF to the text,
+    /// and ODT the lists an item is in.
+    /// </summary>
+    public bool DerivedLevels { get; init; } = true;
+
+    /// <summary>What the named codec rounds to, <see cref="Decimals"/> when it does not round.</summary>
     public static UnitRounding For(string formatName)
     {
         ArgumentNullException.ThrowIfNull(formatName);
@@ -50,9 +65,9 @@ public sealed record UnitRounding(
 
             // A workbook counts column widths in characters, which both writers
             // round to whole pixels first. Everything else in an XLSX is a decimal.
-            "XLSX" => None with { ColumnWidth = HalfPixel },
+            "XLSX" => Decimals with { ColumnWidth = HalfPixel },
             "XLS" => new(HalfTwip, HalfTwip, 0, 0, HalfPixel),
-            _ => None,
+            _ => Decimals,
         };
     }
 
@@ -68,6 +83,9 @@ public sealed record UnitRounding(
             Math.Max(left.LineSpacing, right.LineSpacing),
             Math.Max(left.BorderWidth, right.BorderWidth),
             Math.Max(left.ColumnWidth, right.ColumnWidth),
-            left.RevisionTime > right.RevisionTime ? left.RevisionTime : right.RevisionTime);
+            left.RevisionTime > right.RevisionTime ? left.RevisionTime : right.RevisionTime)
+        {
+            DerivedLevels = left.DerivedLevels || right.DerivedLevels,
+        };
     }
 }
