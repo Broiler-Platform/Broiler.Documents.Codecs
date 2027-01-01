@@ -112,9 +112,10 @@ public sealed class CrossFormatCompareTests : IDisposable
         static RichTextDocument Document(string? family, float? size, string? defaultFamily, float defaultSize, bool inNote = false)
         {
             var text = RichTextParagraph.Create("text", InlineStyle.Default with { FontFamily = family, FontSize = size });
-            return RichTextDocument.FromParagraphs([inNote
-                    ? RichTextParagraph.Create("\uFFFC", InlineStyle.Default with { FontFamily = "Arial", FontSize = 9, Note = new DocumentNote(NoteKind.Footnote, [text]) })
-                    : text])
+            RichTextParagraph line = inNote
+                ? RichTextParagraph.Create("\uFFFC", InlineStyle.Default with { FontFamily = "Arial", FontSize = 9, Note = new DocumentNote(NoteKind.Footnote, [text]) })
+                : text;
+            return RichTextDocument.FromParagraphs([line, line])
                 .WithStyleDefaults(DocumentStyleDefaults.Default with { FontFamily = defaultFamily, FontSizePoints = defaultSize });
         }
 
@@ -128,12 +129,16 @@ public sealed class CrossFormatCompareTests : IDisposable
             // An RTF falls back to 12 points, so its writer states any other size.
             RichTextDocument stated = Document("Arial", 11, null, 12, inNote);
             Assert.Null(Difference(unstated, stated, RoundedTo("RTF")));
-            Assert.NotNull(Difference(unstated, stated, new ComparisonOptions()));
+            Assert.False(DocumentComparison.Compare(unstated, stated, new ComparisonOptions()).Equal);
 
-            // Nothing is stated on either side, and the text looks different.
-            Assert.EndsWith("font size 11 vs 10" + (inNote ? ")" : ""), Difference(unstated, Document(null, null, "Arial", 10, inNote), RoundedTo("DOCX")));
-            Assert.EndsWith("font family \"Arial\" vs \"Calibri\"" + (inNote ? ")" : ""), Difference(unstated, Document(null, null, "Calibri", 11, inNote), RoundedTo("DOCX")));
+            // Nothing is stated on either side, and the text looks different. That is
+            // one difference of the document, however much text there is.
+            Assert.Equal("default font size 11 vs 10", Difference(unstated, Document(null, null, "Arial", 10, inNote), RoundedTo("DOCX")));
+            Assert.Equal("default font \"Arial\" vs \"Calibri\"", Difference(unstated, Document(null, null, "Calibri", 11, inNote), RoundedTo("DOCX")));
             Assert.Null(Difference(unstated, Document(null, null, "Calibri", 10, inNote), new ComparisonOptions()));
+
+            // A default no text relies on is nobody's.
+            Assert.Null(Difference(Document("Arial", 11, "Arial", 11, inNote), Document("Arial", 11, "Calibri", 10, inNote), RoundedTo("DOCX")));
         }
 
         // A picture is a character of the line without being text.

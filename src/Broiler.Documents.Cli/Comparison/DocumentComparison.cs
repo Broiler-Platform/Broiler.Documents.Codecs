@@ -216,7 +216,14 @@ public sealed class DocumentComparison
     public static DocumentComparison Compare(
         RichTextDocument left,
         RichTextDocument right,
-        ComparisonOptions options)
+        ComparisonOptions options) => Compare(left, right, options, withDefaults: true);
+
+    /// <param name="withDefaults">False for a note, whose text shares its document's defaults.</param>
+    private static DocumentComparison Compare(
+        RichTextDocument left,
+        RichTextDocument right,
+        ComparisonOptions options,
+        bool withDefaults)
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
@@ -247,6 +254,8 @@ public sealed class DocumentComparison
             ? MatchTablesByText(pairs, leftTableMap, rightTableMap, left.Tables.Count)
             : comparison.MatchTablesInOrder(left, right);
 
+        if (withDefaults && options.Rounding.EffectiveValues && !options.IgnoreInlineStyle)
+            comparison.CompareDefaults(left, right);
         comparison.CompareParagraphs(left, right, pairs, leftTableMap, rightTableMap, tableMatches);
         if (options.ContentOnly)
             comparison.CompareTableContent(left, right, tableMatches);
@@ -290,6 +299,30 @@ public sealed class DocumentComparison
         return [.. pairs.Select(pair => (
             pair.Left is int l ? leftIndexes[l] : (int?)null,
             pair.Right is int r ? rightIndexes[r] : (int?)null))];
+    }
+
+    /// <summary>
+    /// The font and size of text that states none, once for the document. Every
+    /// paragraph could tell, and the list would hold nothing else.
+    /// </summary>
+    private void CompareDefaults(RichTextDocument left, RichTextDocument right)
+    {
+        if (!string.Equals(_leftDefaults.FontFamily, _rightDefaults.FontFamily, StringComparison.Ordinal) &&
+            AnyText(left, style => style.FontFamily is null) && AnyText(right, style => style.FontFamily is null))
+        {
+            Add("inline-style", null, null, "default font " + Quote(_leftDefaults.FontFamily) + " vs " + Quote(_rightDefaults.FontFamily));
+        }
+
+        if (!NullableNear(_leftDefaults.FontSizePoints, _rightDefaults.FontSizePoints, Options.Rounding.FontSize) &&
+            AnyText(left, style => style.FontSize is null) && AnyText(right, style => style.FontSize is null))
+        {
+            Add("inline-style", null, null, "default font size " + OptionalNumber(_leftDefaults.FontSizePoints) + " vs " +
+                OptionalNumber(_rightDefaults.FontSizePoints));
+        }
+
+        static bool AnyText(RichTextDocument document, Func<InlineStyle, bool> relies) =>
+            document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Length > 0 && run.Style.Image is null &&
+                (relies(run.Style) || run.Style.Note?.Paragraphs.Any(note => note.Runs.Any(inner => relies(inner.Style))) == true)));
     }
 
     private void CompareParagraphs(
@@ -1103,8 +1136,9 @@ public sealed class DocumentComparison
 
     /// <summary>
     /// The font and size of two runs: as each states them, or for
-    /// <see cref="UnitRounding.EffectiveValues"/> the document's where it states none.
-    /// A picture stands on the line as a character and then has neither to compare.
+    /// <see cref="UnitRounding.EffectiveValues"/> the document's where only one states
+    /// none. Where neither does, <see cref="CompareDefaults"/> has said so already, and
+    /// a picture, which stands on the line as a character, has neither to compare.
     /// </summary>
     private string? DescribeFontDifference(InlineStyle left, InlineStyle right, UnitRounding rounding)
     {
@@ -1113,8 +1147,17 @@ public sealed class DocumentComparison
             if (left.Image is not null)
                 return null;
 
-            left = left with { FontFamily = _leftDefaults.FontFamilyOf(left), FontSize = _leftDefaults.FontSizeOf(left) };
-            right = right with { FontFamily = _rightDefaults.FontFamilyOf(right), FontSize = _rightDefaults.FontSizeOf(right) };
+            if (left.FontFamily is null != right.FontFamily is null)
+            {
+                left = left with { FontFamily = _leftDefaults.FontFamilyOf(left) };
+                right = right with { FontFamily = _rightDefaults.FontFamilyOf(right) };
+            }
+
+            if (left.FontSize is null != right.FontSize is null)
+            {
+                left = left with { FontSize = _leftDefaults.FontSizeOf(left) };
+                right = right with { FontSize = _rightDefaults.FontSizeOf(right) };
+            }
         }
 
         if (!string.Equals(left.FontFamily, right.FontFamily, StringComparison.Ordinal))
@@ -1144,7 +1187,7 @@ public sealed class DocumentComparison
         if (right.Tables.Count > 0)
             rightDoc = rightDoc.WithTables(right.Tables);
 
-        DocumentComparison inner = Compare(leftDoc, rightDoc, options);
+        DocumentComparison inner = Compare(leftDoc, rightDoc, options, withDefaults: false);
         if (!inner.Equal)
         {
             string detail = inner.Differences.Count > 0 ? inner.Differences[0].Detail : "content differs";
