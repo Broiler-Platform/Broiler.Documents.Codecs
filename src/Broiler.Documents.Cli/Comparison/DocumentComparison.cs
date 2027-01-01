@@ -495,9 +495,10 @@ public sealed class DocumentComparison
                         tableIndex: i);
                 }
 
-                // The widths of columns nothing stands in are no one's.
-                int widthsL = Math.Min(tableL.ColumnWidths.Count, Options.IgnoreEmpty ? columnsL : int.MaxValue);
-                int widthsR = Math.Min(tableR.ColumnWidths.Count, Options.IgnoreEmpty ? columnsR : int.MaxValue);
+                // The widths of columns nothing stands in are no one's, and the
+                // zeros a reader ends a grid with are no widths.
+                int widthsL = Options.IgnoreEmpty ? Math.Min(StatedWidths(tableL), columnsL) : tableL.ColumnWidths.Count;
+                int widthsR = Options.IgnoreEmpty ? Math.Min(StatedWidths(tableR), columnsR) : tableR.ColumnWidths.Count;
                 for (int c = 0; c < Math.Min(widthsL, widthsR); c++)
                 {
                     double wL = tableL.ColumnWidths[c];
@@ -699,6 +700,15 @@ public sealed class DocumentComparison
         }
 
         return false;
+    }
+
+    /// <summary>How many columns a table gives a width, up to the last that has one.</summary>
+    private static int StatedWidths(DocumentTable table)
+    {
+        int count = table.ColumnWidths.Count;
+        while (count > 0 && table.ColumnWidths[count - 1] <= 0)
+            count--;
+        return count;
     }
 
     /// <summary>The tables taking part in the comparison, by index.</summary>
