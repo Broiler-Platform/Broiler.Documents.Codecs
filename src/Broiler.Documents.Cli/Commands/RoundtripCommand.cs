@@ -56,6 +56,10 @@ public static class RoundtripCommand
                 OptionSpec.Flag("ignore-inline-style", "Compare text and paragraph structure only."),
                 OptionSpec.Flag("ignore-paragraph-style", "Compare text and run formatting only."),
                 OptionSpec.Flag("ignore-table-layout", "Compare tabular data and structure only, ignoring cell widths, padding, and borders."),
+                OptionSpec.Flag("ignore-formulas", "Compare the values cells show, not the formulas behind them."),
+                OptionSpec.Flag("ignore-empty", "Leave out paragraphs, cells, rows, columns and tables that hold nothing, for a spreadsheet."),
+                OptionSpec.Flag("content-only", "Compare text and whether it is shown, table cells, pictures and notes only, for a spreadsheet target."),
+                OptionSpec.Flag("allow-rounding", "Accept measurements rounded to the units of the --via format."),
                 OptionSpec.Value("numeric-tolerance", "delta", "Floating-point tolerance for cell value comparisons."),
                 OptionSpec.Value("max-differences", "n", "Stop listing differences after this many per format.", "50"),
                 .. DocumentOptions.RoutingSpecs,
@@ -68,6 +72,8 @@ public static class RoundtripCommand
                 "roundtrip report.docx --via docx --via rtf --via html --via markdown --json",
                 "roundtrip sheet.csv --sheet 0 --via csv --dialect tsv",
                 "roundtrip report.docx --table 0 --via csv --ignore-table-layout",
+                "roundtrip report.odt --via docx --allow-rounding",
+                "roundtrip report.odt --via xlsx --content-only",
                 "roundtrip report.docx --via rtf --render --diff rtf-diff.png",
                 "roundtrip report.docx --via docx --keep ./artifacts",
             ],
@@ -77,6 +83,10 @@ public static class RoundtripCommand
             "source-preserving round trips are not a goal. What this finds cheaply is the\n" +
             "difference nobody decided on - and the diagnostics printed alongside usually say\n" +
             "which of the two it is.\n\n" +
+            "A format other than the document's own rounds measurements to its units (DOCX and RTF\n" +
+            "count in twentieths of a point) and may have no place for some of them. --allow-rounding\n" +
+            "accepts the first. --content-only is for a text document saved as a spreadsheet: loose\n" +
+            "paragraphs become sheets of their own, so only the content is compared.\n\n" +
             "Use --sheet or --table to isolate a specific spreadsheet sheet or table for roundtrip testing.\n" +
             "Use --dialect or --delimiter to route CSV/TSV dialect presets across roundtrip hops."),
         Run);
@@ -126,12 +136,17 @@ public static class RoundtripCommand
             numTolerance = nt;
         }
 
-        var options = new ComparisonOptions
+        // Per format, because each rounds to units of its own.
+        ComparisonOptions OptionsFor(string formatName) => new()
         {
             IgnoreWhitespace = context.Line.Has("ignore-whitespace"),
             IgnoreInlineStyle = context.Line.Has("ignore-inline-style"),
             IgnoreParagraphStyle = context.Line.Has("ignore-paragraph-style"),
             IgnoreTableLayout = context.Line.Has("ignore-table-layout"),
+            IgnoreFormulas = context.Line.Has("ignore-formulas"),
+            IgnoreEmpty = context.Line.Has("ignore-empty"),
+            ContentOnly = context.Line.Has("content-only"),
+            Rounding = context.Line.Has("allow-rounding") ? UnitRounding.For(formatName) : UnitRounding.None,
             NumericTolerance = numTolerance,
             MaxDifferences = Math.Max(1, context.Line.GetInt32("max-differences", 50)),
         };
@@ -143,7 +158,7 @@ public static class RoundtripCommand
         foreach (string format in formats)
         {
             (bool equal, JsonObject json, IReadOnlyList<DocumentDiagnostic> reported) = RoundtripOne(
-                context, catalog, documentToTest, format, readOptions, writeOptions, options, source);
+                context, catalog, documentToTest, format, readOptions, writeOptions, OptionsFor, source);
 
             allEqual &= equal;
             diagnostics.AddRange(reported);
@@ -179,7 +194,7 @@ public static class RoundtripCommand
         string format,
         DocumentReadOptions readOptions,
         DocumentWriteOptions writeOptions,
-        ComparisonOptions comparisonOptions,
+        Func<string, ComparisonOptions> comparisonOptions,
         string source)
     {
         DocumentCodec codec = CodecComposition.Resolve(catalog, format)
@@ -267,7 +282,7 @@ public static class RoundtripCommand
         }
 
         DocumentComparison comparison = DocumentComparison.Compare(
-            original.Document, reread.Document, comparisonOptions);
+            original.Document, reread.Document, comparisonOptions(codec.Descriptor.Name));
 
         context.Report(
             $"  {bytes.Length} bytes, plain text {(comparison.TextEqual ? "same" : "DIFFERENT")}, format codes {(comparison.FormatCodesEqual ? "same" : "DIFFERENT")}, {comparison.Differences.Count} structural difference(s)");
@@ -344,7 +359,8 @@ public static class RoundtripCommand
                 // This command exposes a ratio threshold, not an absolute pixel
                 // limit. Passing zero here would require exact pixels even when
                 // --max-different-ratio explicitly permits a difference.
-                bool passes = comparison.Passes(long.MaxValue, maxRatio, requireSameSize: true);
+                bool passes = comparison.Passes(long.MaxValue, maxRatio, requireSameSize: true,
+                    sizeAllowance: context.Line.Has("allow-rounding") ? 1 : 0);
                 equal &= passes;
 
                 context.Report($"  page {i + 1,-11} {comparison.DifferingPixels} differing pixel(s), max delta {comparison.MaxChannelDelta}{(passes ? string.Empty : "   DIFFERENT")}");

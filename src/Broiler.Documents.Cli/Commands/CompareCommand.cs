@@ -42,6 +42,10 @@ public static class CompareCommand
                 OptionSpec.Flag("ignore-inline-style", "Compare text and paragraph structure only."),
                 OptionSpec.Flag("ignore-paragraph-style", "Compare text and run formatting only."),
                 OptionSpec.Flag("ignore-table-layout", "Compare tabular data and structure only, ignoring cell widths, padding, and borders."),
+                OptionSpec.Flag("ignore-formulas", "Compare the values cells show, not the formulas behind them."),
+                OptionSpec.Flag("ignore-empty", "Leave out paragraphs, cells, rows, columns and tables that hold nothing, for a spreadsheet."),
+                OptionSpec.Flag("content-only", "Compare text and whether it is shown, table cells, pictures and notes only, for a spreadsheet target."),
+                OptionSpec.Flag("allow-rounding", "Accept measurements rounded to the units of either format."),
                 OptionSpec.Value("numeric-tolerance", "delta", "Floating-point tolerance for cell value comparisons."),
                 OptionSpec.Value("max-differences", "n", "Stop listing structural differences after this many.", "50"),
                 .. RenderPipeline.Specs,
@@ -53,6 +57,7 @@ public static class CompareCommand
                 "compare a.docx b.docx --render --continuous --diff diff.png --tolerance 2",
                 "compare a.png b.png --tolerance 2 --max-different-ratio 0.0005 --json",
                 "compare a.docx b.docx --ignore-table-layout --numeric-tolerance 0.01",
+                "compare original.odt converted.docx --allow-rounding",
             ],
             "modes\n" +
             "  image     Two images, compared pixel by pixel.\n" +
@@ -164,6 +169,12 @@ public static class CompareCommand
             IgnoreInlineStyle = context.Line.Has("ignore-inline-style"),
             IgnoreParagraphStyle = context.Line.Has("ignore-paragraph-style"),
             IgnoreTableLayout = context.Line.Has("ignore-table-layout"),
+            IgnoreFormulas = context.Line.Has("ignore-formulas"),
+            IgnoreEmpty = context.Line.Has("ignore-empty"),
+            ContentOnly = context.Line.Has("content-only"),
+            Rounding = context.Line.Has("allow-rounding")
+                ? UnitRounding.Widest(UnitRounding.For(leftDocument.FormatName), UnitRounding.For(rightDocument.FormatName))
+                : UnitRounding.None,
             NumericTolerance = numericTolerance,
             MaxDifferences = Math.Max(1, context.Line.GetInt32("max-differences", 50)),
         };
@@ -282,7 +293,8 @@ public static class CompareCommand
 
             try
             {
-                bool passes = comparison.Passes(thresholds.MaxDifferent, thresholds.MaxDifferentRatio, requireSameSize);
+                bool passes = comparison.Passes(thresholds.MaxDifferent, thresholds.MaxDifferentRatio, requireSameSize,
+                    sizeAllowance: context.Line.Has("allow-rounding") ? 1 : 0);
                 equal &= passes;
 
                 context.Report(string.Format(CultureInfo.InvariantCulture, "  page {0,-10} {1} differing pixel(s), max delta {2}{3}", i + 1,

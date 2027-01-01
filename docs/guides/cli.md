@@ -212,6 +212,29 @@ sizes must match, and hitting `--max-pages` fails the rendered check. Use
 `--diff 'diff-{via}-{page}.png'` for difference images. Rendering notes and
 truncation status are included in the JSON report.
 
+### Through a format other than the document's own
+
+Saving an ODT as a DOCX changes things no writer can help, and reported as
+differences they hide the ones it could. Four options of `roundtrip` and
+`compare` take them out:
+
+```bash
+broilerdoc roundtrip report.odt --via docx --allow-rounding
+broilerdoc roundtrip report.odt --via xlsx --content-only
+broilerdoc roundtrip book.xlsx --via ods --allow-rounding --ignore-empty
+broilerdoc roundtrip book.xlsx --via odt --allow-rounding --ignore-empty --ignore-formulas
+```
+
+| Option | What it leaves out |
+| --- | --- |
+| `--allow-rounding` | Rounding to the units of the target format, and no more than that. DOCX and RTF count lengths in twentieths of a point and font sizes in half points, so a spacing of 10.006 points may be 10; RTF states the minute of a tracked change; XLSX counts column widths in whole pixels. ODT, ODS and HTML state decimals, so for them nothing is allowed. `compare` takes the wider of the two files' units. With `--render`, a page may be drawn one pixel larger or smaller. |
+| `--content-only` | Everything but the text and whether it is shown, where each table cell stands, pictures and notes. It is for a text document saved as a spreadsheet, whose loose paragraphs become sheets between those of its tables and whose empty ones are dropped. Each table is compared with the one that holds its text, wherever that stands now. Text a tracked change deleted, or hidden text, counts as lost when it comes back as ordinary text. |
+| `--ignore-empty` | What holds nothing: cells without text, formula, fill or border, the rows, columns and sheets made of them, and empty paragraphs. It is for a spreadsheet, which has no size of its own: one reader stops at its last value, another at the last column that states a width, and a text document needs a paragraph after its last table. |
+| `--ignore-formulas` | The formulas behind cells, not their results. No text format here keeps a formula. |
+
+The cross-format half of the [office re-save suite](office-conformance.md#cross-format-re-save-conformance)
+runs on these.
+
 ### Then `compare` in document mode
 
 When you have two documents rather than one:

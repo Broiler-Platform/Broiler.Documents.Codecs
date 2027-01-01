@@ -21,13 +21,50 @@ public sealed class ComparisonOptions
     public bool IgnoreCase { get; init; }
 
     /// <summary>Compare text and paragraph structure only, not run formatting.</summary>
-    public bool IgnoreInlineStyle { get; init; }
+    public bool IgnoreInlineStyle { get => field || ContentOnly; init; }
 
     /// <summary>Compare text and run formatting only, not alignment, lists, indents, or spacing.</summary>
-    public bool IgnoreParagraphStyle { get; init; }
+    public bool IgnoreParagraphStyle { get => field || ContentOnly; init; }
 
     /// <summary>Compare tabular data and structure only, ignoring cell widths, padding, and borders.</summary>
-    public bool IgnoreTableLayout { get; init; }
+    public bool IgnoreTableLayout { get => field || ContentOnly; init; }
+
+    /// <summary>
+    /// Compare the values cells show, not the formulas behind them. A table in a
+    /// text document keeps a sheet's results and not its calculations.
+    /// </summary>
+    public bool IgnoreFormulas { get => field || ContentOnly; init; }
+
+    /// <summary>
+    /// Leave out what holds nothing: empty paragraphs, cells without text, formula,
+    /// fill or border, the rows and columns after the last other cell, and tables of
+    /// nothing else.
+    /// </summary>
+    /// <remarks>
+    /// For a spreadsheet. A sheet has no size of its own: one reader stops at the last
+    /// value, another at the last column that states a width. A table in a text
+    /// document has to fill its gaps, and needs a paragraph after it. In a document
+    /// that was text to begin with, an empty line or row is there on purpose.
+    /// </remarks>
+    public bool IgnoreEmpty { get; init; }
+
+    /// <summary>
+    /// Compare only what a spreadsheet can hold of a text document: the text of
+    /// its paragraphs in order, the text of its table cells where they stood, its
+    /// pictures and notes, and whether text is shown at all.
+    /// </summary>
+    /// <remarks>
+    /// A spreadsheet has no room for loose paragraphs, so a writer gives them
+    /// sheets of their own between the document's tables and drops the empty ones
+    /// that only kept tables apart. Neither is a loss. Each table on the left is
+    /// therefore compared with the one on the right that holds its text, wherever
+    /// that stands, and a table or an empty paragraph only the right side has is
+    /// not a difference.
+    /// </remarks>
+    public bool ContentOnly { get; init; }
+
+    /// <summary>How far a measurement may move because a format rounds to its own units.</summary>
+    public UnitRounding Rounding { get; init; } = UnitRounding.None;
 
     /// <summary>
     /// When specified, floating-point tolerance delta for cell value comparisons.
@@ -187,8 +224,8 @@ public sealed class DocumentComparison
             RightStatistics = DocumentReport.Measure(right),
         };
 
-        string leftText = comparison.Normalize(left.PlainText);
-        string rightText = comparison.Normalize(right.PlainText);
+        string leftText = comparison.Normalize(comparison.TextOf(left));
+        string rightText = comparison.Normalize(comparison.TextOf(right));
         comparison.TextEqual = string.Equals(leftText, rightText, StringComparison.Ordinal);
         comparison.FirstTextDifference = comparison.TextEqual ? null : FirstDifference(leftText, rightText);
         _ = new FormatCodeProjector();
@@ -197,15 +234,41 @@ public sealed class DocumentComparison
             FormatCodeProjector.Project(right).Text,
             StringComparison.Ordinal);
 
-        comparison.CompareParagraphs(left, right);
-        comparison.CompareTables(left, right);
+        IReadOnlyList<(int? Left, int? Right)> pairs = comparison.AlignParagraphs(left, right);
+        int[] leftTableMap = BuildParagraphTableMap(left);
+        int[] rightTableMap = BuildParagraphTableMap(right);
+        int[] tableMatches = options.ContentOnly
+            ? MatchTablesByText(pairs, leftTableMap, rightTableMap, left.Tables.Count)
+            : comparison.MatchTablesInOrder(left, right);
+
+        comparison.CompareParagraphs(left, right, pairs, leftTableMap, rightTableMap, tableMatches);
+        if (options.ContentOnly)
+            comparison.CompareTableContent(left, right, tableMatches);
+        else
+            comparison.CompareTables(left, right, tableMatches);
         return comparison;
     }
 
-    private void CompareParagraphs(RichTextDocument left, RichTextDocument right)
+    /// <summary>The text compared as a whole: all of it, or what the compared paragraphs hold.</summary>
+    private string TextOf(RichTextDocument document) => Options.ContentOnly || Options.IgnoreEmpty
+        ? string.Join('\n', ComparedParagraphs(document).Select(index => document.Paragraphs[index].Text))
+        : document.PlainText;
+
+    /// <summary>The paragraphs taking part in the comparison, by index.</summary>
+    private int[] ComparedParagraphs(RichTextDocument document)
     {
-        string[] leftKeys = [.. left.Paragraphs.Select(p => Normalize(p.Text))];
-        string[] rightKeys = [.. right.Paragraphs.Select(p => Normalize(p.Text))];
+        IEnumerable<int> all = Enumerable.Range(0, document.Paragraphs.Count);
+        return Options.ContentOnly ? [.. all.Where(index => !string.IsNullOrWhiteSpace(document.Paragraphs[index].Text))]
+            : Options.IgnoreEmpty ? [.. all.Where(index => document.Paragraphs[index].Length > 0)]
+            : [.. all];
+    }
+
+    private IReadOnlyList<(int? Left, int? Right)> AlignParagraphs(RichTextDocument left, RichTextDocument right)
+    {
+        int[] leftIndexes = ComparedParagraphs(left);
+        int[] rightIndexes = ComparedParagraphs(right);
+        string[] leftKeys = [.. leftIndexes.Select(index => Normalize(left.Paragraphs[index].Text))];
+        string[] rightKeys = [.. rightIndexes.Select(index => Normalize(right.Paragraphs[index].Text))];
 
         IReadOnlyList<(int? Left, int? Right)> pairs;
         if ((long)leftKeys.Length * rightKeys.Length > Options.MaxAlignmentCells)
@@ -218,8 +281,27 @@ public sealed class DocumentComparison
             pairs = Coalesce(Align(leftKeys, rightKeys));
         }
 
-        int[] leftTableMap = BuildParagraphTableMap(left);
-        int[] rightTableMap = BuildParagraphTableMap(right);
+        return [.. pairs.Select(pair => (
+            pair.Left is int l ? leftIndexes[l] : (int?)null,
+            pair.Right is int r ? rightIndexes[r] : (int?)null))];
+    }
+
+    private void CompareParagraphs(
+        RichTextDocument left,
+        RichTextDocument right,
+        IReadOnlyList<(int? Left, int? Right)> pairs,
+        int[] leftTableMap,
+        int[] rightTableMap,
+        int[] tableMatches)
+    {
+        // A spreadsheet is all tables. The cells of one that has a counterpart are
+        // compared where they stand, which says what changed and where. As a
+        // paragraph here and another there, each would be reported twice more.
+        bool byCell = Options.IgnoreEmpty || Options.ContentOnly;
+        HashSet<int> matched = [.. tableMatches];
+        bool IsComparedByCell(int? leftIndex, int? rightIndex) =>
+            (leftIndex is int l && leftTableMap[l] >= 0 && tableMatches[leftTableMap[l]] >= 0) ||
+            (rightIndex is int r && rightTableMap[r] >= 0 && matched.Contains(rightTableMap[r]));
 
         foreach ((int? leftIndex, int? rightIndex) in pairs)
         {
@@ -228,6 +310,9 @@ public sealed class DocumentComparison
                 Truncated = true;
                 return;
             }
+
+            if (byCell && (leftIndex is null || rightIndex is null) && IsComparedByCell(leftIndex, rightIndex))
+                continue;
 
             if (leftIndex is null)
             {
@@ -249,7 +334,8 @@ public sealed class DocumentComparison
                 leftIndex.Value,
                 rightIndex.Value,
                 leftTableMap,
-                rightTableMap);
+                rightTableMap,
+                tableMatches);
         }
     }
 
@@ -259,12 +345,14 @@ public sealed class DocumentComparison
         int leftIndex,
         int rightIndex,
         int[] leftTableMap,
-        int[] rightTableMap)
+        int[] rightTableMap,
+        int[] tableMatches)
     {
         bool inSameTable = leftIndex < leftTableMap.Length &&
                            rightIndex < rightTableMap.Length &&
                            leftTableMap[leftIndex] >= 0 &&
-                           leftTableMap[leftIndex] == rightTableMap[rightIndex];
+                           rightTableMap[rightIndex] >= 0 &&
+                           tableMatches[leftTableMap[leftIndex]] == rightTableMap[rightIndex];
 
         if (!string.Equals(Normalize(left.Text), Normalize(right.Text), StringComparison.Ordinal))
         {
@@ -282,7 +370,7 @@ public sealed class DocumentComparison
 
         if (!Options.IgnoreParagraphStyle)
         {
-            foreach (string difference in CompareParagraphStyle(left.Style, right.Style))
+            foreach (string difference in CompareParagraphStyle(left.Style, right.Style, Options.Rounding))
                 Add("paragraph-style", leftIndex, rightIndex, difference);
         }
 
@@ -291,7 +379,7 @@ public sealed class DocumentComparison
             Add("inline-style", leftIndex, rightIndex, inline);
     }
 
-    private void CompareTables(RichTextDocument left, RichTextDocument right)
+    private void CompareTables(RichTextDocument left, RichTextDocument right, int[] tableMatches)
     {
         if (_differences.Count >= Options.MaxDifferences)
         {
@@ -299,15 +387,19 @@ public sealed class DocumentComparison
             return;
         }
 
-        if (left.Tables.Count != right.Tables.Count)
+        int leftTables = ComparedTables(left).Length;
+        int rightTables = ComparedTables(right).Length;
+        if (leftTables != rightTables)
         {
             Add("table.grid-mismatch", null, null,
-                $"table count differs: {left.Tables.Count} vs {right.Tables.Count}");
+                $"table count differs: {leftTables} vs {rightTables}");
         }
 
-        int tableCount = Math.Min(left.Tables.Count, right.Tables.Count);
-        for (int i = 0; i < tableCount; i++)
+        for (int i = 0; i < left.Tables.Count; i++)
         {
+            if (tableMatches[i] < 0)
+                continue;
+
             if (_differences.Count >= Options.MaxDifferences)
             {
                 Truncated = true;
@@ -315,15 +407,17 @@ public sealed class DocumentComparison
             }
 
             DocumentTable tableL = left.Tables[i];
-            DocumentTable tableR = right.Tables[i];
+            DocumentTable tableR = right.Tables[tableMatches[i]];
             TableGrid gridL = tableL.Grid;
             TableGrid gridR = tableR.Grid;
+            (int rowsL, int columnsL) = ExtentOf(left, tableL);
+            (int rowsR, int columnsR) = ExtentOf(right, tableR);
 
             // 1. Grid mismatch (row/column counts)
-            if (gridL.RowCount != gridR.RowCount || gridL.ColumnCount != gridR.ColumnCount)
+            if (rowsL != rowsR || columnsL != columnsR)
             {
                 Add("table.grid-mismatch", tableL.ParagraphIndex, tableR.ParagraphIndex,
-                    $"grid dimensions differ: {gridL.RowCount}x{gridL.ColumnCount} vs {gridR.RowCount}x{gridR.ColumnCount}",
+                    $"grid dimensions differ: {rowsL}x{columnsL} vs {rowsR}x{columnsR}",
                     tableIndex: i);
             }
 
@@ -342,20 +436,22 @@ public sealed class DocumentComparison
                 // takes. It is a difference of its own only where both tables
                 // have a cell that takes it: ODF has no table default, so an ODT
                 // writes it on each cell and reads the table's back as 0.
-                if (!Near(tableL.CellPadding, tableR.CellPadding) &&
-                    TakesDefaultPadding(tableL) && TakesDefaultPadding(tableR))
+                if (!Near(tableL.CellPadding, tableR.CellPadding, Options.Rounding.Length) &&
+                    TakesDefaultPadding(left, tableL) && TakesDefaultPadding(right, tableR))
                 {
                     Add("table.cell-layout", tableL.ParagraphIndex, tableR.ParagraphIndex,
                         $"padding {Number(tableL.CellPadding)} vs {Number(tableR.CellPadding)}",
                         tableIndex: i);
                 }
 
-                int minCols = Math.Min(tableL.ColumnWidths.Count, tableR.ColumnWidths.Count);
-                for (int c = 0; c < minCols; c++)
+                // The widths of columns nothing stands in are no one's.
+                int widthsL = Math.Min(tableL.ColumnWidths.Count, Options.IgnoreEmpty ? columnsL : int.MaxValue);
+                int widthsR = Math.Min(tableR.ColumnWidths.Count, Options.IgnoreEmpty ? columnsR : int.MaxValue);
+                for (int c = 0; c < Math.Min(widthsL, widthsR); c++)
                 {
                     double wL = tableL.ColumnWidths[c];
                     double wR = tableR.ColumnWidths[c];
-                    if (!Near(wL, wR))
+                    if (!Near(wL, wR, Options.Rounding.ColumnWidth))
                     {
                         string colLetter = CellAddress.ColumnToLetters(c);
                         Add("table.cell-layout", tableL.ParagraphIndex, tableR.ParagraphIndex,
@@ -364,10 +460,10 @@ public sealed class DocumentComparison
                             cellCoordinate: colLetter);
                     }
                 }
-                if (tableL.ColumnWidths.Count != tableR.ColumnWidths.Count)
+                if (widthsL != widthsR)
                 {
                     Add("table.cell-layout", tableL.ParagraphIndex, tableR.ParagraphIndex,
-                        $"column width count {tableL.ColumnWidths.Count} vs {tableR.ColumnWidths.Count}",
+                        $"column width count {widthsL} vs {widthsR}",
                         tableIndex: i);
                 }
             }
@@ -394,7 +490,8 @@ public sealed class DocumentComparison
 
                     // Span mismatch
                     bool spanDiffers = slotL.RowSpan != slotR.RowSpan || slotL.ColumnSpan != slotR.ColumnSpan;
-                    if (spanDiffers && (slotL.IsRoot || slotR.IsRoot))
+                    if (spanDiffers && (slotL.IsRoot || slotR.IsRoot) &&
+                        (TakesPart(left, slotL.RootCell) || TakesPart(right, slotR.RootCell)))
                     {
                         bool alreadyReported =
                             (!slotL.IsRoot && reportedSpanMismatchesL.Contains((slotL.RootRow, slotL.RootColumn))) ||
@@ -402,18 +499,10 @@ public sealed class DocumentComparison
 
                         if (!alreadyReported)
                         {
-                            string detail;
-                            if (slotL.RowSpan != slotR.RowSpan && slotL.ColumnSpan != slotR.ColumnSpan)
-                                detail = $"row span {slotL.RowSpan} vs {slotR.RowSpan}, column span {slotL.ColumnSpan} vs {slotR.ColumnSpan}";
-                            else if (slotL.RowSpan != slotR.RowSpan)
-                                detail = $"row span {slotL.RowSpan} vs {slotR.RowSpan}";
-                            else
-                                detail = $"column span {slotL.ColumnSpan} vs {slotR.ColumnSpan}";
-
                             Add("table.cell-span-mismatch",
                                 slotL.RootCell?.ParagraphIndex,
                                 slotR.RootCell?.ParagraphIndex,
-                                detail,
+                                DescribeSpans(slotL, slotR),
                                 tableIndex: i,
                                 cellCoordinate: coord);
 
@@ -424,21 +513,27 @@ public sealed class DocumentComparison
 
                     if (slotL.IsRoot && slotR.IsEmpty)
                     {
-                        Add("table.cell-value",
-                            slotL.RootCell?.ParagraphIndex,
-                            null,
-                            "cell value present only on left: " + Preview(CellText(left, slotL.RootCell!)),
-                            tableIndex: i,
-                            cellCoordinate: coord);
+                        if (TakesPart(left, slotL.RootCell))
+                        {
+                            Add("table.cell-value",
+                                slotL.RootCell?.ParagraphIndex,
+                                null,
+                                "cell value present only on left: " + Preview(CellText(left, slotL.RootCell!)),
+                                tableIndex: i,
+                                cellCoordinate: coord);
+                        }
                     }
                     else if (slotL.IsEmpty && slotR.IsRoot)
                     {
-                        Add("table.cell-value",
-                            null,
-                            slotR.RootCell?.ParagraphIndex,
-                            "cell value present only on right: " + Preview(CellText(right, slotR.RootCell!)),
-                            tableIndex: i,
-                            cellCoordinate: coord);
+                        if (TakesPart(right, slotR.RootCell))
+                        {
+                            Add("table.cell-value",
+                                null,
+                                slotR.RootCell?.ParagraphIndex,
+                                "cell value present only on right: " + Preview(CellText(right, slotR.RootCell!)),
+                                tableIndex: i,
+                                cellCoordinate: coord);
+                        }
                     }
                     else if (slotL.IsRoot && slotR.IsRoot)
                     {
@@ -447,7 +542,7 @@ public sealed class DocumentComparison
 
                         if (!Options.IgnoreTableLayout)
                         {
-                            if (cellL.Borders != cellR.Borders)
+                            if (!SameBorders(cellL.Borders, cellR.Borders, Options.Rounding.BorderWidth))
                             {
                                 Add("table.cell-layout", cellL.ParagraphIndex, cellR.ParagraphIndex,
                                     "borders differ",
@@ -457,8 +552,9 @@ public sealed class DocumentComparison
 
                             TableCellPadding padL = cellL.PaddingFor(tableL);
                             TableCellPadding padR = cellR.PaddingFor(tableR);
-                            if (!Near(padL.Left, padR.Left) || !Near(padL.Top, padR.Top) ||
-                                !Near(padL.Right, padR.Right) || !Near(padL.Bottom, padR.Bottom))
+                            double padding = Options.Rounding.Length;
+                            if (!Near(padL.Left, padR.Left, padding) || !Near(padL.Top, padR.Top, padding) ||
+                                !Near(padL.Right, padR.Right, padding) || !Near(padL.Bottom, padR.Bottom, padding))
                             {
                                 Add("table.cell-layout", cellL.ParagraphIndex, cellR.ParagraphIndex,
                                     "cell padding differs",
@@ -514,7 +610,8 @@ public sealed class DocumentComparison
                             }
                         }
 
-                        if (!string.Equals(cellL.Formula, cellR.Formula, StringComparison.Ordinal))
+                        if (!Options.IgnoreFormulas &&
+                            !string.Equals(cellL.Formula, cellR.Formula, StringComparison.Ordinal))
                         {
                             Add("table.cell-value",
                                 cellL.ParagraphIndex,
@@ -528,6 +625,202 @@ public sealed class DocumentComparison
             }
         }
     }
+
+    /// <summary>
+    /// Whether a cell takes part in the comparison: any does, unless
+    /// <see cref="ComparisonOptions.IgnoreEmpty"/> leaves out those that hold
+    /// nothing to read and nothing to see.
+    /// </summary>
+    private bool TakesPart(RichTextDocument document, TableCell? cell)
+    {
+        if (!Options.IgnoreEmpty)
+            return true;
+        if (cell is null)
+            return false;
+        if ((!Options.IgnoreFormulas && !string.IsNullOrEmpty(cell.Formula)) ||
+            (!Options.IgnoreTableLayout && (cell.Shading.A > 0 || cell.Borders.IsVisible)))
+            return true;
+
+        for (int index = cell.ParagraphIndex; index < Math.Min(document.Paragraphs.Count, cell.ParagraphEnd); index++)
+        {
+            if (document.Paragraphs[index].Length > 0)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The tables taking part in the comparison, by index.</summary>
+    private int[] ComparedTables(RichTextDocument document) =>
+        [.. Enumerable.Range(0, document.Tables.Count).Where(index =>
+            !Options.IgnoreEmpty || ExtentOf(document, document.Tables[index]).Rows > 0)];
+
+    /// <summary>For each table on the left, the one in the same place on the right, or -1.</summary>
+    private int[] MatchTablesInOrder(RichTextDocument left, RichTextDocument right)
+    {
+        int[] leftTables = ComparedTables(left);
+        int[] rightTables = ComparedTables(right);
+        int[] matches = new int[left.Tables.Count];
+        Array.Fill(matches, -1);
+        for (int i = 0; i < Math.Min(leftTables.Length, rightTables.Length); i++)
+            matches[leftTables[i]] = rightTables[i];
+        return matches;
+    }
+
+    /// <summary>The rows and columns of a table up to the last that take part.</summary>
+    private (int Rows, int Columns) ExtentOf(RichTextDocument document, DocumentTable table)
+    {
+        if (!Options.IgnoreEmpty)
+            return (table.Grid.RowCount, table.Grid.ColumnCount);
+
+        int rows = 0;
+        int columns = 0;
+        for (int row = 0; row < table.Rows.Count; row++)
+        {
+            foreach (TableCell cell in table.Rows[row].Cells)
+            {
+                if (!TakesPart(document, cell))
+                    continue;
+                rows = row + 1;
+                columns = Math.Max(columns, cell.ColumnIndex + 1);
+            }
+        }
+
+        return (rows, columns);
+    }
+
+    /// <summary>
+    /// For each table on the left, the table on the right that holds most of its
+    /// aligned paragraphs, or -1 when none of them ended up in a table.
+    /// </summary>
+    private static int[] MatchTablesByText(
+        IReadOnlyList<(int? Left, int? Right)> pairs, int[] leftTableMap, int[] rightTableMap, int leftTables)
+    {
+        var votes = new Dictionary<(int Left, int Right), int>();
+        foreach ((int? left, int? right) in pairs)
+        {
+            if (left is int l && right is int r && leftTableMap[l] >= 0 && rightTableMap[r] >= 0)
+                votes[(leftTableMap[l], rightTableMap[r])] = votes.GetValueOrDefault((leftTableMap[l], rightTableMap[r])) + 1;
+        }
+
+        int[] matches = new int[leftTables];
+        Array.Fill(matches, -1);
+        foreach (IGrouping<int, KeyValuePair<(int Left, int Right), int>> table in votes.GroupBy(vote => vote.Key.Left))
+            matches[table.Key] = table.OrderByDescending(vote => vote.Value).ThenBy(vote => vote.Key.Right).First().Key.Right;
+        return matches;
+    }
+
+    /// <summary>
+    /// Compares the text of matched tables cell by cell. Rows and columns that only
+    /// one side has matter when they hold text, which is then out of place.
+    /// </summary>
+    private void CompareTableContent(RichTextDocument left, RichTextDocument right, int[] tableMatches)
+    {
+        var owned = new HashSet<int>();
+        for (int i = 0; i < left.Tables.Count; i++)
+        {
+            DocumentTable tableL = left.Tables[i];
+            int match = tableMatches[i];
+            if (match < 0)
+            {
+                // Its paragraphs are compared like any others, so the text is
+                // accounted for. What is missing is the grid they stood in.
+                if (TextsIn(left, tableL.ParagraphIndex, tableL.ParagraphEnd).Any())
+                {
+                    Add("table.grid-mismatch", tableL.ParagraphIndex, null,
+                        "table only in the left document", tableIndex: i);
+                }
+
+                continue;
+            }
+
+            DocumentTable tableR = right.Tables[match];
+            if (!owned.Add(match))
+            {
+                Add("table.grid-mismatch", tableL.ParagraphIndex, tableR.ParagraphIndex,
+                    "table joined with an earlier one in the right document", tableIndex: i);
+                continue;
+            }
+
+            TableGrid gridL = tableL.Grid;
+            TableGrid gridR = tableR.Grid;
+
+            // Where several tables became one, what lies beyond the first one's
+            // grid is the others, and each of those is reported as joined.
+            bool joined = tableMatches.Count(other => other == match) > 1;
+            int rows = joined ? gridL.RowCount : Math.Max(gridL.RowCount, gridR.RowCount);
+            int columns = joined ? gridL.ColumnCount : Math.Max(gridL.ColumnCount, gridR.ColumnCount);
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    TableGridSlot? slotL = RootAt(gridL, r, c);
+                    TableGridSlot? slotR = RootAt(gridR, r, c);
+                    string textL = ContentOf(left, slotL);
+                    string textR = ContentOf(right, slotR);
+                    if (textL.Length == 0 && textR.Length == 0)
+                        continue;
+
+                    string coord = new CellAddress(r, c).Format();
+                    if (!SameValue(Normalize(textL), Normalize(textR)))
+                    {
+                        Add("table.cell-value", slotL?.RootCell?.ParagraphIndex, slotR?.RootCell?.ParagraphIndex,
+                            "text differs: " + Preview(textL) + " vs " + Preview(textR),
+                            tableIndex: i, cellCoordinate: coord);
+                    }
+                    else if (slotL is { } rootL && slotR is { } rootR &&
+                        (rootL.RowSpan != rootR.RowSpan || rootL.ColumnSpan != rootR.ColumnSpan))
+                    {
+                        Add("table.cell-span-mismatch", rootL.RootCell?.ParagraphIndex, rootR.RootCell?.ParagraphIndex,
+                            DescribeSpans(rootL, rootR), tableIndex: i, cellCoordinate: coord);
+                    }
+
+                    if (Truncated)
+                        return;
+                }
+            }
+        }
+    }
+
+    private static string DescribeSpans(TableGridSlot left, TableGridSlot right)
+    {
+        string rows = $"row span {left.RowSpan} vs {right.RowSpan}";
+        string columns = $"column span {left.ColumnSpan} vs {right.ColumnSpan}";
+        return left.RowSpan == right.RowSpan ? columns
+            : left.ColumnSpan == right.ColumnSpan ? rows
+            : rows + ", " + columns;
+    }
+
+    /// <summary>The cell that starts at a position, or null outside the grid and inside a span.</summary>
+    private static TableGridSlot? RootAt(TableGrid grid, int row, int column) =>
+        row < grid.RowCount && column < grid.ColumnCount && grid.GetSlot(row, column) is { IsRoot: true } slot
+            ? slot
+            : null;
+
+    /// <summary>A cell's paragraphs without its empty ones, one per line.</summary>
+    private static string ContentOf(RichTextDocument document, TableGridSlot? slot) =>
+        slot?.RootCell is { } cell
+            ? string.Join('\n', TextsIn(document, cell.ParagraphIndex, cell.ParagraphEnd))
+            : string.Empty;
+
+    /// <summary>The text of the paragraphs in a range that hold any.</summary>
+    private static IEnumerable<string> TextsIn(RichTextDocument document, int start, int end)
+    {
+        for (int index = start; index < Math.Min(document.Paragraphs.Count, end); index++)
+        {
+            string text = document.Paragraphs[index].Text;
+            if (!string.IsNullOrWhiteSpace(text))
+                yield return text;
+        }
+    }
+
+    /// <summary>Equal text, or numbers no further apart than <see cref="ComparisonOptions.NumericTolerance"/>.</summary>
+    private bool SameValue(string left, string right) =>
+        string.Equals(left, right, StringComparison.Ordinal) ||
+        (Options.NumericTolerance is double tolerance &&
+         TryParseNumber(left, out double leftValue) &&
+         TryParseNumber(right, out double rightValue) &&
+         Math.Abs(leftValue - rightValue) <= tolerance);
 
     private static int[] BuildParagraphTableMap(RichTextDocument doc)
     {
@@ -587,7 +880,8 @@ public sealed class DocumentComparison
         return false;
     }
 
-    private static IEnumerable<string> CompareParagraphStyle(ParagraphStyle left, ParagraphStyle right)
+    private static IEnumerable<string> CompareParagraphStyle(
+        ParagraphStyle left, ParagraphStyle right, UnitRounding rounding)
     {
         if (left.Alignment != right.Alignment)
             yield return "alignment " + left.Alignment + " vs " + right.Alignment;
@@ -595,17 +889,17 @@ public sealed class DocumentComparison
             yield return "list " + left.ListKind + " vs " + right.ListKind;
         if (left.IndentLevel != right.IndentLevel)
             yield return "indent level " + left.IndentLevel + " vs " + right.IndentLevel;
-        if (!Near((float)left.LeftIndentIn(), (float)right.LeftIndentIn()))
+        if (!Near((float)left.LeftIndentIn(), (float)right.LeftIndentIn(), rounding.Length))
             yield return "left indent " + Number((float)left.LeftIndentIn()) + " vs " + Number((float)right.LeftIndentIn());
-        if (!Near((float)left.RightIndentIn, (float)right.RightIndentIn))
+        if (!Near((float)left.RightIndentIn, (float)right.RightIndentIn, rounding.Length))
             yield return "right indent " + Number((float)left.RightIndentIn) + " vs " + Number((float)right.RightIndentIn);
-        if (!Near((float)left.FirstLineIndentIn, (float)right.FirstLineIndentIn))
+        if (!Near((float)left.FirstLineIndentIn, (float)right.FirstLineIndentIn, rounding.Length))
             yield return "first line indent " + Number((float)left.FirstLineIndentIn) + " vs " + Number((float)right.FirstLineIndentIn);
-        if (!Near(left.LineSpacing, right.LineSpacing))
+        if (!Near(left.LineSpacing, right.LineSpacing, rounding.LineSpacing))
             yield return "line spacing " + Number(left.LineSpacing) + " vs " + Number(right.LineSpacing);
         if (left.LineHeightRule != right.LineHeightRule)
             yield return "line height rule " + left.LineHeightRule + " vs " + right.LineHeightRule;
-        if (!Near(left.LineHeight, right.LineHeight))
+        if (!Near(left.LineHeight, right.LineHeight, rounding.Length))
             yield return "line height " + Number(left.LineHeight) + " vs " + Number(right.LineHeight);
         if (left.KeepWithNext != right.KeepWithNext)
             yield return "keep with next " + left.KeepWithNext + " vs " + right.KeepWithNext;
@@ -613,15 +907,15 @@ public sealed class DocumentComparison
             yield return "keep together " + left.KeepTogether + " vs " + right.KeepTogether;
         if (left.OrphanLines != right.OrphanLines || left.WidowLines != right.WidowLines)
             yield return "widow/orphan line counts differ";
-        if (!Near(left.SpacingBefore, right.SpacingBefore))
+        if (!Near(left.SpacingBefore, right.SpacingBefore, rounding.Length))
             yield return "spacing before " + Number(left.SpacingBefore) + " vs " + Number(right.SpacingBefore);
-        if (!Near(left.SpacingAfter, right.SpacingAfter))
+        if (!Near(left.SpacingAfter, right.SpacingAfter, rounding.Length))
             yield return "spacing after " + Number(left.SpacingAfter) + " vs " + Number(right.SpacingAfter);
-        if (((left.TabStops?.Count ?? 0) > 0 || (right.TabStops?.Count ?? 0) > 0) && !TabStopsEqual(left.TabStops, right.TabStops))
+        if (((left.TabStops?.Count ?? 0) > 0 || (right.TabStops?.Count ?? 0) > 0) && !TabStopsEqual(left.TabStops, right.TabStops, rounding))
             yield return "tab stops differ";
     }
 
-    private static bool TabStopsEqual(ParagraphTabStops? left, ParagraphTabStops? right)
+    private static bool TabStopsEqual(ParagraphTabStops? left, ParagraphTabStops? right, UnitRounding rounding)
     {
         int leftCount = left?.Count ?? 0;
         int rightCount = right?.Count ?? 0;
@@ -632,7 +926,7 @@ public sealed class DocumentComparison
         {
             var a = left![i];
             var b = right![i];
-            if (!Near(a.Position, b.Position) ||
+            if (!Near(a.Position, b.Position, rounding.Length) ||
                 a.Alignment != b.Alignment ||
                 a.DecimalCharacter != b.DecimalCharacter ||
                 !string.Equals(a.Leader, b.Leader, StringComparison.Ordinal))
@@ -672,7 +966,8 @@ public sealed class DocumentComparison
             InlineStyle a = left.Runs[leftRun].Style;
             InlineStyle b = right.Runs[rightRun].Style;
             string? difference = options.IgnoreInlineStyle
-                ? DescribeNoteDifference(a.Note, b.Note, options) ?? DescribeImageDifference(a.Image, b.Image)
+                ? DescribeStandingDifference(a, b, options) ??
+                    DescribeNoteDifference(a.Note, b.Note, options) ?? DescribeImageDifference(a.Image, b.Image, options)
                 : DescribeInlineDifference(a, b, options);
             if (difference is not null)
             {
@@ -690,10 +985,33 @@ public sealed class DocumentComparison
         return null;
     }
 
+    /// <summary>
+    /// Text a document holds without showing it is not formatting to a target that
+    /// cannot say so: what a tracked change deleted would read as if it still stood.
+    /// </summary>
+    private static string? DescribeStandingDifference(InlineStyle left, InlineStyle right, ComparisonOptions options)
+    {
+        return options.ContentOnly && Standing(left) != Standing(right)
+            ? "text " + Standing(left) + " vs " + Standing(right)
+            : null;
+
+        static string Standing(InlineStyle style) =>
+            style.Revision?.Kind == RevisionKind.Deletion ? "deleted" : style.Hidden ? "hidden" : "shown";
+    }
+
+    /// <summary>The same change, its time within <paramref name="allowance"/>.</summary>
+    private static bool SameRevision(TextRevision? left, TextRevision? right, TimeSpan allowance) =>
+        Equals(left, right) ||
+        (left?.Date is DateTimeOffset leftTime && right?.Date is DateTimeOffset rightTime &&
+         (leftTime - rightTime).Duration() < allowance &&
+         left with { Date = rightTime } == right);
+
     private static string DescribeRevision(TextRevision? revision) =>
         revision is null
             ? "none"
-            : revision.Kind.ToString().ToLowerInvariant() + (revision.Author is string author ? " by " + Quote(author) : string.Empty);
+            : (revision.Moved ? "moved " : string.Empty) + revision.Kind.ToString().ToLowerInvariant() +
+                (revision.Author is string author ? " by " + Quote(author) : string.Empty) +
+                (revision.Date is DateTimeOffset date ? " on " + date.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture) : string.Empty);
 
     private static string DescribeShift(BaselineShift? shift) =>
         shift is not BaselineShift value
@@ -728,7 +1046,7 @@ public sealed class DocumentComparison
             return "baseline shift " + DescribeShift(left.Shift) + " vs " + DescribeShift(right.Shift);
         if (!string.Equals(left.FontFamily, right.FontFamily, StringComparison.Ordinal))
             return "font family " + Quote(left.FontFamily) + " vs " + Quote(right.FontFamily);
-        if (!NullableNear(left.FontSize, right.FontSize))
+        if (!NullableNear(left.FontSize, right.FontSize, options.Rounding.FontSize))
             return "font size " + OptionalNumber(left.FontSize) + " vs " + OptionalNumber(right.FontSize);
         if (left.Foreground != right.Foreground)
             return "foreground " + ColorText.Format(left.Foreground) + " vs " + ColorText.Format(right.Foreground);
@@ -742,12 +1060,12 @@ public sealed class DocumentComparison
             return "page field " + DescribePageField(left.PageField) + " vs " + DescribePageField(right.PageField);
         if (left.StyleReference != right.StyleReference)
             return "style reference " + DescribeStyleReference(left.StyleReference) + " vs " + DescribeStyleReference(right.StyleReference);
-        if (!Equals(left.Revision, right.Revision))
+        if (!SameRevision(left.Revision, right.Revision, options.Rounding.RevisionTime))
             return "tracked change " + DescribeRevision(left.Revision) + " vs " + DescribeRevision(right.Revision);
         if (DescribeNoteDifference(left.Note, right.Note, options) is string noteDiff)
             return noteDiff;
 
-        return DescribeImageDifference(left.Image, right.Image);
+        return DescribeImageDifference(left.Image, right.Image, options);
     }
 
     private static string? DescribeNoteDifference(DocumentNote? left, DocumentNote? right, ComparisonOptions options)
@@ -785,17 +1103,17 @@ public sealed class DocumentComparison
     /// both mean "take it from the picture", and reporting them as a difference
     /// would flag every unsized image against every other one.
     /// </summary>
-    private static bool NearOrBothAuto(double? left, double? right) =>
+    private static bool NearOrBothAuto(double? left, double? right, double allowance) =>
         (left, right) switch
         {
             (null, null) => true,
-            (double l, double r) => Near(l, r),
+            (double l, double r) => Near(l, r, allowance),
             _ => false,
         };
 
     private static string Dimension(double? value) => value is double v ? Number(v) : "auto";
 
-    private static string? DescribeImageDifference(InlineImage? left, InlineImage? right)
+    private static string? DescribeImageDifference(InlineImage? left, InlineImage? right, ComparisonOptions options)
     {
         if (left is null && right is null)
             return null;
@@ -808,7 +1126,8 @@ public sealed class DocumentComparison
             return "image content type " + left.ContentType + " vs " + right.ContentType;
         if (left.Data.Length != right.Data.Length)
             return "image byte length " + left.Data.Length + " vs " + right.Data.Length;
-        if (!NearOrBothAuto(left.Width, right.Width) || !NearOrBothAuto(left.Height, right.Height))
+        if (!NearOrBothAuto(left.Width, right.Width, options.Rounding.Length) ||
+            !NearOrBothAuto(left.Height, right.Height, options.Rounding.Length))
         {
             return "image size " + Dimension(left.Width) + "x" + Dimension(left.Height) + " vs " +
                 Dimension(right.Width) + "x" + Dimension(right.Height);
@@ -960,19 +1279,34 @@ public sealed class DocumentComparison
         return limit;
     }
 
-    private static bool Near(double left, double right) => Math.Abs(left - right) < 0.0005;
+    /// <param name="allowance">How much further apart the two may be, from <see cref="ComparisonOptions.Rounding"/>.</param>
+    private static bool Near(double left, double right, double allowance = 0) =>
+        Math.Abs(left - right) < 0.0005 + allowance;
+
+    /// <summary>The same lines on every edge, their widths within <paramref name="allowance"/>.</summary>
+    private static bool SameBorders(CellBorders left, CellBorders right, double allowance)
+    {
+        // Without an allowance a border is compared exactly, as a record is.
+        return left == right || (allowance > 0 &&
+            SameEdge(left.Left, right.Left) && SameEdge(left.Top, right.Top) &&
+            SameEdge(left.Right, right.Right) && SameEdge(left.Bottom, right.Bottom) &&
+            SameEdge(left.DiagonalDown, right.DiagonalDown) && SameEdge(left.DiagonalUp, right.DiagonalUp));
+
+        bool SameEdge(TableBorder a, TableBorder b) => a == b ||
+            (a.Color == b.Color && a.Style == b.Style && Near(a.Width, b.Width, allowance));
+    }
 
     /// <summary>Whether a cell of <paramref name="table"/> states no padding of its own, so takes the table's.</summary>
-    private static bool TakesDefaultPadding(DocumentTable table) =>
-        table.Rows.Any(row => row.Cells.Any(cell => cell.Padding is null));
+    private bool TakesDefaultPadding(RichTextDocument document, DocumentTable table) =>
+        table.Rows.Any(row => row.Cells.Any(cell => cell.Padding is null && TakesPart(document, cell)));
 
-    private static bool NullableNear(float? left, float? right)
+    private static bool NullableNear(float? left, float? right, double allowance)
     {
         if (left is null && right is null)
             return true;
         if (left is null || right is null)
             return false;
-        return Near(left.Value, right.Value);
+        return Near(left.Value, right.Value, allowance);
     }
 
     private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
