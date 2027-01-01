@@ -72,14 +72,12 @@ ooxmlexport/data/fdo79535.docx
 ooxmlexport/data/fdo79668.docx
 ooxmlexport/data/floating-tables-anchor.docx
 ooxmlexport/data/floattable-anchorpos.docx
-ooxmlexport/data/gridbefore.docx
 ooxmlexport/data/hidemark.docx
 ooxmlexport/data/imgshadow.docx
 ooxmlexport/data/lvlPicBulletId.docx
 ooxmlexport/data/n764005.docx
 ooxmlexport/data/n779642.docx
 ooxmlexport/data/n780853.docx
-ooxmlexport/data/n785767.docx
 ooxmlexport/data/n816593.docx
 ooxmlexport/data/n820509.docx
 ooxmlexport/data/n830205.docx

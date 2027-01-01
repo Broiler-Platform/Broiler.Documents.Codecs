@@ -9,6 +9,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
+using Broiler.Documents.Tables;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Docx;
@@ -775,17 +776,12 @@ public static partial class DocxWriter
             context.AddDiagnosticOnce("docx.table.break",
                 "A table's leading page or column break was not written; WordprocessingML has no table-level break property.");
 
+        var rowCells = new TableRowCells(table, wholeRows: false);
         var element = new XElement(
             DocxNamespaces.Wordprocessing + "tbl",
             BuildTableProperties(table, document.StyleDefaults.ShrinksJustifiedLines ? 15 : -1),
-            BuildTableGrid(table));
+            BuildTableGrid(rowCells.Widths));
 
-        int rowIndex = 0;
-        int gridColumns = table.ColumnWidths.Count;
-        foreach (TableRow gridRow in table.Rows)
-            foreach (TableCell cell in gridRow.Cells)
-                gridColumns = Math.Max(gridColumns, cell.ColumnIndex + cell.ColumnSpan);
-        List<(TableCell Span, int EndRow)>? activeSpans = null;
         foreach (TableRow row in table.Rows)
         {
             var tr = new XElement(DocxNamespaces.Wordprocessing + "tr");
@@ -809,51 +805,24 @@ public static partial class DocxWriter
                     new XAttribute(DocxNamespaces.Wordprocessing + "hRule", row.ExactHeight ? "exact" : "atLeast")));
             }
 
-            var writtenCells = new List<TableCell>(row.Cells);
-            // ODT-style model tables omit cells covered by a vertical merge.
-            // Word requires explicit continuation cells to keep later cells in their columns.
-            if (activeSpans is { Count: > 0 })
-            {
-                activeSpans.RemoveAll(entry => entry.EndRow <= rowIndex);
-                foreach ((TableCell span, _) in activeSpans)
-                {
-                    if (!writtenCells.Any(cell => cell.ColumnIndex < span.ColumnIndex + span.ColumnSpan && cell.ColumnIndex + cell.ColumnSpan > span.ColumnIndex))
-                    {
-                        writtenCells.Add(new TableCell(table.ParagraphEnd, 0, span.ColumnIndex, span.ColumnSpan,
-                            shading: span.Shading, borders: span.Borders, isRowSpanContinuation: true,
-                            padding: span.Padding, verticalAlignment: span.VerticalAlignment));
-                    }
-                }
-            }
-
-            foreach (TableCell cell in row.Cells)
-            {
-                if (!cell.IsRowSpanContinuation && cell.RowSpan > 1)
-                {
-                    activeSpans ??= [];
-                    activeSpans.Add((cell, rowIndex + cell.RowSpan));
-                }
-            }
-
-            if (writtenCells.Count > 0)
-            {
-                int before = writtenCells.Min(cell => cell.ColumnIndex);
-                int after = Math.Max(0, gridColumns - writtenCells.Max(cell => cell.ColumnIndex + cell.ColumnSpan));
-                if (before > 0) properties.Add(new XElement(DocxNamespaces.Wordprocessing + "gridBefore",
-                    new XAttribute(DocxNamespaces.Wordprocessing + "val", before)));
-                if (after > 0) properties.Add(new XElement(DocxNamespaces.Wordprocessing + "gridAfter",
-                    new XAttribute(DocxNamespaces.Wordprocessing + "val", after)));
-            }
+            // A row may start and end short of the grid, and says so; every column
+            // in between needs its cell.
+            IReadOnlyList<RowCell> cells = rowCells.Next(row);
+            int before = cells[0].Cell.ColumnIndex;
+            int after = rowCells.Columns - cells.Max(cell => cell.End);
+            if (before > 0) properties.Add(new XElement(DocxNamespaces.Wordprocessing + "gridBefore",
+                new XAttribute(DocxNamespaces.Wordprocessing + "val", before)));
+            if (after > 0) properties.Add(new XElement(DocxNamespaces.Wordprocessing + "gridAfter",
+                new XAttribute(DocxNamespaces.Wordprocessing + "val", after)));
             if (properties.HasElements) tr.Add(properties);
-            foreach (TableCell cell in writtenCells.OrderBy(cell => cell.ColumnIndex))
+            foreach ((TableCell cell, bool added) in cells)
             {
                 context.EndLegacyList();
-                tr.Add(BuildTableCell(document, table, cell, context));
+                tr.Add(BuildTableCell(document, table, cell, added, context));
             }
             context.EndLegacyList();
 
             element.Add(tr);
-            rowIndex++;
         }
 
         return element;
@@ -959,10 +928,10 @@ public static partial class DocxWriter
             WordAttribute("w", twips),
             WordAttribute("type", "dxa"));
 
-    private static XElement BuildTableGrid(DocumentTable table)
+    private static XElement BuildTableGrid(IReadOnlyList<double> widths)
     {
         var grid = new XElement(DocxNamespaces.Wordprocessing + "tblGrid");
-        foreach (double width in table.ColumnWidths)
+        foreach (double width in widths)
             grid.Add(new XElement(DocxNamespaces.Wordprocessing + "gridCol", WordAttribute("w", Twips(width))));
 
         return grid;
@@ -977,6 +946,7 @@ public static partial class DocxWriter
         RichTextDocument document,
         DocumentTable table,
         TableCell cell,
+        bool added,
         DocxWriteContext context)
     {
         var element = new XElement(
@@ -995,7 +965,7 @@ public static partial class DocxWriter
         // table is the file's alone, so it takes no room and the reader leaves
         // it out (tdf153891.docx).
         if (empty)
-            element.Add(new XElement(DocxNamespaces.Wordprocessing + "p"));
+            element.Add(added && cell.IsRowSpanContinuation ? DocxTableReader.CellClosingParagraph() : new XElement(DocxNamespaces.Wordprocessing + "p"));
         else if (element.Elements(DocxNamespaces.Wordprocessing + "tbl").Any(IsLastBlock))
             element.Add(DocxTableReader.CellClosingParagraph());
 

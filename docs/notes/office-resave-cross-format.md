@@ -45,7 +45,8 @@ The result looks right and is not. The writers warn about none of it.
 | Text in a table cell that could be read as a number becomes one. Decimal commas are taken for thousands separators, and leading zeros and identifiers are lost | `2,345` is written as 2345, `007` as 7, `160E30` as 1.6E+32 | Text to XLSX and ODS: 24 DOCX, 11 ODT files as XLSX | `SpreadsheetWorkbook.FromRichTextDocument` in Core (`Broiler.Documents.Model`) types a cell that states no value of its own, as no text format's reader does. It keeps one that is stated, so `SpreadsheetDocumentProjection` here could state the text |
 | Text deleted by a tracked change, and hidden text, come back as ordinary text | Offer: ~~our secret price is 100~~ see annex | Text to XLSX and ODS: 60 DOCX files as XLSX, 80 ODT files as XLSX | The same two |
 | The space before a tracked change is read as part of the change, so once a replaced word is accepted it runs into the one before | the ~~old~~ new price ends as "thenew price" | Whatever is read from an ODT. Only DOCX to ODT shows it, in 13 files, because the original was read by another codec | `OdtDocumentBuilder.AppendCore` marks the space, which is still pending, with the change that comes after it |
-| Cells after a gap in a row move left | `D1` lands in column B | Sheets to DOCX (577 ODS and 99 XLSX files) and RTF | `DocxWriter.BuildTable` writes `w:gridBefore` and `w:gridAfter` and nothing for a gap between two cells; `RtfWriter` has the same gap. `OdtWriter` fills it |
+| **Fixed since.** Cells after a gap in a row move left | `D1` lands in column B | Sheets to DOCX (577 ODS and 99 XLSX files) and RTF | `DocxWriter.BuildTable` writes `w:gridBefore` and `w:gridAfter` and nothing for a gap between two cells; `RtfWriter` has the same gap. `OdtWriter` fills it |
+| Rows an XLSX leaves out close up, which Excel does with every blank row. The suite cannot see it: both sides are read by the same reader | The value of `A5` lands in `A3`, and `=A1+A5` still says `A5` | XLSX to everything, XLSX included: 91 of 358 files skip rows, 69 start below the first | `XlsxReader` gives each row its number, and `SpreadsheetWorkbook.ToRichTextDocument` in Core sets them one after another |
 | Results that are errors disappear | `#DIV/0!`, `Err:502` | ODS to XLSX: 422 files | `OdsReader` takes the empty `office:string-value` that LibreOffice states beside the displayed error for the cell's text |
 | Formulas that refer to another sheet keep OpenDocument's notation, which is no formula in an XLSX | `SUM([Two.A1:.A2])` | ODS to XLSX. The suite cannot see it: the XLSX reader here accepts it | `OdsReader.OpenFormulaRefRegex` translates references within a sheet only |
 
@@ -166,3 +167,24 @@ cannot take everywhere. What `broilerdoc` does about that is in the
 ODT to DOCX by two documents. `tdf135581.odt` passes now. `tdf146491.odt` does not
 any more: its columns used to be wrong in the same way on both sides, which hid
 that a DOCX loses the space above a footer.
+
+**Cells in their columns**, 2027-01-01. DOCX and RTF get a cell for every column a row
+leaves empty, and for those a merge covers, so nothing after them moves. An ODT with
+merged cells no longer gains a paragraph for each of them either. 717 conversions came
+off the lists and none was added:
+
+| Conversion | Failed in the first run | Before | Now |
+| --- | ---: | ---: | ---: |
+| ODS to DOCX | 760 | 583 | 10 |
+| XLSX to DOCX | 130 | 128 | 7 |
+| ODT to DOCX | 340 | 177 | 164 |
+| ODT to RTF | 1,069 | 263 | 255 |
+| DOCX to RTF | 588 | 277 | 275 |
+
+LibreOffice 24.2 read a sixth of Calc's samples both as they are and as our DOCX and
+RTF. Every value stood in its own column in 165 of 175 files, in either format.
+Before, that was 75 as DOCX and 64 as RTF. In the other ten it is mostly which values
+there are that differs: LibreOffice hides zeros, or spills the results of an array.
+
+Sheets as RTF are not in the nightly set. They had the same fault, and more of it: the
+first value of a row always stood in the first column.

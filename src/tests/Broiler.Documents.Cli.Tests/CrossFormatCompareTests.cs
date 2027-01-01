@@ -216,6 +216,21 @@ public sealed class CrossFormatCompareTests : IDisposable
         Assert.Equal(equal, DocumentComparison.Compare(Column(left), Column(right), RoundedTo(format)).Equal);
     }
 
+    [Theory]
+    // A reader fills its grid with zeros where the file gives no width.
+    [InlineData(new[] { 50d }, new[] { 50d, 0, 0 }, true)]
+    [InlineData(new double[0], new[] { 0d, 0, 0 }, true)]
+    [InlineData(new[] { 50d }, new[] { 50d, 0, 20 }, false)]
+    public void A_Width_Of_Zero_At_The_End_Of_A_Sheet_Is_None(double[] left, double[] right, bool equal)
+    {
+        static RichTextDocument Sheet(double[] widths) => RichTextDocument.FromPlainText("A\nB\nC").WithTables(
+            [new DocumentTable(0, 3, [new TableRow([.. Enumerable.Range(0, 3).Select(column => new TableCell(column, 1, column))])], columnWidths: widths)]);
+
+        var sheets = new ComparisonOptions { IgnoreEmpty = true };
+        Assert.Equal(equal, DocumentComparison.Compare(Sheet(left), Sheet(right), sheets).Equal);
+        Assert.False(DocumentComparison.Compare(Sheet(left), Sheet(right), new ComparisonOptions()).Equal);
+    }
+
     [Fact]
     public void A_Border_May_Change_Width_By_Rounding_But_Not_Colour_Or_Style()
     {

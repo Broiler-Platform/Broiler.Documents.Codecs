@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using Broiler.Documents.Model;
 using Broiler.Documents.Resources;
+using Broiler.Documents.Tables;
 using Broiler.Graphics.Color;
 using Broiler.Graphics.Imaging;
 
@@ -592,19 +593,24 @@ public static class RtfWriter
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> reported)
     {
+        // RTF has only cells to say where a row starts and ends: LibreOffice passes
+        // over a row's own \trleft, and stretches a row that ends before a later
+        // one does to the width of that.
+        var rowCells = new TableRowCells(table, wholeRows: true);
         int leftTwips = (int)Math.Round(table.LeftIndent * 20);
         double[]? prefixWidths = null;
-        if (table.ColumnWidths.Count > 0)
+        if (rowCells.Widths.Count > 0)
         {
-            prefixWidths = new double[table.ColumnWidths.Count + 1];
-            for (int i = 0; i < table.ColumnWidths.Count; i++)
-                prefixWidths[i + 1] = prefixWidths[i] + table.ColumnWidths[i];
+            prefixWidths = new double[rowCells.Widths.Count + 1];
+            for (int i = 0; i < rowCells.Widths.Count; i++)
+                prefixWidths[i + 1] = prefixWidths[i] + rowCells.Widths[i];
         }
 
         // The end of the last paragraph a cell wrote.
         int written = 0;
         foreach (TableRow row in table.Rows)
         {
+            IReadOnlyList<RowCell> cells = rowCells.Next(row);
             sb.Append("\\trowd");
             if (row.IsHeader) sb.Append("\\trhdr");
             if (!row.CanSplit) sb.Append("\\trkeep");
@@ -661,8 +667,15 @@ public static class RtfWriter
             }
 
             // Cell definitions
-            foreach (TableCell cell in row.Cells)
+            foreach ((TableCell cell, bool added) in cells)
             {
+                // However many columns it stands for, one cell ends where they do.
+                if (added && !cell.IsRowSpanContinuation)
+                {
+                    sb.Append($"\\cellx{CalculateRightTwips(prefixWidths, leftTwips, cell.ColumnIndex + cell.ColumnSpan)}");
+                    continue;
+                }
+
                 if (cell.RowSpan > 1 && !cell.IsRowSpanContinuation) sb.Append("\\clvmgf");
                 else if (cell.IsRowSpanContinuation) sb.Append("\\clvmrg");
                 if (cell.ColumnSpan > 1) sb.Append("\\clmgf");
@@ -698,8 +711,21 @@ public static class RtfWriter
             }
 
             // Cell contents
-            foreach (TableCell cell in row.Cells)
+            foreach ((TableCell cell, bool added) in cells)
             {
+                // A cell the table does not have says so in a group every other
+                // reader has to skip, and RtfReader leaves it out again.
+                if (added)
+                {
+                    for (int i = 0; i < (cell.IsRowSpanContinuation ? cell.ColumnSpan : 1); i++)
+                    {
+                        sb.Append("\\pard\\plain\\intbl ");
+                        WriteMarkFormat(sb, RichTextParagraph.Empty, defaults, fonts, colors);
+                        sb.Append("{\\*\\").Append(RtfTableBuilder.AbsentCellWord).Append("}\\cell\n");
+                    }
+                    continue;
+                }
+
                 // A cell under a vertical merge holds no paragraphs, but the
                 // one its \cell closed is still in the document, between the
                 // cells around it, and is written with its formatting: written

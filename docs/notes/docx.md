@@ -290,9 +290,21 @@ Tracked changes (ECMA-376 §17.13.5) are a `TextRevision` with `w:author` and
   list. Ranges move through the one place paragraph counts change, so typing,
   splitting and deleting in a cell keep the table; an edit spanning out of a
   cell into the body does not keep the grid over what it merged.
-- Writing a vertical merge supplies continuation cells for model rows that
-  omit covered cells, as ODT readers do; later cells keep their grid columns
-  and explicit continuations are not duplicated.
+- Writing supplies a cell where a row of the model has none (`TableRowCells`),
+  because DOCX only sets cells one after another and every later one would move
+  into its column:
+  - a continuation cell under a vertical merge, for rows that omit covered
+    cells, as ODT readers do. Its paragraph is the hidden closing one that the
+    reader leaves out again. Explicit continuations are not duplicated;
+  - an empty cell for each column of a gap, as sheets have them. Word is reported
+    not to open a file with more than 63 cells in a row, so in a row that reaches
+    further a gap is one wide cell, and so it is in a table that would need more
+    than 50,000 of them. Such a table gives every column a width, 48 points where
+    it has none, because LibreOffice cannot place a wide cell without;
+  - one cell in a row without any. LibreOffice 24.2 takes a table with such a row
+    apart.
+- A table that gives more than 63 columns a width is a sheet, often with a width
+  for all 16,384, and its grid is written only up to the last column with a cell.
 - Cell vertical alignment, text direction, and table indent and alignment are
   not represented; a table starts at the left margin.
 - DrawingML and VML text-box tables keep their grid in the shape's paragraph
