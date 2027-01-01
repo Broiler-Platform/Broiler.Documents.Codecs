@@ -56,7 +56,6 @@ xlsx/miscrowheights.xlsx
 xlsx/named-ranges-hidden.xlsx
 xlsx/new_cond_format_test.xlsx
 xlsx/new_cond_format_test_export.xlsx
-xlsx/orderOfCNumFmtElements.xlsx
 xlsx/pass/CVE-2017-0199-1.xlsx
 xlsx/pass/CVE-2017-0199-2.xlsx
 xlsx/pivot-table/PivotTableCellFormatsTest_10_FormatDefinitionNotMatchingPivotTable.xlsx
@@ -108,7 +107,6 @@ xlsx/tdf122102.xlsx
 xlsx/tdf122336.xlsx
 xlsx/tdf122716_font_with_charset.xlsx
 xlsx/tdf123353.xlsx
-xlsx/tdf124525.xlsx
 xlsx/tdf130104_indent.xlsx
 xlsx/tdf130959.xlsx
 xlsx/tdf131380.xlsx

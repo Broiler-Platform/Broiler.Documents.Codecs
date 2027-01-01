@@ -1,12 +1,6 @@
 # Broiler.Documents Office Conformance - Tracked Failed Documents
 # This file tracks extras corpus sample documents with conformance failures.
 # Rechecked when running the office conformance suite with --incremental.
-draw-image-link.fods
-draw-object-link.fods
-fods/DynamicArraySpill.fods
-functions/spreadsheet/fods/vlookup.fods
 functions/text/fods/clean.fods
-functions/text/fods/mid.fods
 ods/passwordWrongSHA.ods
 ods/tdf154005.ods
-ods/vba-document-module.ods
