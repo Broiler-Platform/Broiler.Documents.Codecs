@@ -3,24 +3,24 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 
-namespace Broiler.Documents.Docx;
+namespace Broiler.Documents.Packaging;
 
 /// <summary>
 /// Reads ISO/IEC 29500 Strict packages by renaming their namespaces to the
-/// Transitional ones the rest of the reader asks for.
+/// Transitional ones the rest of a reader asks for.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Strict is the same WordprocessingML under different namespace names:
-/// <c>http://purl.oclc.org/ooxml/wordprocessingml/main</c> where Transitional
+/// Strict is the same WordprocessingML or SpreadsheetML under different namespace
+/// names: <c>http://purl.oclc.org/ooxml/wordprocessingml/main</c> where Transitional
 /// has <c>http://schemas.openxmlformats.org/wordprocessingml/2006/main</c>, and
 /// the same for relationships, DrawingML and the property parts. A reader that
-/// asked for <c>w:body</c> by its Transitional name found nothing in a Strict
-/// file and reported an empty document. Word saves Strict when a user picks
-/// "Strict Open XML Document".
+/// asked for <c>w:body</c> or <c>sheetData</c> by its Transitional name found nothing
+/// in a Strict file and reported an empty document. Word and Excel save Strict when
+/// a user picks "Strict Open XML Document" or "Strict Open XML Spreadsheet".
 /// </para>
 /// <para>
-/// Renaming at load, in one place, is what keeps the rest of the reader
+/// Renaming at load, in one place, is what keeps the rest of a reader
 /// ignorant of it. The names map by rule: <c>purl.oclc.org/ooxml/X/Y</c> is
 /// <c>schemas.openxmlformats.org/X/2006/Y</c>, with two property parts whose
 /// last segment is also spelled differently. Relationship types follow the
@@ -29,12 +29,12 @@ namespace Broiler.Documents.Docx;
 /// </para>
 /// <para>
 /// What the rename does not cover is the other half of Strict: lengths with a
-/// unit (<c>w:before="18pt"</c>) where Transitional writes twips. That is read
-/// where the lengths are, by <see cref="DocxValueReader"/>, because
-/// Transitional allows the same spelling and a file need not be Strict to use it.
+/// unit (<c>w:before="18pt"</c>) where Transitional writes twips, and dates as such
+/// (<c>t="d"</c>) where it writes a serial number. Those are read where the lengths
+/// and the cells are, because a file need not be Strict to use them.
 /// </para>
 /// </remarks>
-internal static class DocxStrict
+internal static class OpcStrict
 {
     private const string StrictPrefix = "http://purl.oclc.org/ooxml/";
 

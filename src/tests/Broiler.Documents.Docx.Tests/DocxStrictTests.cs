@@ -181,6 +181,6 @@ public sealed class DocxStrictTests
     [InlineData("http://purl.oclc.org/ooxml/", "http://purl.oclc.org/ooxml/")]
     public void Strict_Names_Map_To_Transitional_Ones_By_Rule(string strict, string transitional)
     {
-        Assert.Equal(transitional, DocxStrict.ToTransitional(strict));
+        Assert.Equal(transitional, Broiler.Documents.Packaging.OpcStrict.ToTransitional(strict));
     }
 }

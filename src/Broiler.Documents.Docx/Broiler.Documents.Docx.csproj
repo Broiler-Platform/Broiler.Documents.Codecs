@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Packaging\OpcPackage.cs" Link="Packaging\OpcPackage.cs" />
+    <Compile Include="..\Shared\Packaging\OpcStrict.cs" Link="Packaging\OpcStrict.cs" />
     <Compile Include="..\Shared\Tables\TableRowCells.cs" Link="Tables\TableRowCells.cs" />
     <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />
     <Compile Include="..\Shared\Resources\SvgRasterizer.cs" Link="Resources\SvgRasterizer.cs" />
