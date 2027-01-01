@@ -44,6 +44,30 @@ public sealed class DocWriteTests
     }
 
     [Fact]
+    public void A_Row_Without_Cells_Gets_Empty_Ones()
+    {
+        // The blank rows of a sheet come without any.
+        var document = RichTextDocument.FromParagraphs([
+            RichTextParagraph.Plain("A2"), RichTextParagraph.Plain("B2"),
+            RichTextParagraph.Plain("A4"), RichTextParagraph.Plain("B4"), RichTextParagraph.Plain("after"),
+        ]).WithTables([new DocumentTable(0, 4, [
+            new TableRow([]), new TableRow([new TableCell(0, 1, 0), new TableCell(1, 1, 1)]),
+            new TableRow([]), new TableRow([new TableCell(2, 1, 0), new TableCell(3, 1, 1)]),
+        ], [108, 132])]);
+
+        var codec = new DocDocumentCodec();
+        using var destination = new MemoryStream();
+        Assert.Equal(DocumentResultStatus.Success, codec.Write(document, destination).Status);
+        destination.Position = 0;
+        RichTextDocument read = codec.Read(destination).Document;
+
+        DocumentTable table = Assert.Single(read.Tables);
+        Assert.Equal(["|", "A2|B2", "|", "A4|B4"],
+            table.Rows.Select(row => string.Join('|', row.Cells.Select(cell => read.Paragraphs[cell.ParagraphIndex].Text))));
+        Assert.Equal("after", read.Paragraphs[^1].Text);
+    }
+
+    [Fact]
     public void Refuses_A_Reserved_Control_Without_Changing_The_Destination()
     {
         using var stream = new MemoryStream([1, 2, 3]);

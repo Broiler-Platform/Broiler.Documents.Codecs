@@ -979,6 +979,10 @@ public static partial class OdtWriter
             for (; column < lastCovered; column++)
                 tr.Add(new XElement(OdtNamespaces.Table + (coveredUntilRow[column] > rowIndex ? "covered-table-cell" : "table-cell")));
 
+            // ODF wants a cell in every row. A sheet's blank ones have none.
+            if (!tr.HasElements)
+                tr.Add(new XElement(OdtNamespaces.Table + "table-cell"));
+
             if (inHeader && row.IsHeader)
             {
                 if (headers is null)
