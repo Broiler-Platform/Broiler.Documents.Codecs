@@ -216,3 +216,20 @@ The lists lose 123 documents and gain none:
 Only the two of XLSX to ODS are due to this. The others have passed since the change
 before it, which stopped counting the zeros a grid ends with as widths, but these
 conversions were not run again then.
+
+**Strict workbooks, and times**, 2027-01-01. A workbook saved as "Strict Open XML
+Spreadsheet" was read as empty, and nothing said so. It is read now
+([how](xlsx.md#strict-workbooks)). Calc's samples have three of them, and LibreOffice
+24.2 shows all their 67 filled cells the same after a re-save as XLSX. To see more than
+three, every ordinary sample got a strict twin under the other names: all 352 read
+exactly like their originals. Cells that state a date as such, as Strict has them in
+place of serial numbers, are read too.
+
+Here as well, no list could show it, since two empty workbooks are the same. A sheet of
+which nothing is left [fails now](../guides/office-conformance.md#where-the-cells-of-a-sheet-stand).
+In ODS that still happens to three: the two samples taken for an ODT, and the second
+sheet of `ods/tdf167636.ods`, which comes after the reader's limit. It reports all three.
+
+Times were shown too early where the number behind them is a hair too low, which a third
+of all quarter-hours are: 01:00 came out as 00:59. That is 1,927 cells in nine of Calc's
+689 XLSX and XLS samples. The numbers themselves were right.
