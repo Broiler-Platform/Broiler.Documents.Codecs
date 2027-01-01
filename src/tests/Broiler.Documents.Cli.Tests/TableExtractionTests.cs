@@ -45,6 +45,22 @@ public sealed class TableExtractionTests : IDisposable
         Assert.Equal("Item|Qty|Price\nApple|10|1.50\nBanana|20|0.75", pipeOutput);
     }
 
+    [Theory]
+    [InlineData("", "[{\"Item\":\"Apple\",\"Qty\":\"10\"},{\"Item\":\"\",\"Qty\":\"\"},{\"Item\":\"Banana\",\"Qty\":\"20\"}]")]
+    [InlineData("A2:B3", "[{\"Column_1\":\"Item\",\"Column_2\":\"Qty\"}]")] // A range says where its header is.
+    public void Extract_Headers_Start_At_The_First_Row_That_Holds_Something(string range, string expected)
+    {
+        string csvFile = _cli.Path("products.csv");
+        File.WriteAllText(csvFile, ",\n,\nItem,Qty\nApple,10\n,\nBanana,20\n");
+
+        string[] arguments = ["extract", csvFile, "--to", "json", "--headers", .. range.Length > 0 ? new[] { "--range", range } : []];
+        CliRun run = CliHarness.RunExpecting(ExitCode.Ok, arguments);
+
+        Assert.Equal(expected, JsonNode.Parse(run.Output)!.ToJsonString());
+        // Without headers the blank rows are part of the table.
+        Assert.StartsWith(",", CliHarness.RunExpecting(ExitCode.Ok, "extract", csvFile, "--to", "csv").Output);
+    }
+
     [Fact]
     public void Extract_ToTsv()
     {

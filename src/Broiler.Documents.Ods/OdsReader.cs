@@ -273,6 +273,7 @@ internal static class OdsReader
         var sheets = new List<SpreadsheetWorksheet>();
         var tableStyles = new List<XElement?>();
         var headerRowSets = new List<HashSet<int>>();
+        var skippedRowSets = new List<List<SkippedRows>>();
         var gridBudget = new GridReadBudget(options.Limits.MaxParagraphCount);
         foreach (XElement tableElem in spreadsheet.Elements(OdsNamespaces.Table + "table"))
         {
@@ -290,10 +291,12 @@ internal static class OdsReader
                 ref unsupportedFormat,
                 ref groupDepthExceeded,
                 out HashSet<int> headerRows,
+                out List<SkippedRows> skippedRows,
                 validationsByName,
                 cancellationToken);
             sheets.Add(sheet);
             headerRowSets.Add(headerRows);
+            skippedRowSets.Add(skippedRows);
             tableStyles.Add(styles.GetValueOrDefault(("table", (string?)tableElem.Attribute(OdsNamespaces.Table + "style-name") ?? string.Empty)));
         }
 
@@ -417,11 +420,15 @@ internal static class OdsReader
         {
             sheets.Add(new SpreadsheetWorksheet("Sheet1", []));
             headerRowSets.Add([]);
+            skippedRowSets.Add([]);
         }
 
         var workbook = new SpreadsheetWorkbook(sheets);
+        var blankRows = new SpreadsheetBlankRows(options.Limits.MaxParagraphCount);
+        var documentWorkbook = new SpreadsheetWorkbook(
+            [.. sheets.Select((sheet, index) => blankRows.Fill(sheet, BlankRowsOf(skippedRowSets[index])))]);
         var printSetup = new OdsPrintSetup(shared, contentRoot, options.Limits.MaxGroupDepth);
-        RichTextDocument document = Printed(workbook.ToRichTextDocument(), workbook, tableStyles, headerRowSets,
+        RichTextDocument document = Printed(documentWorkbook.ToRichTextDocument(), documentWorkbook, tableStyles, headerRowSets,
             printSetup, cellStyles, title);
         groupDepthExceeded |= printSetup.DepthLimitExceeded;
 
@@ -431,6 +438,8 @@ internal static class OdsReader
         if (gridBudget.Truncated)
             diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.GridExpansionLimit,
                 "ODS row or cell expansion reached MaxParagraphCount across the workbook. Remaining rows or cells were omitted."));
+        if (blankRows.LeftOut)
+            diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.BlankRowLimit, SpreadsheetBlankRows.LeftOutMessage));
         if (groupDepthExceeded)
             diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.GroupDepthLimit,
                 "Nested ODS group or header/footer elements exceeded MaxGroupDepth. Deeper elements were omitted."));
@@ -614,6 +623,31 @@ internal static class OdsReader
         }
     }
 
+    /// <summary>Rows of a repeat that got no row of their own, and what its element says of them.</summary>
+    private readonly record struct SkippedRows(
+        int Start,
+        int EndExclusive,
+        double? Height,
+        bool Hidden,
+        int OutlineLevel,
+        bool Collapsed);
+
+    /// <summary>
+    /// Makes the rows a sheet was read without. A hidden one states no height, since
+    /// it would be drawn that high.
+    /// </summary>
+    private static Func<int, SpreadsheetRow> BlankRowsOf(List<SkippedRows> skipped)
+    {
+        int current = 0;
+        return index =>
+        {
+            while (current < skipped.Count && skipped[current].EndExclusive <= index)
+                current++;
+            SkippedRows run = current < skipped.Count && skipped[current].Start <= index ? skipped[current] : default;
+            return new SpreadsheetRow(index, [], run.Hidden ? null : run.Height, run.Hidden, run.OutlineLevel, run.Collapsed);
+        };
+    }
+
     private readonly record struct ColumnRun(
         int StartColumn,
         int EndColumnExclusive,
@@ -649,6 +683,7 @@ internal static class OdsReader
         ref bool unsupportedFormat,
         ref bool groupDepthExceeded,
         out HashSet<int> headerRowIndices,
+        out List<SkippedRows> skippedRows,
         Dictionary<string, OdsValidationDef>? validationsByName = null,
         CancellationToken cancellationToken = default)
     {
@@ -733,6 +768,8 @@ internal static class OdsReader
         }
 
         var rows = new List<SpreadsheetRow>();
+        var skipped = new List<SkippedRows>();
+        skippedRows = skipped;
         int currentRowIndex = 0;
 
         void ReadRows(XElement container, int outlineDepth, int groupDepth, bool parentCollapsed, bool inHeader)
@@ -834,12 +871,20 @@ internal static class OdsReader
             if (rowRepeated > logicalRowRepeat && hasNonEmptyCell)
                 gridBudget.MarkTruncated();
 
+            void Skip(int count)
+            {
+                if (count > 0)
+                    skipped.Add(new SkippedRows(currentRowIndex, currentRowIndex + count, height, hidden, outlineDepth, parentCollapsed));
+                currentRowIndex += count;
+            }
+
             // Sparse empty row run (>10 rows with no content/outline/visibility):
             // advance logical row coordinate without materializing empty rows or consuming budget.
+            // SpreadsheetBlankRows gives the document those something follows.
             if (!hasNonEmptyCell && !hasStyledBlankCell && !rowDefaultMarksUsed && !anyColumnDefaultMarksUsed &&
                 !hidden && outlineDepth == 0 && !inHeader && logicalRowRepeat > 10)
             {
-                currentRowIndex += logicalRowRepeat;
+                Skip(logicalRowRepeat);
                 return;
             }
 
@@ -1106,7 +1151,8 @@ internal static class OdsReader
                     currentColIndex += logicalColRepeat - admittedCells;
                 }
 
-                int minCells = hasNonEmptyCell ? 0 : 1;
+                // A bare cell says nothing: OdsWriter gives one to a row without cells.
+                int minCells = hasNonEmptyCell || cellElements is [{ HasAttributes: false, HasElements: false }] ? 0 : 1;
                 while (cells.Count > minCells && !MarksUsedRange(cells[^1]))
                     cells.RemoveAt(cells.Count - 1);
 
@@ -1118,7 +1164,7 @@ internal static class OdsReader
                 }
             }
 
-            currentRowIndex += skippedRowTail;
+            Skip(skippedRowTail);
         }
 
         ReadRows(tableElem, 0, 0, false, inHeader: false);

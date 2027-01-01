@@ -78,6 +78,26 @@ public sealed class RtfTableGapTests
     }
 
     [Fact]
+    public void A_First_Row_Without_Cells_Opens_The_Table()
+    {
+        // No paragraph does, so its cells used to run into the next row.
+        RichTextDocument document = Table(3, [], [], [(1, 1)], [(0, 1), (2, 1)]);
+        RichTextDocument read = Read(Write(document));
+
+        AssertSame(document, read);
+        Assert.Equal([0, 0, 1, 2], read.Tables[0].Rows.Select(row => row.Cells.Count));
+    }
+
+    [Fact]
+    public void Rows_Without_Any_Cell_Are_No_Table()
+    {
+        RichTextDocument read = Read(@"{\rtf1 before\par\trowd\cellx1000\pard\intbl{\*\brnocell}\cell\row\pard after\par}");
+
+        Assert.Empty(read.Tables);
+        Assert.Equal("before\nafter", read.PlainText.TrimEnd('\n'));
+    }
+
+    [Fact]
     public void A_Cell_Under_A_Merge_Keeps_The_Others_In_Their_Columns()
     {
         RichTextDocument document = Table(3, [(0, 3), (1, 1), (2, 2)], [(1, 1)], [(1, 1), (2, 1)]);

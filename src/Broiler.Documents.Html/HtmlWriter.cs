@@ -224,6 +224,7 @@ public static class HtmlWriter
         element.SetAttribute("style", string.Join("; ", tableStyle));
 
         var occupied = new Dictionary<int, int>();
+        int columns = table.Rows.SelectMany(row => row.Cells).Select(cell => cell.ColumnIndex + cell.ColumnSpan).DefaultIfEmpty().Max();
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             TableRow row = table.Rows[rowIndex];
@@ -265,6 +266,10 @@ public static class HtmlWriter
                 AppendFlow(document, td, rich, cell.ParagraphIndex, cell.ParagraphCount,
                     cell.Tables, notes, numbering, resources, diagnostics);
             }
+
+            // A reader may pass over a row without cells, as a blank one of a sheet is, and what follows moves up.
+            if (row.Cells.Count == 0 && Enumerable.Range(0, columns).Any(free => occupied.GetValueOrDefault(free) <= rowIndex))
+                tr.AppendChild(document.CreateElement("td"));
         }
     }
 

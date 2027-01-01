@@ -154,7 +154,7 @@ paragraph out.
   (`html.image.datauri`), keeping an exported page a single file; the reader
   decodes it back into an `InlineImage` when the caller's resource policy
   permits, so the image round-trips.
-- Tables are written as grids with nested tables, spans, header rows, shading, padding and side borders. Overlapping or out-of-range tables report `html.table.range`.
+- Tables are written as grids with nested tables, spans, header rows, shading, padding and side borders. Overlapping or out-of-range tables report `html.table.range`. A row without cells, as a blank one of a sheet is, gets an empty one: this reader and LibreOffice Writer pass over an empty `<tr>`.
 - Embedded objects, scripts, stylesheets, forms, and metadata are not
   serialized from the model.
 - Hidden body-section visibility is not written; the retained content is

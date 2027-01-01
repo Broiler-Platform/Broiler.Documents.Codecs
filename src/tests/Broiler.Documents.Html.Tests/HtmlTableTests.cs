@@ -71,6 +71,25 @@ public sealed class HtmlTableTests
         Assert.Single(table.Rows[1].Cells[0].Tables);
     }
 
+    [Fact]
+    public void A_Row_Without_Cells_Is_Written_With_One_Unless_A_Merge_Fills_It()
+    {
+        // The blank rows of a sheet come without any, and a reader may pass over an empty row.
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+            [.. "ABCDE".Select(letter => RichTextParagraph.Plain(letter.ToString()))]).WithTables([new DocumentTable(0, 4, [
+                new TableRow([new TableCell(0, 1, 0, rowSpan: 2), new TableCell(1, 1, 1)]),
+                new TableRow([]),
+                new TableRow([]),
+                new TableRow([new TableCell(2, 1, 0, columnSpan: 2, rowSpan: 2)]),
+                new TableRow([]),
+                new TableRow([new TableCell(3, 1, 0)]),
+            ])]);
+
+        string html = Encoding.UTF8.GetString(HtmlWriter.WriteToArray(document));
+
+        Assert.Equal([2, 1, 1, 1, 0, 1], html.Split("<tr>")[1..].Select(row => row.Split("<td").Length - 1));
+    }
+
     [Theory]
     [InlineData("", 1.4)]
     [InlineData(" cellpadding='1'", 1.4)]

@@ -522,6 +522,10 @@ internal static class OdsWriter
                 while (coverage.Contains(column++))
                     AppendEmptySlot(rowElem, covered: true);
 
+                // ODF wants a cell in every row, a blank one too.
+                if (!rowElem.HasElements)
+                    AppendEmptySlot(rowElem, covered: false);
+
                 rowStack.Peek().Add(rowElem);
             }
 

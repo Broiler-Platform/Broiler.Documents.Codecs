@@ -31,4 +31,7 @@ public static class OdsDiagnosticCodes
 
     /// <summary>Nested row/column groups or header/footer elements exceeded MaxGroupDepth.</summary>
     public const string GroupDepthLimit = "ods.limit.group-depth";
+
+    /// <summary>A gap of blank rows was too large to keep, and the rows below it moved up.</summary>
+    public const string BlankRowLimit = "ods.limit.blank-rows";
 }

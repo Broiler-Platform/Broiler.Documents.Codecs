@@ -337,16 +337,13 @@ public static class TableExtractor
             (minRow, maxRow, minCol, maxCol) = ParseRange(options.Range, totalRows, totalCols);
         }
 
-        int extractedRowCount = maxRow - minRow + 1;
         int extractedColCount = maxCol - minCol + 1;
-
-        string bounds = $"{new CellAddress(minRow, minCol).Format()}:{new CellAddress(maxRow, maxCol).Format()}";
 
         TableEvaluationResult? eval = options.Evaluate
             ? TableFormulaEngine.Evaluate(table, document)
             : null;
 
-        var rows = new List<IReadOnlyList<string>>(extractedRowCount);
+        var rows = new List<IReadOnlyList<string>>(maxRow - minRow + 1);
 
         for (int r = minRow; r <= maxRow; r++)
         {
@@ -358,6 +355,20 @@ public static class TableExtractor
             }
             rows.Add(rowValues);
         }
+
+        // A sheet may start further down. Its headers do too, unless a range says where they are.
+        if (options.Headers && string.IsNullOrWhiteSpace(options.Range))
+        {
+            int blank = rows.FindIndex(row => row.Any(value => value.Length > 0 && value != options.EmptyValue));
+            if (blank > 0)
+            {
+                rows.RemoveRange(0, blank);
+                minRow += blank;
+            }
+        }
+
+        int extractedRowCount = rows.Count;
+        string bounds = $"{new CellAddress(minRow, minCol).Format()}:{new CellAddress(maxRow, maxCol).Format()}";
 
         // Headers and Records
         var headers = new List<string>(extractedColCount);

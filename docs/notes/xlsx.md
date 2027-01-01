@@ -67,6 +67,26 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 `XlsxReadResult` carries both the `RichTextDocument` and the typed
 `SpreadsheetWorkbook`.
 
+### Blank rows
+
+Excel writes no `<row>` for a blank one. The `SpreadsheetWorkbook` has none either,
+since each of its rows knows its number. A `DocumentTable` has only the order of its
+rows, so there `SpreadsheetBlankRows` adds the blank ones, without cells, up to the
+last row that holds something. Left out, they let everything below move up, in the
+document and in every file written from it, while formulas kept pointing at the old
+cells.
+
+Such a row states no height, since the file gives it none, and every writer would
+keep one as a height somebody chose. `broilerdoc` draws it
+[as high as a line](../roadmap.md#spreadsheet-formats). With `sheetFormatPr`'s
+`zeroHeight` it is hidden.
+
+Some files hold something in the last of 1,048,576 rows. A workbook gets at most
+65,536 blank rows, or `DocumentLimits.MaxParagraphCount` if that is lower, and no more
+than 16,777,216 cells of them over the columns in use, since a CSV writes a separator
+for each. A gap that takes more is left closed, and the read is partial, with
+`xlsx.limit.blank-rows`.
+
 ## Writing
 
 The writer produces an OPC XLSX package:
@@ -98,3 +118,4 @@ The writer produces an OPC XLSX package:
 | `xlsx.rels` | A relationships XML part is malformed or invalid. |
 | `xlsx.formula.shared` | A shared formula follower cell referenced a missing master definition; its cached value was retained. |
 | `xlsx.text.control` | A control character that XML cannot represent was dropped. |
+| `xlsx.limit.blank-rows` | More blank rows stand above something in the workbook than are kept. Some were left out, so what comes after them stands higher in the document than in the file. |

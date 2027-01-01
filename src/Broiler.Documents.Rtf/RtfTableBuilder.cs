@@ -86,7 +86,7 @@ internal sealed class RtfTableBuilder
         _onApproximatedBorderStyle = onApproximatedBorderStyle;
     }
 
-    /// <summary>True from the table's first paragraph until <see cref="Finish"/>.</summary>
+    /// <summary>True from the table's first paragraph or cell until <see cref="Finish"/>.</summary>
     public bool IsOpen => _tableStart >= 0;
 
     /// <summary>
@@ -292,6 +292,9 @@ internal sealed class RtfTableBuilder
     {
         int start = _cellStart < 0 ? paragraphEnd : _cellStart;
         int count = Math.Max(0, paragraphEnd - start);
+        // The first row of a sheet can be blank, with no paragraph to open the table.
+        if (_tableStart < 0)
+            _tableStart = start;
         _cells.Add(new CellDraft(start, count, _absent && count == 0));
         _absent = false;
         _cellStart = -1;

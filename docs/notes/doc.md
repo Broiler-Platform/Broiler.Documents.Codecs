@@ -10,9 +10,10 @@ desktop Writer preview settings.
 
 The export preview writes Word 97 binary DOC (FIB `0x00C1`) with Unicode body
 text, direct character and paragraph formatting, a single horizontal page
-geometry, page breaks, simple rectangular tables of up to 16 columns, supported
-single-level lists and cached hyperlinks to approved targets. Output uses the
-shared compound-file writer and a deterministic piece table.
+geometry, page breaks, simple rectangular tables of up to 16 columns (a blank row
+of a sheet gets empty cells), supported single-level lists and cached hyperlinks to
+approved targets. Output uses the shared compound-file writer and a deterministic
+piece table.
 
 Nested or merged tables, multiple sections, headers and footers, notes,
 drawings, embedded objects, active fields and tracked revisions cause

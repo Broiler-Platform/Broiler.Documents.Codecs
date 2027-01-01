@@ -210,9 +210,10 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
 
     private void WriteTable(DocumentTable table, RichTextDocument document)
     {
-        Check(table.Rows.Count != 0 && table.Rows[0].Cells.Count is >= 1 and <= 16 && table.ParagraphCount > 0,
+        // A blank row of a sheet has no cells. It gets empty ones.
+        int columns = table.Rows.FirstOrDefault(row => row.Cells.Count > 0)?.Cells.Count ?? 0;
+        Check(columns is >= 1 and <= 16 && table.ParagraphCount > 0,
             "table", "The DOC preview needs a nonempty table of at most 16 columns.");
-        int columns = table.Rows[0].Cells.Count;
         double[] widths = table.ColumnWidths.Count == 0 ? Enumerable.Repeat(72d, columns).ToArray() : table.ColumnWidths.ToArray();
         Check(widths.Length == columns, "table", "The DOC table columns must form a rectangular grid.");
         var edges = new int[columns + 1];
@@ -227,11 +228,18 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
         foreach (TableRow row in table.Rows)
         {
             request.CancellationToken.ThrowIfCancellationRequested();
-            Check(row.Cells.Count == columns, "table", "The DOC preview requires a rectangular table.");
+            bool blank = row.Cells.Count == 0;
+            Check(blank || row.Cells.Count == columns, "table", "The DOC preview requires a rectangular table.");
             if (row.IsHeader || row.MinHeight != 0 || !row.CanSplit || row.ExactHeight || row.IsHidden || row.KeepWithNext)
                 Warn("table-style", "Advanced table row properties were omitted.");
             for (int col = 0; col < columns; col++)
             {
+                if (blank)
+                {
+                    Paragraph(RichTextParagraph.Empty, '\a', inTable: true);
+                    continue;
+                }
+
                 TableCell cell = row.Cells[col];
                 Check(cell.ColumnIndex == col && cell.RowSpan == 1 && cell.ColumnSpan == 1 && !cell.IsRowSpanContinuation
                     && cell.ParagraphIndex == index && cell.ParagraphCount > 0 && cell.ParagraphIndex + cell.ParagraphCount <= table.ParagraphEnd,
@@ -262,7 +270,7 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
                 }
                 if (table.CellPadding != DocumentTable.DefaultCellPadding)
                     WriteMargins(b, 0xd634, 0, 1, new TableCellPadding(table.CellPadding, 0, table.CellPadding, 0));
-                for (int col = 0; col < columns; col++)
+                for (int col = 0; col < row.Cells.Count; col++)
                     if (row.Cells[col].Padding is TableCellPadding padding)
                         WriteMargins(b, 0xd632, col, col + 1, padding);
             })));
