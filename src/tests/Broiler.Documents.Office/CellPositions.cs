@@ -17,7 +17,8 @@ namespace Broiler.Documents.Office;
 /// A re-save is judged by reading both files with the same reader, so what that
 /// reader puts in the wrong place stands there on both sides, and they agree. An
 /// XLSX leaves out its blank rows, and for as long as the reader closed them up, the
-/// value of A5 came out in A3 and every comparison passed.
+/// value of A5 came out in A3 and every comparison passed. So did a workbook it
+/// found nothing in: two empty sheets are the same.
 /// </remarks>
 internal static class CellPositions
 {
@@ -28,7 +29,8 @@ internal static class CellPositions
     private sealed record Sheet(string Name, List<Block> Blocks);
 
     /// <summary>Cells next to and below each other that hold the same, counted from 0.</summary>
-    private readonly record struct Block(int Top, int Bottom, int Left, int Right)
+    /// <param name="Shows">Whether that is anything to see. A space is not.</param>
+    private readonly record struct Block(int Top, int Bottom, int Left, int Right, bool Shows)
     {
         public bool Holds(int row, int column) => row >= Top && row <= Bottom && column >= Left && column <= Right;
     }
@@ -40,26 +42,17 @@ internal static class CellPositions
     /// <summary>
     /// The first cell that holds something in <paramref name="saved"/> and nothing in
     /// <paramref name="original"/>, such as <c>A3 of "Data"</c>, or null. A value the new
-    /// file does not have at all is left to the other comparisons. So is a file this
-    /// cannot read: some samples are damaged on purpose.
+    /// file does not have at all is left to <see cref="FirstEmptied"/> and the other
+    /// comparisons. So is a file this cannot read: some samples are damaged on purpose.
     /// </summary>
     public static string? FirstMoved(string original, string saved)
     {
-        List<Sheet> before, after;
-        try
-        {
-            before = Read(original);
-            after = Read(saved);
-        }
-        catch (Exception ex) when (ex is XmlException or InvalidDataException or InvalidOperationException or FormatException)
-        {
+        if (!TryRead(original, saved, out List<Sheet> before, out List<Sheet> after))
             return null;
-        }
 
         for (int i = 0; i < after.Count; i++)
         {
-            Sheet? source = before.Count == after.Count ? before[i] : before.Find(sheet => sheet.Name == after[i].Name);
-            if (source is null)
+            if (Counterpart(after, i, before) is not { } source)
                 continue;
 
             ILookup<int, Block> rows = source.Blocks.Where(block => block.Top == block.Bottom).ToLookup(block => block.Top);
@@ -73,6 +66,43 @@ internal static class CellPositions
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The first sheet of <paramref name="original"/> that shows something and has
+    /// nothing left in <paramref name="saved"/>, in quotation marks, or null.
+    /// </summary>
+    public static string? FirstEmptied(string original, string saved)
+    {
+        if (!TryRead(original, saved, out List<Sheet> before, out List<Sheet> after))
+            return null;
+
+        for (int i = 0; i < before.Count; i++)
+        {
+            if (before[i].Blocks.Exists(block => block.Shows) && Counterpart(before, i, after) is not { Blocks.Count: > 0 })
+                return "\"" + before[i].Name + "\"";
+        }
+
+        return null;
+    }
+
+    /// <summary>The same sheet of the other file: by its place, or by its name where one has more of them.</summary>
+    private static Sheet? Counterpart(List<Sheet> sheets, int index, List<Sheet> others) =>
+        sheets.Count == others.Count ? others[index] : others.Find(sheet => sheet.Name == sheets[index].Name);
+
+    private static bool TryRead(string original, string saved, out List<Sheet> before, out List<Sheet> after)
+    {
+        before = after = [];
+        try
+        {
+            before = Read(original);
+            after = Read(saved);
+            return true;
+        }
+        catch (Exception ex) when (ex is XmlException or InvalidDataException or InvalidOperationException or FormatException)
+        {
+            return false;
+        }
     }
 
     private static string Address(int row, int column)
@@ -112,8 +142,8 @@ internal static class CellPositions
                 foreach (XElement cell in element.Elements().Where(cell => cell.Name == Table + "table-cell" || cell.Name == Table + "covered-table-cell"))
                 {
                     int columns = Repeat(cell, "number-columns-repeated");
-                    if (cell.Name == Table + "table-cell" && HoldsSomething(cell))
-                        blocks.Add(new Block(row, row + rows - 1, column, column + columns - 1));
+                    if (cell.Name == Table + "table-cell" && Shows(cell) is { } shows)
+                        blocks.Add(new Block(row, row + rows - 1, column, column + columns - 1, shows));
                     column += columns;
                 }
 
@@ -133,13 +163,19 @@ internal static class CellPositions
         static int Repeat(XElement element, string name) =>
             int.TryParse((string?)element.Attribute(Table + name), NumberStyles.None, CultureInfo.InvariantCulture, out int count) ? Math.Max(1, count) : 1;
 
-        static bool HoldsSomething(XElement cell) =>
-            cell.Attribute(Table + "formula") is not null ||
-            // A number or a truth value says so even where its value is missing.
-            (string?)cell.Attribute(Office + "value-type") is not (null or "string") ||
-            cell.Attributes().Any(attribute => attribute.Value.Length > 0 && attribute.Name.Namespace == Office && attribute.Name.LocalName is
-                "value" or "boolean-value" or "date-value" or "time-value" or "string-value") ||
-            cell.Elements(Text + "p").Any(paragraph => paragraph.HasElements || paragraph.Value.Length > 0);
+        // Null for a cell that holds nothing.
+        static bool? Shows(XElement cell)
+        {
+            string[] texts = [.. cell.Attributes().Where(attribute => attribute.Name.Namespace == Office && attribute.Name.LocalName is
+                    "value" or "boolean-value" or "date-value" or "time-value" or "string-value").Select(attribute => attribute.Value),
+                .. cell.Elements(Text + "p").Select(paragraph => paragraph.Value)];
+            if (texts.Any(text => !string.IsNullOrWhiteSpace(text)) ||
+                cell.Attribute(Table + "formula") is not null ||
+                // A number or a truth value says so even where its value is missing.
+                (string?)cell.Attribute(Office + "value-type") is not (null or "string"))
+                return true;
+            return texts.Any(text => text.Length > 0) || cell.Elements(Text + "p").Any(paragraph => paragraph.HasElements) ? false : null;
+        }
     }
 
     private static List<Sheet> ReadXlsx(ZipArchive package)
@@ -166,8 +202,8 @@ internal static class CellPositions
                 foreach (XElement cell in Named(rowElement, "c"))
                 {
                     column = Column((string?)cell.Attribute("r")) ?? column + 1;
-                    if (HoldsSomething(cell, strings))
-                        blocks.Add(new Block(row, row, column, column));
+                    if (Shows(cell, strings) is { } shows)
+                        blocks.Add(new Block(row, row, column, column, shows));
                 }
             }
 
@@ -176,14 +212,19 @@ internal static class CellPositions
 
         return sheets;
 
-        static bool HoldsSomething(XElement cell, string[] strings)
+        // Null for a cell that holds nothing.
+        static bool? Shows(XElement cell, string[] strings)
         {
-            if (Named(cell, "f").Any() || Named(cell, "is").Any(text => TextOf(text).Length > 0))
+            if (Named(cell, "f").Any())
                 return true;
-            string value = Named(cell, "v").FirstOrDefault()?.Value ?? string.Empty;
-            return (string?)cell.Attribute("t") != "s" ? value.Length > 0
-                : int.TryParse(value, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out int index) &&
-                    index < strings.Length && strings[index].Length > 0;
+            string value = string.Concat(Named(cell, "is").Select(TextOf)) + Named(cell, "v").FirstOrDefault()?.Value;
+            if ((string?)cell.Attribute("t") == "s")
+            {
+                value = int.TryParse(value, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out int index) &&
+                    index < strings.Length ? strings[index] : string.Empty;
+            }
+
+            return value.Length == 0 ? null : !string.IsNullOrWhiteSpace(value);
         }
 
         static int? Column(string? reference)
