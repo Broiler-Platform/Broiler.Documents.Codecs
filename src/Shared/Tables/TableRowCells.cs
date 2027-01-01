@@ -49,6 +49,7 @@ internal sealed class TableRowCells
     private readonly int _lastColumn;
     private readonly bool _wideGaps;
     private readonly List<(TableCell Cell, int EndRow)> _merges = [];
+    private readonly Dictionary<TableCell, int> _unownedEnds = new(ReferenceEqualityComparer.Instance);
     private int _row;
 
     /// <param name="table">The table.</param>
@@ -82,6 +83,8 @@ internal sealed class TableRowCells
         Widths = table.ColumnWidths.Count > Columns ? [.. table.ColumnWidths.Take(Columns)] : table.ColumnWidths;
         if ((_wideGaps || pastTheMost) && Widths.Count < _lastColumn)
             Widths = [.. Widths, .. Enumerable.Repeat(DefaultWidth, _lastColumn - Widths.Count)];
+
+        FindUnownedParagraphs();
     }
 
     /// <summary>
@@ -98,6 +101,47 @@ internal sealed class TableRowCells
     /// table with such gaps gives one to every column.
     /// </summary>
     public IReadOnlyList<double> Widths { get; }
+
+    /// <summary>
+    /// The end of the paragraphs to write into a cell, which start at its
+    /// <see cref="TableCell.ParagraphIndex"/>.
+    /// </summary>
+    /// <remarks>
+    /// A cell that a merge above covers can count no paragraphs and still have some:
+    /// an RTF's are left in the document between those of the cells around it, and no
+    /// cell owns them. But such a cell can as well have none, and name the paragraph
+    /// the next cell starts with, or the first one after the table. So it is given
+    /// the paragraphs from its index on that no cell of the table owns, up to where
+    /// another covered cell starts.
+    /// </remarks>
+    public int ParagraphEndOf(TableCell cell) => _unownedEnds.TryGetValue(cell, out int end) ? end : cell.ParagraphEnd;
+
+    private void FindUnownedParagraphs()
+    {
+        int first = _table.ParagraphIndex;
+        int last = _table.ParagraphEnd;
+        TableCell[] covered = [.. _table.Rows.SelectMany(row => row.Cells).Where(cell =>
+            cell.IsRowSpanContinuation && cell.ParagraphCount == 0 && cell.ParagraphIndex >= first && cell.ParagraphIndex < last)];
+        if (covered.Length == 0)
+            return;
+
+        var taken = new bool[last - first];
+        foreach (TableCell cell in _table.Rows.SelectMany(row => row.Cells))
+        {
+            for (int p = Math.Max(first, cell.ParagraphIndex); p < Math.Min(last, cell.ParagraphEnd); p++)
+                taken[p - first] = true;
+        }
+
+        var starts = covered.Select(cell => cell.ParagraphIndex).ToHashSet();
+        foreach (TableCell cell in covered)
+        {
+            int end = cell.ParagraphIndex;
+            while (end < last && !taken[end - first] && (end == cell.ParagraphIndex || !starts.Contains(end)))
+                taken[end++ - first] = true;
+            if (end > cell.ParagraphIndex)
+                _unownedEnds[cell] = end;
+        }
+    }
 
     /// <summary>The cells to write for the table's next row, from left to right. Rows are asked for in order.</summary>
     public IReadOnlyList<RowCell> Next(TableRow row)

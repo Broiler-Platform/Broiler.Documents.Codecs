@@ -818,7 +818,7 @@ public static partial class DocxWriter
             foreach ((TableCell cell, bool added) in cells)
             {
                 context.EndLegacyList();
-                tr.Add(BuildTableCell(document, table, cell, added, context));
+                tr.Add(BuildTableCell(document, table, cell, rowCells.ParagraphEndOf(cell), added, context));
             }
             context.EndLegacyList();
 
@@ -946,6 +946,7 @@ public static partial class DocxWriter
         RichTextDocument document,
         DocumentTable table,
         TableCell cell,
+        int paragraphEnd,
         bool added,
         DocxWriteContext context)
     {
@@ -954,7 +955,7 @@ public static partial class DocxWriter
             BuildCellProperties(table, cell));
 
         bool empty = true;
-        foreach (XElement block in BuildBlocks(document, cell.Tables, cell.ParagraphIndex, cell.ParagraphEnd, context))
+        foreach (XElement block in BuildBlocks(document, cell.Tables, cell.ParagraphIndex, paragraphEnd, context))
         {
             element.Add(block);
             empty = false;

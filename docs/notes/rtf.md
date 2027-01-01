@@ -387,7 +387,9 @@ no widths and is divided evenly, as a table stating no grid is.
   The row's own borders (`\trbrdr*`) apply where cell borders are unstated.
 - `\clcbpat` is the cell's background.
 - Merged cells (`\clmgf`, `\clmrg`, `\clvmgf`, `\clvmrg`) resolve into spanned
-  opening cells and continuation cells.
+  opening cells and continuation cells. A continuation cell counts no paragraphs.
+  What the file has in it, text included, stays in the document from the cell's
+  index on and in no cell, so it is not drawn, as LibreOffice does not draw it.
 - `{\*\brnocell}` in a cell says that only the file has it, as the writer does
   (see below): the cell and its paragraph are left out, unless it holds text.
 - `\trleft`'s offset of the table from the margin is kept.
@@ -568,7 +570,10 @@ mode, so `AsciiOnly=false` is reported once as
   an RTF row is nothing but its cells. Where the model has none - an empty cell of
   a sheet, one a merge above covers, a row that starts late or ends early - the
   file gets an empty one marked `{\*\brnocell}`. Other programs have to skip a
-  `\*` group they do not know; this reader leaves the cell out again. LibreOffice
+  `\*` group they do not know; this reader leaves the cell out again. A
+  continuation cell of the model is written with the paragraphs from its index on
+  that no cell of the table owns; its index can also be that of the next cell or
+  of the end of the table, and then it is marked too and read without one. LibreOffice
   needs the cells at both ends: it passes over a row's own `\trleft`, and
   stretches a row that ends before a later one does. A gap is one wide cell under
   the same conditions as in a [DOCX](docx.md#tables).

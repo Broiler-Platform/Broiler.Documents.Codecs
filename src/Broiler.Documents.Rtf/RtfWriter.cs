@@ -606,8 +606,6 @@ public static class RtfWriter
                 prefixWidths[i + 1] = prefixWidths[i] + rowCells.Widths[i];
         }
 
-        // The end of the last paragraph a cell wrote.
-        int written = 0;
         foreach (TableRow row in table.Rows)
         {
             IReadOnlyList<RowCell> cells = rowCells.Next(row);
@@ -713,9 +711,16 @@ public static class RtfWriter
             // Cell contents
             foreach ((TableCell cell, bool added) in cells)
             {
+                // A cell under a vertical merge can have paragraphs that are in
+                // the document and in no cell, and is written with them.
+                int cellStart = cell.ParagraphIndex;
+                int cellEnd = rowCells.ParagraphEndOf(cell);
+
                 // A cell the table does not have says so in a group every other
-                // reader has to skip, and RtfReader leaves it out again.
-                if (added)
+                // reader has to skip, and RtfReader leaves it out again. So does
+                // a cell under a merge that has no paragraph: the one its \cell
+                // closes is the file's alone.
+                if (added || (cell.IsRowSpanContinuation && cellEnd <= cellStart))
                 {
                     for (int i = 0; i < (cell.IsRowSpanContinuation ? cell.ColumnSpan : 1); i++)
                     {
@@ -725,18 +730,6 @@ public static class RtfWriter
                     }
                     continue;
                 }
-
-                // A cell under a vertical merge holds no paragraphs, but the
-                // one its \cell closed is still in the document, between the
-                // cells around it, and is written with its formatting: written
-                // bare it came back without it.
-                int cellStart = cell.ParagraphIndex;
-                int cellEnd = cell.ParagraphEnd;
-                if (cell.ParagraphCount == 0 && cell.IsRowSpanContinuation &&
-                    cellStart >= written && cellStart < table.ParagraphEnd)
-                    cellEnd = cellStart + 1;
-                if (cellEnd > cellStart)
-                    written = cellEnd;
 
                 if (cellEnd <= cellStart)
                 {

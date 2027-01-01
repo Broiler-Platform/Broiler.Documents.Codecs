@@ -295,7 +295,9 @@ Tracked changes (ECMA-376 §17.13.5) are a `TextRevision` with `w:author` and
   into its column:
   - a continuation cell under a vertical merge, for rows that omit covered
     cells, as ODT readers do. Its paragraph is the hidden closing one that the
-    reader leaves out again. Explicit continuations are not duplicated;
+    reader leaves out again. Explicit continuations are not duplicated, and are
+    written with the paragraphs from their index on that no cell owns, which is
+    where an [RTF](rtf.md#tables) leaves their text;
   - an empty cell for each column of a gap, as sheets have them. Word is reported
     not to open a file with more than 63 cells in a row, so in a row that reaches
     further a gap is one wide cell, and so it is in a table that would need more

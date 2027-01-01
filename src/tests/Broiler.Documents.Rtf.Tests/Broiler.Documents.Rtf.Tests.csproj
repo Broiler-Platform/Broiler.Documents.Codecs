@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Broiler.Documents.Rtf\Broiler.Documents.Rtf.csproj" />
+    <ProjectReference Include="..\..\Broiler.Documents.Docx\Broiler.Documents.Docx.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
