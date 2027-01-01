@@ -183,13 +183,18 @@ internal static class ExtrasConformance
     /// (<paramref name="extrasDirectory"/>) or by downloading from
     /// <paramref name="extrasUrl"/>.
     /// </summary>
+    /// <param name="onlyFormat">
+    /// Takes samples of one format family, before <paramref name="maxFiles"/> caps
+    /// them. Not applied to <paramref name="sampleIds"/>, which name their samples.
+    /// </param>
     public static async Task<IReadOnlyList<ExtrasSample>> AcquireSamplesAsync(
         string workspace,
         string? extrasUrl,
         string? extrasDirectory,
         string? only,
         int? maxFiles,
-        IReadOnlySet<string>? sampleIds = null)
+        IReadOnlySet<string>? sampleIds = null,
+        string? onlyFormat = null)
     {
         if (sampleIds is not null)
             sampleIds = ExtrasSelection.Validate(sampleIds);
@@ -201,7 +206,7 @@ internal static class ExtrasConformance
             if (!Directory.Exists(extrasDirectory))
                 throw new DirectoryNotFoundException("The directory named by --extras-dir does not exist: " + extrasDirectory);
 
-            return DiscoverFromDirectory(extrasDirectory, sourceUrlPrefix: null, only, maxFiles, sampleIds);
+            return DiscoverFromDirectory(extrasDirectory, sourceUrlPrefix: null, only, maxFiles, sampleIds, onlyFormat);
         }
 
         string url = string.IsNullOrWhiteSpace(extrasUrl) ? DefaultExtrasUrl : extrasUrl!;
@@ -222,19 +227,19 @@ internal static class ExtrasConformance
             string? sparseDir = TryGitSparseCheckout(downloadRoot, owner, repo, branch, subpath);
             if (sparseDir is not null && Directory.Exists(sparseDir))
             {
-                return DiscoverFromDirectory(sparseDir, rawPrefix, only, maxFiles);
+                return DiscoverFromDirectory(sparseDir, rawPrefix, only, maxFiles, onlyFormat: onlyFormat);
             }
         }
 
         IReadOnlyList<ExtrasSample>? fromApi = await TryDownloadViaGitHubApiAsync(
-            downloadRoot, owner, repo, branch, subpath, rawPrefix, only, maxFiles).ConfigureAwait(false);
+            downloadRoot, owner, repo, branch, subpath, rawPrefix, only, maxFiles, onlyFormat).ConfigureAwait(false);
         if (fromApi is not null)
             return fromApi;
 
         // Final fallback if API failed (e.g. rate limit when maxFiles <= 50): try git sparse checkout.
         string? fallbackDir = TryGitSparseCheckout(downloadRoot, owner, repo, branch, subpath);
         if (fallbackDir is not null && Directory.Exists(fallbackDir))
-            return DiscoverFromDirectory(fallbackDir, rawPrefix, only, maxFiles);
+            return DiscoverFromDirectory(fallbackDir, rawPrefix, only, maxFiles, onlyFormat: onlyFormat);
 
         throw new IOException(
             "Could not download extras samples from " + url +
@@ -250,7 +255,8 @@ internal static class ExtrasConformance
         string? sourceUrlPrefix,
         string? only,
         int? maxFiles,
-        IReadOnlySet<string>? sampleIds = null)
+        IReadOnlySet<string>? sampleIds = null,
+        string? onlyFormat = null)
     {
         string fullRoot = Path.GetFullPath(rootDirectory);
         var samples = new List<ExtrasSample>();
@@ -270,7 +276,7 @@ internal static class ExtrasConformance
                 continue;
             string extension = Path.GetExtension(file).ToLowerInvariant();
             string? format = FormatForExtension(extension);
-            if (format is null)
+            if (format is null || (sampleIds is null && onlyFormat is not null && format != onlyFormat))
                 continue;
 
             if (only is not null &&
@@ -418,7 +424,8 @@ internal static class ExtrasConformance
         string subpath,
         string blobPrefix,
         string? only,
-        int? maxFiles)
+        int? maxFiles,
+        string? onlyFormat)
     {
         using HttpClient client = CreateHttpClient();
 
@@ -457,7 +464,7 @@ internal static class ExtrasConformance
 
                 string ext = Path.GetExtension(path).ToLowerInvariant();
                 string? format = FormatForExtension(ext);
-                if (format is null)
+                if (format is null || (onlyFormat is not null && format != onlyFormat))
                     continue;
 
                 if (only is not null &&

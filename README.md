@@ -71,7 +71,9 @@ create, edit, convert, render, and compare documents. It is held at
 - `src/tests/Broiler.Documents.Corpus`: runs round-trip checks over `broilerdoc`
   against `tests/corpus/corpus-baseline.json`.
 - `src/tests/Broiler.Documents.Office`: nightly/dispatchable LibreOffice
-  conformance runner against `tests/office/office-baseline.json`.
+  conformance runner against `tests/office/office-baseline.json`. Its `--resave`
+  mode saves LibreOffice's sample documents in their own format, or in another
+  one, and reports what changed.
 
 ## Building, testing, and packaging
 

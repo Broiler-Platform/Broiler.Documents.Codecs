@@ -175,8 +175,13 @@ public sealed class ImageComparison
     }
 
     /// <summary>True when the comparison is within every threshold it was given.</summary>
-    public bool Passes(long maxDifferingPixels, double maxDifferingRatio, bool requireSameSize) =>
-        (!requireSameSize || !SizeDiffers) &&
+    /// <param name="sizeAllowance">
+    /// Pixels either dimension may be off by and still be the same size. A page
+    /// whose size was rounded to a format's units can be drawn one pixel smaller.
+    /// </param>
+    public bool Passes(long maxDifferingPixels, double maxDifferingRatio, bool requireSameSize, int sizeAllowance = 0) =>
+        (!requireSameSize ||
+            (Math.Abs(LeftWidth - RightWidth) <= sizeAllowance && Math.Abs(LeftHeight - RightHeight) <= sizeAllowance)) &&
         DifferingPixels <= maxDifferingPixels &&
         DifferingRatio <= maxDifferingRatio;
 

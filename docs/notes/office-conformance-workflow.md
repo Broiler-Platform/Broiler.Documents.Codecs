@@ -8,6 +8,45 @@ open, and, at the end, which issue each came from.
 
 ## Done
 
+### Re-saves into another format
+
+Once every document survived a re-save in its own format, that suite finds regressions
+and nothing new: there the reader and the writer of one codec agree on what to
+leave out. `office-resave-cross.yml` saves the same documents in another format,
+`odt<>docx`, `odt<>xlsx` and six more pairs in both directions. Five decisions
+shaped it, each from measurements on the corpus:
+
+- **Only rounding is allowed for.** 14 of 99 ODTs "failed" as DOCX for spacings
+  like 10.006 against 10 points. The allowance is half a step of the target's
+  units, measured to be enough: lengths in a DOCX were off by at most 0.016
+  points, where half a twip is 0.025.
+- **Values are compared by what they come to.** Formats state one thing in different
+  ways. Compared as stated, 172 documents differed in nothing but the level of an
+  indent, a number every reader derives in its own way, and 1,387 conversions that
+  lose the default font or size of a document passed.
+- **Pages count where the two can look alike.** At the 80% of the same-format
+  suite, 38 of 40 DOCX files still matched as ODT and 18 of 19 ODS files as XLSX. As
+  XLSX only 4 of 15 DOCX files did, so a text document saved as a spreadsheet is held
+  to its content instead. Nor do pages say much about a sheet saved as text: 26 of 45
+  ODS files had equal content as ODT and fewer pages, because a sheet wider than its
+  page goes on to the right.
+- **A sheet is compared over its used cells.** Every reader stops somewhere else,
+  and compared as they came, 95 more of 364 XLSX files failed as ODS over empty rows,
+  empty columns and the widths of those.
+- **A job fails for new failures only.** The others are in a committed list per
+  conversion. A suite that is red every night stops being read.
+
+See the [guide](../guides/office-conformance.md#cross-format-re-save-conformance)
+and the [first run](office-resave-cross-format.md).
+
+### Round trips compare one page at a time
+
+`roundtrip --render` drew every page of both sides before comparing the first. A
+page at 144 dpi is eight megabytes, so a workbook of 168 pages took 5.2 GB and one
+of 400 about 10 GB, and two of those at once do not fit a hosted runner. It now
+draws, compares and drops one page of each side at a time: 0.6 and 1.7 GB, at the
+same speed and with byte-identical reports.
+
 ### Default before/after image checks for re-saves
 
 Re-save mode now invokes `roundtrip --render` by default, in addition to model
