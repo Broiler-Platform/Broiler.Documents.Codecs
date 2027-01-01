@@ -511,6 +511,14 @@ it does is in [notes/csv.md](notes/csv.md).
   `Broiler.Documents.Ods` delivers a subset of OASIS OpenDocument Spreadsheet read/write
   with compliant uncompressed `mimetype` packaging and bounded repeated grid elements.
   Both codecs are registered in the CLI catalog with `--sheet` routing support.
+- **Rows without text in a drawn sheet.** The layout gives an empty cell of a sheet no
+  line (`DocumentStyleDefaults.PrintsSheets`), so a row without text is drawn only as
+  high as it says, and an XLSX says nothing of one that has the usual height. The text
+  below moves up, and the borders of an empty row fall together. So `broilerdoc` gives
+  such rows the height of a line before it lays a sheet out
+  (`SheetRowHeights.ForLayout`, called by `RenderPipeline`), up to the last that shows
+  anything. Anything else that calls the layout still draws them flat. Once the layout
+  handles them, that class can go.
 - **Corpus and office coverage.** CSV is not in the corpus suite's format list,
   and the office suite has no CSV seed. LibreOffice can write CSV from a seed,
   which would give the reader input it did not write itself.

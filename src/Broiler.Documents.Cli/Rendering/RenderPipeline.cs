@@ -281,7 +281,8 @@ public sealed class RenderPipeline
             if (!_pageWasAskedFor && document.PageGeometry is PageGeometry geometry && geometry.IsUsable)
                 setup = _setup.WithGeometry(geometry);
 
-            LayoutResult result = layout.Layout(WidowControl.ForLayout(document), setup.ToPageBox());
+            LayoutResult LayOut(RichTextDocument laidOut) => layout.Layout(laidOut, setup.ToPageBox());
+            LayoutResult result = LayOut(SheetRowHeights.ForLayout(WidowControl.ForLayout(document), LayOut));
             LayoutPage[] pages = [.. result.Pages.Where(page => IsSelected(page.Number))];
             if (pages.Length == 0)
             {
