@@ -47,7 +47,7 @@ The result looks right and is not. The writers warn about none of it.
 | The space before a tracked change is read as part of the change, so once a replaced word is accepted it runs into the one before | the ~~old~~ new price ends as "thenew price" | Whatever is read from an ODT. Only DOCX to ODT shows it, in 13 files, because the original was read by another codec | `OdtDocumentBuilder.AppendCore` marks the space, which is still pending, with the change that comes after it |
 | **Fixed since.** Cells after a gap in a row move left | `D1` lands in column B | Sheets to DOCX (577 ODS and 99 XLSX files) and RTF | `DocxWriter.BuildTable` writes `w:gridBefore` and `w:gridAfter` and nothing for a gap between two cells; `RtfWriter` has the same gap. `OdtWriter` fills it |
 | **Fixed since.** Blank rows close up: those an XLSX leaves out, and a run of more than ten in an ODS. The suite could not see it: both sides are read by the same reader | The value of `A5` lands in `A3`, and `=A1+A5` still says `A5` | Sheets to everything, their own format included: 124 of 360 XLSX and 58 of 889 ODS files | `XlsxReader` gives each row its number, and `SpreadsheetWorkbook.ToRichTextDocument` in Core sets them one after another |
-| Results that are errors disappear | `#DIV/0!`, `Err:502` | ODS to XLSX: 422 files | `OdsReader` takes the empty `office:string-value` that LibreOffice states beside the displayed error for the cell's text |
+| **Fixed since.** Results that are errors disappear | `#DIV/0!`, `Err:502` | ODS to XLSX: 422 files | `OdsReader` takes the empty `office:string-value` that LibreOffice states beside the displayed error for the cell's text |
 | Formulas that refer to another sheet keep OpenDocument's notation, which is no formula in an XLSX | `SUM([Two.A1:.A2])` | ODS to XLSX. The suite cannot see it: the XLSX reader here accepts it | `OdsReader.OpenFormulaRefRegex` translates references within a sheet only |
 
 ## Something is missing
@@ -60,6 +60,8 @@ The result looks right and is not. The writers warn about none of it.
 | Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
 | List items move left: the usual 36 points of an RTF list become 18 | RTF to ODT: 20 files | `RtfReader` states no exact indent for a multiple of 18 points, and `OdtWriter` puts such an item where a level stands by default |
 | The space between the text and a header or footer that needs more room than its band: the text of the DOCX runs on into it, by 14 points in `tdf146491.odt` | ODT to DOCX | `DocxWriter` does not write `PageGeometry.HeaderSpacing` and `FooterSpacing`, which a DOCX can state only as a larger margin |
+| The page setup of a sheet: paper, orientation, margins, header and footer | ODS to XLSX: 281 files with another page size or number of pages. From an XLSX the suite cannot see it: the original is read without it, too | `XlsxReader` and `XlsxWriter` know neither `pageSetup` nor `pageMargins` |
+| The left alignment of a number or an error, which Excel sets to the right or in the middle by itself | ODS to XLSX: 17 files | `XlsxWriter` does not state it. It would have to tell it from a number that is on the left only because nothing else was said, as in a CSV |
 | Tracked moves become plain insertions and deletions | DOCX to ODT | The ODT codec does not know them |
 | Vertical alignment of table cells | To RTF: 80 DOCX and 30 ODT files | `RtfWriter` and `RtfReader` know no `\clvertalc` |
 
@@ -233,3 +235,31 @@ sheet of `ods/tdf167636.ods`, which comes after the reader's limit. It reports a
 Times were shown too early where the number behind them is a hair too low, which a third
 of all quarter-hours are: 01:00 came out as 00:59. That is 1,927 cells in nine of Calc's
 689 XLSX and XLS samples. The numbers themselves were right.
+
+**Errors in an ODS**, 2027-01-01. A cell that shows `#DIV/0!` or `Err:502` was empty in
+the XLSX until a program calculated the sheet again. In a file from OpenOffice, which
+states the number 0 beside the error, it was that 0. Now the error arrives, under the
+nearest name the format has ([how](ods.md#errors)). 68 conversions came off the lists and
+none was added:
+
+| Conversion | Failed in the first run | Before | Now |
+| --- | ---: | ---: | ---: |
+| ODS to XLSX | 803 | 663 | 596 |
+| ODT to ODS | 189 | 189 | 188 |
+
+In 26 more the content is right now and only the pages differ. The XLSX codec knows no
+page setup, so an A3 page becomes an A4 one, and other margins leave room for other
+columns. 281 documents of this conversion come out with another page size or number of
+pages, 45 of them with nothing else wrong.
+
+Calc's samples have 426 files in which LibreOffice marked an error, in 7,180 cells. 7,177
+of them are errors in our XLSX now, and the other three show nothing. Before, 425 of the
+files lost every one. In the XLSX that LibreOffice 24.2 writes, 6,673 have the same name.
+The others it calculates anew, mostly because it does not know a function yet.
+
+Three more faults of this kind came to light. An error that was entered into an XLSX was a
+text for LibreOffice in our ODS. `#NULL!`, for which the model has no name, was saved as
+`#ERROR!`, which no XLSX has, and the XLS writer refused the whole file.
+
+Since an XLSX has no `Err:502`, the comparison takes the same error under another name for
+equal with `--allow-rounding`. Another error, or none, is still a difference.

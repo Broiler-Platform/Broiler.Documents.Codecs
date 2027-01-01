@@ -65,7 +65,6 @@ odfexport/data/redlineTextFrame.odt
 odfexport/data/tdf107292.odt
 odfexport/data/tdf115815.odt
 odfexport/data/tdf118637.odt
-odfexport/data/tdf139126.odt
 odfexport/data/tdf143793_noBodyWrapping.odt
 odfexport/data/tdf144319.odt
 odfexport/data/tdf156905.odt
