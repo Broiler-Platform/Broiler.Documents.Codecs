@@ -35,6 +35,9 @@ public static class XlsxDiagnosticCodes
     /// <summary>A control character that XML cannot represent was dropped.</summary>
     public const string ControlCharacterDropped = "xlsx.text.control";
 
+    /// <summary>The package used Strict namespaces, read as their Transitional equivalents.</summary>
+    public const string Strict = "xlsx.strict";
+
     /// <summary>A gap of blank rows was too large to keep, and the rows below it moved up.</summary>
     public const string BlankRowLimit = "xlsx.limit.blank-rows";
 }

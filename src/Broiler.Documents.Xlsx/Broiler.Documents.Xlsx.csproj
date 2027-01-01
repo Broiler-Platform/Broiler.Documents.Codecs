@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Packaging\OpcPackage.cs" Link="Packaging\OpcPackage.cs" />
+    <Compile Include="..\Shared\Packaging\OpcStrict.cs" Link="Packaging\OpcStrict.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetColumnWidth.cs" Link="Spreadsheets\SpreadsheetColumnWidth.cs" />

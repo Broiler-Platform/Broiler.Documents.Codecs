@@ -60,12 +60,22 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 | `t="e"` | Error text (e.g. `#REF!`, `#VALUE!`, `#DIV/0!`) |
 | `t="str"` | Cached string result of a formula |
 | No type / numeric | IEEE 754 floating-point or integer; a serial date with a date number format becomes an ISO-8601 date |
+| `t="d"` | A date, a time, both or a duration in ISO 8601, as the serial number it stands for. Excel writes these into Strict workbooks, other programs into any |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | `<f>` | `TableCell.Formula` and `SpreadsheetCell.Formula` |
 | `<mergeCells><mergeCell ref="A1:C2"/>` | `ColumnSpan` and `RowSpan` on the anchor cell |
 
 `XlsxReadResult` carries both the `RichTextDocument` and the typed
 `SpreadsheetWorkbook`.
+
+### Strict workbooks
+
+ISO/IEC 29500 Strict packages are read (`xlsx.strict`); writing always produces
+Transitional. Strict is the same SpreadsheetML under `http://purl.oclc.org/ooxml/`
+namespaces, and Excel saves it as "Strict Open XML Spreadsheet". The names are mapped
+to the Transitional ones as each part loads (`OpcStrict`, shared with the
+[DOCX reader](docx.md)), so nothing else in the reader knows of them. Before, it found
+no sheet and returned an empty workbook as a success.
 
 ### Blank rows
 
@@ -118,4 +128,5 @@ The writer produces an OPC XLSX package:
 | `xlsx.rels` | A relationships XML part is malformed or invalid. |
 | `xlsx.formula.shared` | A shared formula follower cell referenced a missing master definition; its cached value was retained. |
 | `xlsx.text.control` | A control character that XML cannot represent was dropped. |
+| `xlsx.strict` | For information: the package used Strict namespaces, read as their Transitional equivalents. The read is not partial for it. |
 | `xlsx.limit.blank-rows` | More blank rows stand above something in the workbook than are kept. Some were left out, so what comes after them stands higher in the document than in the file. |

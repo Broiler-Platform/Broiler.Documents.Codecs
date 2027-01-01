@@ -73,7 +73,8 @@ internal static class XlsxReader
                 "xl/workbook.xml",
                 options.Limits,
                 diagnostics,
-                XlsxDiagnosticCodes.RelationshipsInvalid);
+                XlsxDiagnosticCodes.RelationshipsInvalid,
+                mapRelationshipType: OpcStrict.ToTransitional);
             if (workbookPartPath is null)
             {
                 diagnostics.Add(DocumentDiagnostic.Error(XlsxDiagnosticCodes.MissingWorkbook, "Package contains no workbook part."));
@@ -87,7 +88,7 @@ internal static class XlsxReader
                 return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
             }
 
-            XDocument? workbookXml = DocumentPackage.LoadEntryXml(workbookEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.WorkbookXmlInvalid, "Workbook XML");
+            XDocument? workbookXml = LoadPart(workbookEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.WorkbookXmlInvalid, "Workbook XML");
             if (workbookXml?.Root is null)
             {
                 return new XlsxReadResult(RichTextDocument.Empty, new SpreadsheetWorkbook([]), diagnostics, DocumentResultStatus.Rejected);
@@ -103,6 +104,7 @@ internal static class XlsxReader
                 options.Limits,
                 diagnostics,
                 XlsxDiagnosticCodes.RelationshipsInvalid,
+                mapRelationshipType: OpcStrict.ToTransitional,
                 inferExternalFromScheme: true);
 
             // 3. Read shared strings
@@ -113,7 +115,7 @@ internal static class XlsxReader
                 ZipArchiveEntry? sstEntry = OpcPackage.FindEntry(archive, sharedStringsRelTarget);
                 if (sstEntry is not null)
                 {
-                    XDocument? sstXml = DocumentPackage.LoadEntryXml(sstEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.SharedStringsInvalid, "Shared Strings");
+                    XDocument? sstXml = LoadPart(sstEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.SharedStringsInvalid, "Shared Strings");
                     if (sstXml?.Root is not null)
                     {
                         int sstCount = 0;
@@ -130,8 +132,7 @@ internal static class XlsxReader
             // 4. Read styles & number formats
             string? themeTarget = workbookRels.FirstTargetOrDefault(r => r.Type.EndsWith("/theme", StringComparison.OrdinalIgnoreCase));
             XElement? theme = themeTarget is not null && OpcPackage.FindEntry(archive, themeTarget) is { } themeEntry
-                ? DocumentPackage.LoadEntryXml(themeEntry, options.Limits.MaxBinBytes, diagnostics,
-                    XlsxDiagnosticCodes.StylesInvalid, "Theme")?.Descendants().FirstOrDefault(e => e.Name.LocalName == "clrScheme")
+                ? LoadPart(themeEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Theme")?.Descendants().FirstOrDefault(e => e.Name.LocalName == "clrScheme")
                 : null;
             double digitWidth = 7;
             var customFormats = new Dictionary<int, string>();
@@ -143,7 +144,7 @@ internal static class XlsxReader
                 ZipArchiveEntry? stylesEntry = OpcPackage.FindEntry(archive, stylesRelTarget);
                 if (stylesEntry is not null)
                 {
-                    XDocument? stylesXml = DocumentPackage.LoadEntryXml(stylesEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Styles");
+                    XDocument? stylesXml = LoadPart(stylesEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Styles");
                     if (stylesXml?.Root is not null)
                     {
                         XElement? numFmts = stylesXml.Root.Element(XlsxNamespaces.Spreadsheet + "numFmts");
@@ -318,7 +319,7 @@ internal static class XlsxReader
                         continue;
                     }
 
-                    XDocument? sheetXml = DocumentPackage.LoadEntryXml(sheetEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.SheetXmlInvalid, $"Worksheet {sheetName}");
+                    XDocument? sheetXml = LoadPart(sheetEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.SheetXmlInvalid, $"Worksheet {sheetName}");
                     if (sheetXml?.Root is null)
                     {
                         skippedSheetCount++;
@@ -334,6 +335,7 @@ internal static class XlsxReader
                         options.Limits,
                         diagnostics,
                         XlsxDiagnosticCodes.RelationshipsInvalid,
+                        mapRelationshipType: OpcStrict.ToTransitional,
                         inferExternalFromScheme: true);
 
                     string? commentsTarget = sheetRels.FirstTargetOrDefault(
@@ -345,7 +347,7 @@ internal static class XlsxReader
                     var sheetNotes = new Dictionary<CellAddress, CellNote>();
                     if (commEntry is not null)
                     {
-                        XDocument? commentsXml = DocumentPackage.LoadEntryXml(commEntry, options.Limits.MaxBinBytes, diagnostics, XlsxDiagnosticCodes.SheetXmlInvalid, $"Comments {sheetName}");
+                        XDocument? commentsXml = LoadPart(commEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.SheetXmlInvalid, $"Comments {sheetName}");
                         if (commentsXml?.Root is not null)
                         {
                             var authorsList = commentsXml.Root.Element(XlsxNamespaces.Spreadsheet + "authors")?.Elements(XlsxNamespaces.Spreadsheet + "author").Select(a => a.Value).ToList() ?? [];
@@ -434,11 +436,28 @@ internal static class XlsxReader
             var workbook = new SpreadsheetWorkbook(sheets);
             RichTextDocument document = new SpreadsheetWorkbook(documentSheets).ToRichTextDocument();
 
-            DocumentResultStatus status = skippedSheetCount > 0 || diagnostics.Count > 0
+            DocumentResultStatus status = skippedSheetCount > 0 || diagnostics.Exists(diagnostic => diagnostic.Severity != DocumentDiagnosticSeverity.Info)
                 ? DocumentResultStatus.Partial
                 : DocumentResultStatus.Success;
             return new XlsxReadResult(document, workbook, diagnostics, status);
         }
+    }
+
+    /// <summary>
+    /// Loads a part with any ISO/IEC 29500 Strict namespace renamed to its
+    /// Transitional equivalent, the name the reader asks for.
+    /// </summary>
+    private static XDocument? LoadPart(
+        ZipArchiveEntry entry, DocumentLimits limits, List<DocumentDiagnostic> diagnostics, string diagnosticCode, string description)
+    {
+        XDocument? xml = DocumentPackage.LoadEntryXml(entry, limits.MaxBinBytes, diagnostics, diagnosticCode, description);
+        if (xml is not null && OpcStrict.Normalize(xml) && !diagnostics.Exists(diagnostic => diagnostic.Code == XlsxDiagnosticCodes.Strict))
+        {
+            diagnostics.Add(DocumentDiagnostic.Info(XlsxDiagnosticCodes.Strict,
+                "The package uses the ISO/IEC 29500 Strict namespaces; they were read as their Transitional equivalents."));
+        }
+
+        return xml;
     }
 
     /// <summary>Makes the rows a worksheet leaves out, which <c>zeroHeight</c> hides.</summary>
@@ -637,6 +656,12 @@ internal static class XlsxReader
 
                     string? typeAttr = (string?)cElem.Attribute("t");
                     string? valStr = cElem.Element(XlsxNamespaces.Spreadsheet + "v")?.Value;
+                    bool statesDate = false;
+                    if (typeAttr == "d" && XlsxDateValue.TryRead(valStr, out double dateSerial))
+                    {
+                        statesDate = true;
+                        valStr = dateSerial.ToString("R", CultureInfo.InvariantCulture);
+                    }
 
                     int styleIdx = 0;
                     if (int.TryParse((string?)cElem.Attribute("s"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int s))
@@ -688,7 +713,7 @@ internal static class XlsxReader
                         cellVal = CellValue.FromNumber(numVal);
                         if (SpreadsheetNumberFormats.HasCalendarDate(numFmtId, formatCode))
                         {
-                            if (use1904)
+                            if (use1904 && !statesDate)
                             {
                                 // Normalize to the model's 1900 system before any export.
                                 cellVal = CellValue.FromNumber(SpreadsheetNumberFormats.Normalize1904Serial(numVal));
