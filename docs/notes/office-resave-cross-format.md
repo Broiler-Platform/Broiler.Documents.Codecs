@@ -46,7 +46,7 @@ The result looks right and is not. The writers warn about none of it.
 | Text deleted by a tracked change, and hidden text, come back as ordinary text | Offer: ~~our secret price is 100~~ see annex | Text to XLSX and ODS: 60 DOCX files as XLSX, 80 ODT files as XLSX | The same two |
 | The space before a tracked change is read as part of the change, so once a replaced word is accepted it runs into the one before | the ~~old~~ new price ends as "thenew price" | Whatever is read from an ODT. Only DOCX to ODT shows it, in 13 files, because the original was read by another codec | `OdtDocumentBuilder.AppendCore` marks the space, which is still pending, with the change that comes after it |
 | **Fixed since.** Cells after a gap in a row move left | `D1` lands in column B | Sheets to DOCX (577 ODS and 99 XLSX files) and RTF | `DocxWriter.BuildTable` writes `w:gridBefore` and `w:gridAfter` and nothing for a gap between two cells; `RtfWriter` has the same gap. `OdtWriter` fills it |
-| Rows an XLSX leaves out close up, which Excel does with every blank row. The suite cannot see it: both sides are read by the same reader | The value of `A5` lands in `A3`, and `=A1+A5` still says `A5` | XLSX to everything, XLSX included: 91 of 358 files skip rows, 69 start below the first | `XlsxReader` gives each row its number, and `SpreadsheetWorkbook.ToRichTextDocument` in Core sets them one after another |
+| **Fixed since.** Blank rows close up: those an XLSX leaves out, and a run of more than ten in an ODS. The suite could not see it: both sides are read by the same reader | The value of `A5` lands in `A3`, and `=A1+A5` still says `A5` | Sheets to everything, their own format included: 124 of 360 XLSX and 58 of 889 ODS files | `XlsxReader` gives each row its number, and `SpreadsheetWorkbook.ToRichTextDocument` in Core sets them one after another |
 | Results that are errors disappear | `#DIV/0!`, `Err:502` | ODS to XLSX: 422 files | `OdsReader` takes the empty `office:string-value` that LibreOffice states beside the displayed error for the cell's text |
 | Formulas that refer to another sheet keep OpenDocument's notation, which is no formula in an XLSX | `SUM([Two.A1:.A2])` | ODS to XLSX. The suite cannot see it: the XLSX reader here accepts it | `OdsReader.OpenFormulaRefRegex` translates references within a sheet only |
 
@@ -85,7 +85,7 @@ should pass once it is fixed.
 |  | ODS to XLSX | 550 | 142 |  |
 | Widow and orphan control (fixed since) | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
 |  | DOCX to RTF | 370 | 310 |  |
-| Column widths a sheet leaves to the default | XLSX to ODT | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX |
+| Column widths a sheet leaves to the default | XLSX to ODT (fixed since) | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX. As ODT it was the comparison, which took the zeros a grid ends with for widths |
 |  | XLSX to ODS | 118 | 106 |  |
 | Names of character styles | DOCX to ODT | 143 | 122 | The ODT codec does not know them |
 | A note's reference is superscript by formatting, not by being a note | ODT to DOCX | 55 | 29 | `DocxWriter` raises the reference, as Word does, and `DocxReader` takes that for formatting of its own |
@@ -188,3 +188,31 @@ there are that differs: LibreOffice hides zeros, or spills the results of an arr
 
 Sheets as RTF are not in the nightly set. They had the same fault, and more of it: the
 first value of a row always stood in the first column.
+
+**Blank rows of a sheet**, 2027-01-01. The table of a sheet gets a row for every blank
+one, whether an XLSX leaves it out or an ODS has it in a long repeat. So each value
+stays in its row, and formulas find it there ([how](xlsx.md#blank-rows)).
+
+Held against the XML of the originals, 124 of 360 XLSX and 58 of 889 ODS files used to
+come back with something in a cell that had been empty, in their own format too. Now
+two do. Both have something more than a million rows down, which is beyond the ceiling,
+and the reader says so. LibreOffice 24.2 sees the same. It opened 175 of those files as
+they were and after a re-save, and found every value in its cell in 141 as XLSX and 143
+as ODS. Before, that was one file. Most of the others are pivot tables, which it lays
+out anew when it opens the original.
+
+No list could show this, since every comparison reads both files with the same reader.
+The suite now [checks it in the files themselves](../guides/office-conformance.md#where-the-cells-of-a-sheet-stand).
+With the readers as they were, 69 documents that passed would fail.
+
+The lists lose 123 documents and gain none:
+
+| Conversion | Failed in the first run | Before | Now |
+| --- | ---: | ---: | ---: |
+| XLSX to ODT | 121 | 119 | 4 |
+| ODS to ODT | 516 | 9 | 3 |
+| XLSX to ODS | 155 | 155 | 153 |
+
+Only the two of XLSX to ODS are due to this. The others have passed since the change
+before it, which stopped counting the zeros a grid ends with as widths, but these
+conversions were not run again then.
