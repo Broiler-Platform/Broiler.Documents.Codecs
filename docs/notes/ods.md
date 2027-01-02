@@ -45,7 +45,7 @@ unbounded expansion would be an out-of-memory denial of service:
 | ODS | Model |
 |---|---|
 | Each `<table:table>` sheet | A `DocumentTable` in the `RichTextDocument`; `table:name` is `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
-| Explicit column and row styles | Column widths and row heights. A column that states no width, or that the table does not declare, has the 64 points Calc gives it |
+| Explicit column and row styles | Column widths and row heights |
 | Cell styles | Solid RGB fills and data-style references for fixed-decimal numbers, grouping, percentages and prefix currency symbols |
 | `string` cell | `office:string-value` or nested `<text:p>` elements |
 | `float` / `currency` / `percentage` cell | `office:value` |
@@ -54,6 +54,7 @@ unbounded expansion would be an out-of-memory denial of service:
 | A cell that shows an error | That error, and the text that shows it (see [Errors](#errors)) |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | The page style of a sheet (`style:master-page-name`) | The page of the sheet, with its header and footer (see [Page setup](#page-setup)) |
+| A column that states no width, or that the table does not declare | The 64 points Calc gives it |
 | `table:formula` | `TableCell.Formula`, the OpenFormula prefixes (`of:=...` or `:=...`) normalized to standard formula syntax |
 | `table:number-columns-spanned`, `table:number-rows-spanned` | Cell spans; the `<table:covered-table-cell>` elements after them are skipped or spanned accordingly |
 
