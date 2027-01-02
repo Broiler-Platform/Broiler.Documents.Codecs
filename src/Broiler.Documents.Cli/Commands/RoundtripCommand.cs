@@ -307,7 +307,7 @@ public static class RoundtripCommand
         if (context.Line.Has("render"))
         {
             (bool pixelsEqual, JsonObject render) = CompareRendered(
-                context, original.Document, reread.Document, codec.Descriptor.Name);
+                context, original.Document, reread.Document, original.Source, codec.Descriptor.Name);
             equal &= pixelsEqual;
             json["render"] = render;
         }
@@ -320,11 +320,12 @@ public static class RoundtripCommand
         CommandContext context,
         RichTextDocument left,
         RichTextDocument right,
+        string source,
         string formatName)
     {
         RenderPipeline pipeline = RenderPipeline.Create(context.Line);
-        using RenderSession before = pipeline.Open(left);
-        using RenderSession after = pipeline.Open(right);
+        using RenderSession before = pipeline.Open(left, source);
+        using RenderSession after = pipeline.Open(right, source);
 
         int tolerance = context.Line.GetInt32("tolerance", 0);
         if (tolerance is < 0 or > 255)

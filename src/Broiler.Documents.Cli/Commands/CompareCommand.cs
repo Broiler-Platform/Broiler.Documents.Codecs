@@ -259,8 +259,8 @@ public static class CompareCommand
     private static bool CompareRendered(CommandContext context, LoadedDocument left, LoadedDocument right)
     {
         RenderPipeline pipeline = RenderPipeline.Create(context.Line);
-        using RenderOutcome leftPages = pipeline.Render(left.Document);
-        using RenderOutcome rightPages = pipeline.Render(right.Document);
+        using RenderOutcome leftPages = pipeline.Render(left.Document, left.Source);
+        using RenderOutcome rightPages = pipeline.Render(right.Document, right.Source);
 
         if (context.Line.Has("render-out"))
         {

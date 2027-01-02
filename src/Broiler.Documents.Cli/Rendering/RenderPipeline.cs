@@ -127,6 +127,9 @@ public sealed class RenderPipeline
     private readonly int _quality;
     private readonly IReadOnlyList<(int First, int Last)>? _pageRanges;
 
+    // One moment for all a command draws: a header may show the time, and two pages that are compared have to agree.
+    private readonly DateTime _now = DateTime.Now;
+
     private RenderPipeline(PageSetup setup, bool pageWasAskedFor, bool fontWasAskedFor, LayoutSettings settings, FontResolution fonts,
         ImageEncodeFormat format, int quality, IReadOnlyList<(int First, int Last)>? pageRanges)
     {
@@ -269,7 +272,8 @@ public sealed class RenderPipeline
     }
 
     /// <summary>Lays a document out, ready to draw the selected pages one by one.</summary>
-    public RenderSession Open(RichTextDocument document)
+    /// <param name="source">The path the document came from, for a header that shows it.</param>
+    public RenderSession Open(RichTextDocument document, string source = "-")
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -282,7 +286,8 @@ public sealed class RenderPipeline
                 setup = _setup.WithGeometry(geometry);
 
             LayoutResult LayOut(RichTextDocument laidOut) => layout.Layout(laidOut, setup.ToPageBox());
-            LayoutResult result = LayOut(SheetRowHeights.ForLayout(WidowControl.ForLayout(document), LayOut));
+            RichTextDocument drawn = SheetHeaderFields.Fill(document, source, _now);
+            LayoutResult result = LayOut(SheetRowHeights.ForLayout(WidowControl.ForLayout(drawn), LayOut));
             LayoutPage[] pages = [.. result.Pages.Where(page => IsSelected(page.Number))];
             if (pages.Length == 0)
             {
@@ -300,9 +305,9 @@ public sealed class RenderPipeline
     }
 
     /// <summary>Lays a document out and rasterizes the selected pages.</summary>
-    public RenderOutcome Render(RichTextDocument document)
+    public RenderOutcome Render(RichTextDocument document, string source = "-")
     {
-        using RenderSession session = Open(document);
+        using RenderSession session = Open(document, source);
         var pages = new List<BBitmap>(session.Pages.Count);
         try
         {
