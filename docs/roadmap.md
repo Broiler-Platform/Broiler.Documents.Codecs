@@ -517,7 +517,8 @@ it does is in [notes/csv.md](notes/csv.md).
   below moves up, and the borders of an empty row fall together. So `broilerdoc` gives
   such rows the height of a line before it lays a sheet out
   (`SheetRowHeights.ForLayout`, called by `RenderPipeline`), up to the last that shows
-  anything. Anything else that calls the layout still draws them flat. Once the layout
+  anything. It takes the height of those after it, which would be drawn as blank pages.
+  Anything else that calls the layout still draws both as they are. Once the layout
   handles them, that class can go.
 - **Corpus and office coverage.** CSV is not in the corpus suite's format list,
   and the office suite has no CSV seed. LibreOffice can write CSV from a seed,

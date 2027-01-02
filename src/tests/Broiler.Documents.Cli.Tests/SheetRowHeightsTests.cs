@@ -79,6 +79,30 @@ public sealed class SheetRowHeightsTests
         Assert.Equal(page.Cells[0].Bounds.Height, page.Cells[1].Bounds.Height, 2);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)] // The layout drew the end as soon as one of the rows had no height of its own.
+    [InlineData(100)]
+    [InlineData(199)]
+    public void The_Empty_End_Of_A_Sheet_Is_Not_Drawn_Where_Its_Rows_Have_Heights(int without)
+    {
+        SpreadsheetRow[] rows = [.. Enumerable.Range(0, 200).Select(row =>
+            new SpreadsheetRow(row, [Cell(row, row == 1 ? "text" : "")], height: row == without ? null : 20))];
+        RichTextDocument document = new SpreadsheetWorkbook([new SpreadsheetWorksheet("A", rows), new SpreadsheetWorksheet("B", rows)]).ToRichTextDocument();
+
+        Assert.Equal(2, Pages(document).Length);
+        Assert.Equal(20, document.Tables[0].Rows[150].MinHeight); // The document itself keeps what it says.
+    }
+
+    [Fact]
+    public void Text_That_Reaches_Into_The_Empty_End_Keeps_The_Height_Of_Its_Rows()
+    {
+        RichTextDocument document = Sheet([.. Enumerable.Range(0, 200).Select(row =>
+            new SpreadsheetRow(row, row == 0 ? [Cell(0, "title", rows: 3)] : [], height: 30))]);
+
+        Assert.Equal(90, Assert.Single(Assert.Single(Pages(document)).Cells).Bounds.Height, 2);
+    }
+
     [Fact]
     public void Text_That_Reaches_Over_Rows_Leaves_Each_Its_Height()
     {
