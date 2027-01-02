@@ -192,7 +192,7 @@ public static partial class OdtWriter
     /// </summary>
     private static List<XElement> BuildDeletedStretch(DeletedStretch stretch, PlainNumbering numbering, OdtWriteContext context)
     {
-        numbering.InDeletion = true;
+        context.InStretch = true;
         var marks = new List<XElement>();
         var pieces = new List<DeletedPiece>();
         TextRevision? current = null;
@@ -234,7 +234,7 @@ public static partial class OdtWriter
         }
 
         Close(null, new DeletedPiece(-1, 0, 0));
-        numbering.InDeletion = false;
+        context.InStretch = false;
         return marks;
 
         void Close(TextRevision? next, DeletedPiece? followedBy)
