@@ -71,14 +71,14 @@ public static partial class OdtWriter
             CancellationToken = cancellationToken,
             StyleDefaults = document.StyleDefaults,
         };
-        document = RecordJoinedParts(unjoined, document, context);
-        document = PlanDeletedStretches(unjoined, document, context);
-        foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
-            context.AddNamedParagraphStyle(style);
         // Deleted headings count: a document whose numbered headings were all
         // deleted (fdo66304-1.odt) still has its outline, and they are written
         // in it, from the paragraphs as they were before the join.
         context.Outline = OutlineDefinition(unjoined.Paragraphs);
+        document = RecordJoinedParts(unjoined, document, context);
+        document = PlanDeletedStretches(unjoined, document, context);
+        foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)
+            context.AddNamedParagraphStyle(style);
 
         document = PlanPages(document, context);
         context.BodyTables = document.Tables;
@@ -476,7 +476,7 @@ public static partial class OdtWriter
                 paragraph.Style.SoftPageMarkerOffsets.IsDefault ? 0 : paragraph.Style.SoftPageMarkerOffsets.Length))
             context.AddDiagnosticOnce("odt.page.soft-break", "Some saved page hints could not be represented at their original positions.");
 
-        NameContinuedLists([text], context);
+        ContinueLists(context.Regions, [text], context);
 
         // The tracked changes the body's marks name, listed ahead of all of it.
         if (context.Regions.Count > 0)
@@ -542,7 +542,7 @@ public static partial class OdtWriter
             if (DeletedBeforeFirstBreak(paragraphs[index]))
             {
                 // The breaks a reader leaves with the paragraph it finds.
-                paragraphs[index] = paragraphs[index].WithParagraphStyle(styles[^1] with
+                paragraphs[index] = paragraphs[index].WithParagraphStyle(JoinedStyle(styles[^1], styles[0], context) with
                 {
                     PageBreakBefore = styles[0].PageBreakBefore,
                     ColumnBreakBefore = styles[0].ColumnBreakBefore,
@@ -815,10 +815,16 @@ public static partial class OdtWriter
             {
                 // The paragraph the text goes on in is counted with the stretch,
                 // which has it in its own list, and not where it is written.
+                object before = numbering.Series;
+                bool startsAgain = !stretch.OpensWithTable &&
+                    numbering.WouldStartAgain(stretch.Marked.Paragraphs[stretch.From].Style);
                 List<XElement> changes = BuildDeletedStretch(stretch, numbering, context);
+                object after = numbering.CountJoined(paragraphs[stretch.End], context)?.List ?? numbering.Series;
                 context.AfterStretch = true;
-                XElement host = PlainParagraph(stretch.End, followed: false);
+                XElement host = StretchHost(stretch.End, stretch.OpensWithTable ? after : before);
                 context.AfterStretch = false;
+                if (startsAgain)
+                    host.Descendants(OdtNamespaces.Text + "list-item").LastOrDefault()?.SetAttributeValue(OdtNamespaces.Text + "start-value", "1");
                 host.DescendantsAndSelf().First(element =>
                     element.Name == OdtNamespaces.Text + "p" || element.Name == OdtNamespaces.Text + "h").AddFirst(changes);
                 yield return host;
@@ -834,7 +840,7 @@ public static partial class OdtWriter
                 continue;
             }
 
-            numbering.CountDeletedBefore(paragraphs[index], context);
+            JoinedItem? joined = numbering.CountJoined(paragraphs[index], context);
             if (paragraphs[index].Style.List is ListReference defined && !context.IsOutlineHeading(paragraphs[index]))
             {
                 // One text:list per run of paragraphs in the same list; a later
@@ -846,7 +852,7 @@ public static partial class OdtWriter
                     !context.IsOutlineHeading(paragraphs[definedEnd]) &&
                     !EndsRun(definedEnd))
                 {
-                    numbering.CountDeletedBefore(paragraphs[definedEnd], context);
+                    numbering.CountJoined(paragraphs[definedEnd], context);
                     definedEnd++;
                 }
 
@@ -858,7 +864,7 @@ public static partial class OdtWriter
             ListKind kind = paragraphs[index].Style.ListKind;
             if (kind == ListKind.None || context.IsOutlineHeading(paragraphs[index]))
             {
-                if (paragraphs[index].Style is { List: null, ListKind: ListKind.None })
+                if (joined is null && paragraphs[index].Style is { List: null, ListKind: ListKind.None })
                     numbering.Restart();
                 yield return PlainParagraph(index, followed: index + 1 < end || index == softTableStart);
                 index++;
@@ -867,15 +873,32 @@ public static partial class OdtWriter
 
             // One text:list per maximal run of same-kind list paragraphs. Starting
             // a fresh list for every item would restart the numbering at each one.
+            // A deletion can join a paragraph in no list to an item, and the next
+            // one is in another series then.
+            object series = joined?.List ?? numbering.Series;
+            bool continues = kind == ListKind.Numbered && numbering.Begun;
             int listEnd = index + 1;
-            while (listEnd < end && paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null &&
+            while (listEnd < end && ReferenceEquals(series, numbering.Series) &&
+                paragraphs[listEnd].Style.ListKind == kind && paragraphs[listEnd].Style.List is null &&
                 !context.IsOutlineHeading(paragraphs[listEnd]) && !EndsRun(listEnd) &&
                 !context.JoinedParts.ContainsKey(paragraphs[listEnd]))
                 listEnd++;
 
             yield return BuildList(document, index, listEnd, context.UseListStyle(kind), context, bodyFlow, softTableStart,
-                continueNestedAtStart: kind == ListKind.Numbered && numbering.List is not null, numbering);
+                continueNestedAtStart: continues, kind == ListKind.Numbered ? series : null, numbering);
             index = listEnd;
+        }
+
+        XElement StretchHost(int at, object series)
+        {
+            ParagraphStyle style = paragraphs[at].Style;
+            if (style is { List: null, ListKind: ListKind.None } || context.IsOutlineHeading(style))
+                return PlainParagraph(at, followed: false);
+
+            return style.List is ListReference reference
+                ? BuildDefinedList(document, at, at + 1, reference.Definition, context, bodyFlow, softTableStart)
+                : BuildList(document, at, at + 1, context.UseListStyle(style.ListKind), context, bodyFlow, softTableStart,
+                    continueNestedAtStart: true, style.ListKind == ListKind.Numbered ? series : null);
         }
 
         XElement PlainParagraph(int at, bool followed)
@@ -1153,10 +1176,8 @@ public static partial class OdtWriter
     /// </summary>
     /// <summary>
     /// Builds one <c>text:list</c> from a run of paragraphs numbered in
-    /// <paramref name="definition"/>, nested by their list level. A run of a list
-    /// that an earlier run already started says it continues it
-    /// (<c>text:continue-numbering</c>), and an item that restarts the count says
-    /// where (<c>text:start-value</c>).
+    /// <paramref name="definition"/>, nested by their list level. An item that
+    /// restarts the count says where (<c>text:start-value</c>).
     /// </summary>
     private static XElement BuildDefinedList(
         RichTextDocument document,
@@ -1168,12 +1189,8 @@ public static partial class OdtWriter
         int? softTableStart)
     {
         bool continues = context.HasListStyle(definition);
-        XElement list = BuildList(document, start, end, context.UseListStyle(definition), context, bodyFlow, softTableStart,
-            continueNestedAtStart: continues);
-        if (continues)
-            list.Add(new XAttribute(OdtNamespaces.Text + "continue-numbering", "true"));
-
-        return list;
+        return BuildList(document, start, end, context.UseListStyle(definition), context, bodyFlow, softTableStart,
+            continueNestedAtStart: continues, definition);
     }
 
     private static XElement BuildList(
@@ -1184,14 +1201,15 @@ public static partial class OdtWriter
         OdtWriteContext context,
         bool bodyFlow,
         int? softTableStart,
-        bool continueNestedAtStart = false,
+        bool continueNestedAtStart,
+        object? series,
         PlainNumbering? numbering = null)
     {
         var root = new XElement(
             OdtNamespaces.Text + "list",
             new XAttribute(OdtNamespaces.Text + "style-name", styleName));
-        if (numbering is not null && document.Paragraphs[start].Style.ListKind == ListKind.Numbered)
-            numbering.Carry(root, context);
+        if (series is not null)
+            root.AddAnnotation(new ListSeries(series));
 
         var open = new List<XElement> { root };
         for (int i = start; i < end; i++)
@@ -1216,8 +1234,10 @@ public static partial class OdtWriter
 
                 var nested = new XElement(OdtNamespaces.Text + "list");
                 // A resumed run that begins at a deeper level has no new parent
-                // item to reset that level. Explicit restarts still win below.
-                if (continueNestedAtStart && i == start)
+                // item to reset that level, and nor has an item after one the
+                // body has at the level of what was deleted before it. Explicit
+                // restarts still win below.
+                if (i == start ? continueNestedAtStart : context.JoinedParts.ContainsKey(document.Paragraphs[i - 1]))
                     nested.Add(new XAttribute(OdtNamespaces.Text + "continue-numbering", "true"));
                 host.Add(nested);
                 open.Add(nested);
@@ -1226,6 +1246,10 @@ public static partial class OdtWriter
             if (paragraph.Style.LeftIndent.HasValue || paragraph.Style.FirstLineIndent.HasValue)
                 context.RecordListLevelIndent(styleName, level, paragraph.Style.LeftIndent, paragraph.Style.FirstLineIndent);
 
+            // An item whose text is deleted takes its list from the deletion.
+            bool startsAgain = numbering?.CountItem(paragraph, context).StartsAgain == true;
+            if (AllDeleted(paragraph) && !context.JoinedParts.ContainsKey(paragraph))
+                context.JoinedItems[paragraph] = [new JoinedItem(series, startsAgain)];
             XElement text = BuildParagraph(paragraph, context, inList: true, bodyFlow, styleName);
             AddAnchoredShapes(text, document, i, context);
             if (bodyFlow)
@@ -1235,7 +1259,7 @@ public static partial class OdtWriter
                 text);
             if (paragraph.Style.List is { RestartAt: int restart })
                 item.Add(new XAttribute(OdtNamespaces.Text + "start-value", restart.ToString(CultureInfo.InvariantCulture)));
-            else if (numbering?.StartsAgain(paragraph.Style) == true)
+            else if (startsAgain)
                 item.Add(new XAttribute(OdtNamespaces.Text + "start-value", "1"));
 
             open[^1].Add(item);
@@ -1264,43 +1288,103 @@ public static partial class OdtWriter
     }
 
     /// <summary>
-    /// Names the list each one marked <c>text:continue-numbering</c> carries on
-    /// where a list in another style comes between. LibreOffice carries it on
-    /// from the list straight before only, and starts it again otherwise; the
-    /// attribute stays for a consumer that knows nothing else. This looks at
-    /// what was written, in its order, as a list named before it has been met is
-    /// not carried on either, and shapes are not built in the order they stand.
+    /// How a paragraph that a deletion joined to others, or an item whose text is
+    /// all deleted, was counted: what it counts in, or null, and whether its
+    /// number is stated as one.
     /// </summary>
-    private static void NameContinuedLists(IEnumerable<XElement> content, OdtWriteContext context)
+    private sealed record JoinedItem(object? List, bool StartsAgain);
+
+    /// <summary>
+    /// What the items of a <c>text:list</c> count in: a list definition, or a
+    /// <see cref="PlainNumbering.Series"/>. <see cref="LosesLevel"/> is set for a
+    /// deleted item LibreOffice shows at the top level, whatever level it has:
+    /// one in front of a kept paragraph that is in no list.
+    /// </summary>
+    private sealed record ListSeries(object Key, bool LosesLevel = false);
+
+    /// <summary>
+    /// Has each list carry on the one before it that counts in the same series,
+    /// which ODF starts again otherwise. That one is named
+    /// (<c>text:continue-list</c>). The lists of a definition have a style of
+    /// their own and also say <c>text:continue-numbering</c>, which is enough
+    /// where nothing comes between: LibreOffice follows it only to the list
+    /// straight before.
+    /// </summary>
+    /// <remarks>
+    /// This goes by the order of the file, and so after it is built. LibreOffice
+    /// starts a list again that names one it has not met, and it meets those of
+    /// the deletions, which stand ahead of the body, first. Shapes are not built
+    /// in the order they stand either. Only an item that loses its level names a
+    /// list of the body: a reader that goes back to it counts it there, and
+    /// LibreOffice does not, where it would move every number after it.
+    /// </remarks>
+    private static void ContinueLists(IEnumerable<XElement> regions, IEnumerable<XElement> content, OdtWriteContext context)
     {
-        XName styleName = OdtNamespaces.Text + "style-name";
-        XName continueNumbering = OdtNamespaces.Text + "continue-numbering";
-        var lastInStyle = new Dictionary<string, XElement>(StringComparer.Ordinal);
-        var regions = context.Regions.ToDictionary(static region => (string)region.Attribute(OdtNamespaces.Text + "id")!);
+        var met = new Dictionary<object, XElement>(ReferenceEqualityComparer.Instance);
         string? before = null;
-        foreach (XElement element in content.DescendantsAndSelf())
+        Dictionary<XElement, XElement> apart = ListsToSetApart();
+        foreach (XElement list in regions.Descendants(OdtNamespaces.Text + "list"))
+            Link(list, deleted: true);
+        foreach (XElement list in content.DescendantsAndSelf(OdtNamespaces.Text + "list"))
+            Link(list, deleted: false);
+        foreach ((XElement list, XElement inBody) in apart)
+            ContinueList(list, inBody, context);
+
+        // The lists of items that lose their level, by the body's list before their mark.
+        Dictionary<XElement, XElement> ListsToSetApart()
         {
-            // A reader puts the paragraph at a deletion's mark in the list the
-            // region has it in. Where that one starts again, it and not the
-            // body's is what the next list in the style carries on.
-            if (element.Name == OdtNamespaces.Text + "change" &&
-                regions.TryGetValue((string?)element.Attribute(OdtNamespaces.Text + "change-id") ?? string.Empty, out XElement? region))
+            var found = new Dictionary<XElement, XElement>();
+            ILookup<string?, XElement> losing = regions
+                .SelectMany(static region => region.Descendants(OdtNamespaces.Text + "list")
+                    .Where(static list => list.Annotation<ListSeries>()?.LosesLevel == true)
+                    .Select(list => (Id: (string?)region.Attribute(OdtNamespaces.Text + "id"), List: list)))
+                .ToLookup(static entry => entry.Id, static entry => entry.List);
+            if (losing.Count == 0)
+                return found;
+
+            var latest = new Dictionary<object, XElement>(ReferenceEqualityComparer.Instance);
+            foreach (XElement element in content.DescendantsAndSelf())
             {
-                foreach (XElement list in region.Descendants(OdtNamespaces.Text + "list"))
+                if (element.Name == OdtNamespaces.Text + "change")
                 {
-                    if (list.Attribute(continueNumbering) is null && (string?)list.Attribute(styleName) is string started)
-                        lastInStyle.Remove(started);
+                    foreach (XElement list in losing[(string?)element.Attribute(OdtNamespaces.Text + "change-id")])
+                    {
+                        if (latest.TryGetValue(list.Annotation<ListSeries>()!.Key, out XElement? inBody))
+                            found[list] = inBody;
+                    }
+                }
+                else if (element.Annotation<ListSeries>()?.Key is object series)
+                {
+                    latest[series] = element;
                 }
             }
 
-            // A list without a style is a level of the one it is in.
-            if (element.Name != OdtNamespaces.Text + "list" || (string?)element.Attribute(styleName) is not string style)
-                continue;
+            return found;
+        }
 
-            if (style != before && (string?)element.Attribute(continueNumbering) == "true" &&
-                lastInStyle.TryGetValue(style, out XElement? earlier))
-                ContinueList(element, earlier, context);
-            lastInStyle[style] = element;
+        void Link(XElement list, bool deleted)
+        {
+            // A list without a style is a level of the one it is in.
+            if ((string?)list.Attribute(OdtNamespaces.Text + "style-name") is not string style)
+                return;
+
+            if (list.Annotation<ListSeries>()?.Key is object series && !apart.ContainsKey(list))
+            {
+                bool carriesOn = met.TryGetValue(series, out XElement? earlier);
+                bool defined = series is ListDefinition;
+
+                // A reader meets a deletion's list at its mark, after the one it
+                // is cut from, and that only through the style.
+                if (defined && (carriesOn || deleted))
+                    list.SetAttributeValue(OdtNamespaces.Text + "continue-numbering", "true");
+                if (carriesOn && (!defined || style != before))
+                    ContinueList(list, earlier!, context);
+
+                // The body's lists name each other, and a deletion's its first.
+                if (!carriesOn || !deleted)
+                    met[series] = list;
+            }
+
             before = style;
         }
     }
@@ -1318,51 +1402,57 @@ public static partial class OdtWriter
         private ListNumberer _model = new();
         private ListNumberer _written = new();
 
-        /// <summary>The list the next numbered item carries on, if any.</summary>
-        public XElement? List { get; private set; }
-
-        /// <summary>True while the regions of a deleted stretch are written.</summary>
-        public bool InDeletion { get; set; }
-
         /// <summary>
-        /// Has a list of numbered items carry on the one before, and the next
-        /// carry on this. A deletion's region stands ahead of the body, whose
-        /// lists carry on one another rather than the region's.
+        /// What the numbered items up to the next paragraph in no list count in:
+        /// an object of no content, told apart by reference.
         /// </summary>
-        public void Carry(XElement list, OdtWriteContext context)
-        {
-            if (List is not null)
-                ContinueList(list, List, context);
-            if (List is null || !InDeletion)
-                List = list;
-        }
+        public object Series { get; private set; } = new();
+
+        /// <summary>True once the series has a numbered item.</summary>
+        public bool Begun { get; private set; }
 
         /// <summary>A paragraph in no list: the next number is one.</summary>
         public void Restart()
         {
-            List = null;
+            Series = new object();
+            Begun = false;
             _model = new ListNumberer();
             _written = new ListNumberer();
         }
 
         /// <summary>
-        /// Counts the deleted paragraphs a deletion joined to the front of
-        /// <paramref name="paragraph"/>. The model has them, and the body not:
-        /// their region has each in a list of its own.
+        /// Counts the paragraphs a deletion joined in <paramref name="paragraph"/>,
+        /// once, and returns how the first was, which is the one the body has it as
+        /// (<see cref="JoinedStyle"/>). Null for any other paragraph.
         /// </summary>
-        public void CountDeletedBefore(RichTextParagraph paragraph, OdtWriteContext context)
+        public JoinedItem? CountJoined(RichTextParagraph paragraph, OdtWriteContext context)
         {
             if (!context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? parts))
-                return;
+                return null;
 
-            foreach (ParagraphStyle part in parts.SkipLast(1))
+            if (!context.JoinedItems.TryGetValue(paragraph, out JoinedItem[]? items))
+                context.JoinedItems[paragraph] = items = [.. parts.Select(Count)];
+            return items[0];
+
+            JoinedItem Count(ParagraphStyle part)
             {
-                if (part is { List: null, ListKind: ListKind.None })
+                if (part.List is ListReference reference)
+                    return new JoinedItem(reference.Definition, false);
+                if (part.ListKind == ListKind.None)
                     Restart();
-                else if (part.List is null)
-                    _model.Advance(part with { IndentLevel = ItemLevel(part) });
+                bool startsAgain = part.ListKind != ListKind.None && StartsAgain(part);
+                return new JoinedItem(part.ListKind == ListKind.Numbered ? Series : null, startsAgain);
             }
         }
+
+        /// <summary>What <see cref="StartsAgain"/> would return for an item counted next.</summary>
+        public bool WouldStartAgain(ParagraphStyle style) =>
+            style is { List: null, ListKind: ListKind.Numbered } &&
+            new PlainNumbering { _model = _model.Snapshot(), _written = _written.Snapshot() }.StartsAgain(style);
+
+        /// <summary>Counts an item of no joined paragraph, or returns how the joined one was counted.</summary>
+        public JoinedItem CountItem(RichTextParagraph paragraph, OdtWriteContext context) =>
+            CountJoined(paragraph, context) ?? new JoinedItem(Series, StartsAgain(paragraph.Style));
 
         /// <summary>
         /// Counts an item, and returns whether its number has to be stated as
@@ -1373,7 +1463,10 @@ public static partial class OdtWriter
         {
             int level = ItemLevel(style);
             string? label = _model.Advance(style with { IndentLevel = level });
-            if (style.ListKind != ListKind.Numbered || level > ListDefinition.MaxLevels)
+            if (style.ListKind != ListKind.Numbered)
+                return false;
+            Begun = true;
+            if (level > ListDefinition.MaxLevels)
                 return false;
 
             var item = new ListReference(Levels, level - 1);
@@ -1435,6 +1528,32 @@ public static partial class OdtWriter
         }
 
         return content;
+    }
+
+    /// <summary>
+    /// What the body has a kept paragraph as where a deletion joined others to
+    /// the front of it, the first of them in <paramref name="first"/>. A list
+    /// item keeps its list whatever is joined to it, and hands it to that first
+    /// one, which was then counted in it and stayed an item when the deletion
+    /// was rejected. So the body has the kept item where the first deleted
+    /// paragraph was, and the deletion's last paragraph puts it back in its own
+    /// list. A paragraph in no list hands the first one nothing, and stays.
+    /// </summary>
+    private static ParagraphStyle JoinedStyle(ParagraphStyle kept, ParagraphStyle first, OdtWriteContext context)
+    {
+        if (kept is { List: null, ListKind: ListKind.None } || context.IsOutlineHeading(kept))
+            return kept;
+
+        return first is { List: null, ListKind: ListKind.None } || context.IsOutlineHeading(first)
+            ? kept with { List = null, ListKind = ListKind.None, IndentLevel = 0, LeftIndent = null, FirstLineIndent = null }
+            : kept with
+            {
+                List = first.List,
+                ListKind = first.ListKind,
+                IndentLevel = first.IndentLevel,
+                LeftIndent = first.LeftIndent,
+                FirstLineIndent = first.FirstLineIndent,
+            };
     }
 
     /// <summary>
@@ -1685,6 +1804,7 @@ public static partial class OdtWriter
         string[] parts = paragraph.Text.Substring(offset, length).Split(DeletedBreak);
         var written = new List<XElement>(parts.Length);
         context.JoinedParts.TryGetValue(paragraph, out ParagraphStyle[]? partStyles);
+        context.JoinedItems.TryGetValue(paragraph, out JoinedItem[]? items);
         int firstPart = paragraph.Text.AsSpan(0, offset).Count(DeletedBreak);
 
         // An item whose text is all deleted is empty in the body, and a reader
@@ -1752,16 +1872,28 @@ public static partial class OdtWriter
                 return text;
             }
 
-            int level = Math.Clamp(style.List is ListReference item ? item.Level + 1 : Math.Max(1, style.IndentLevel), 1, MaxListLevels);
+            int level = ItemLevel(style);
             if (style.LeftIndent.HasValue || style.FirstLineIndent.HasValue)
                 context.RecordListLevelIndent(listStyle, level, style.LeftIndent, style.FirstLineIndent);
+            JoinedItem? counted = items is not null && index < items.Length ? items[index] : null;
             XElement block = new XElement(OdtNamespaces.Text + "list-item", text);
+            if ((style.List?.RestartAt ?? (counted?.StartsAgain == true ? 1 : null)) is int start)
+                block.Add(new XAttribute(OdtNamespaces.Text + "start-value", start.ToString(CultureInfo.InvariantCulture)));
             for (int nesting = level; nesting > 1; nesting--)
-                block = new XElement(OdtNamespaces.Text + "list-item", new XElement(OdtNamespaces.Text + "list", block));
-            written.Add(new XElement(
+            {
+                block = new XElement(OdtNamespaces.Text + "list-item", new XElement(OdtNamespaces.Text + "list",
+                    new XAttribute(OdtNamespaces.Text + "continue-numbering", "true"), block));
+            }
+            var list = new XElement(
                 OdtNamespaces.Text + "list",
                 new XAttribute(OdtNamespaces.Text + "style-name", listStyle),
-                block));
+                block);
+            if (counted?.List is not null)
+            {
+                list.AddAnnotation(new ListSeries(counted.List, LosesLevel: index == 0 && level > 1 &&
+                    paragraph.Style is { List: null, ListKind: ListKind.None } && DeletedBeforeFirstBreak(paragraph)));
+            }
+            written.Add(list);
             return text;
         }
 
@@ -3184,7 +3316,7 @@ public static partial class OdtWriter
                 parts));
         }
 
-        NameContinuedLists(masterPages, context);
+        ContinueLists([], masterPages, context);
 
         var runningStyles = new List<XElement>();
         for (int i = shapesBefore; i < context.ShapeStyles.Count; i++)
@@ -3397,6 +3529,12 @@ public static partial class OdtWriter
         /// joined paragraph (see <see cref="RecordJoinedParts"/>).
         /// </summary>
         public Dictionary<RichTextParagraph, ParagraphStyle[]> JoinedParts { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>
+        /// How the paragraphs of <see cref="JoinedParts"/> were counted, in the same
+        /// order, and the items whose text is all deleted.
+        /// </summary>
+        public Dictionary<RichTextParagraph, JoinedItem[]> JoinedItems { get; } = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>The <c>text:changed-region</c> of every change written so far.</summary>
         public IReadOnlyList<XElement> Regions => _regions;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
 
@@ -104,6 +105,17 @@ internal sealed record OdtReadContext(
     private readonly Dictionary<string, ListDefinition> _lastListByStyle = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ListDefinition> _listsById = new(StringComparer.Ordinal);
 
+    /// <summary>The lists that continue one of a deletion not read yet, by its id.</summary>
+    private readonly Dictionary<string, ListDefinition> _deletedListsAwaited = new(StringComparer.Ordinal);
+
+    private HashSet<string>? _deletedListIds;
+
+    private HashSet<string> DeletedListIds => _deletedListIds ??= [.. Regions.Values
+        .SelectMany(static region => region.Deleted)
+        .SelectMany(static block => block.DescendantsAndSelf(OdtNamespaces.Text + "list"))
+        .Select(static list => (string?)list.Attribute(OdtNamespaces.Xml + "id"))
+        .OfType<string>()];
+
     private readonly Dictionary<string, ListDefinition> _numberedParagraphLists = new(StringComparer.Ordinal);
 
     /// <summary>Numbered paragraphs with the same list-id count in one independent list.</summary>
@@ -126,7 +138,9 @@ internal sealed record OdtReadContext(
     /// (ODF 1.3 §5.3.1): <c>text:continue-list</c> names the <c>xml:id</c> of the
     /// list it carries on, and <c>text:continue-numbering="true"</c> carries on
     /// the last list in the same style, which is how LibreOffice reads it. A
-    /// list split by a table or a heading is written that way.
+    /// list split by a table or a heading is written that way. The lists of a
+    /// deletion stand ahead of the body but are read at its mark, so a list can
+    /// name one of them before that is read.
     /// </remarks>
     public ListDefinition? StartList(ListDefinition? style, string? styleName, string? id, bool continueNumbering, string? continueList)
     {
@@ -135,11 +149,18 @@ internal sealed record OdtReadContext(
 
         ListDefinition? list = null;
         if (!string.IsNullOrEmpty(continueList))
-            _listsById.TryGetValue(continueList, out list);
+        {
+            if (!_listsById.TryGetValue(continueList, out list))
+                _deletedListsAwaited.TryGetValue(continueList, out list);
+        }
+        if (list is null && !string.IsNullOrEmpty(id))
+            _deletedListsAwaited.Remove(id, out list);
         if (list is null && continueNumbering && !string.IsNullOrEmpty(styleName))
             _lastListByStyle.TryGetValue(styleName, out list);
         list ??= style.Copy();
 
+        if (!string.IsNullOrEmpty(continueList) && !_listsById.ContainsKey(continueList) && DeletedListIds.Contains(continueList))
+            _deletedListsAwaited.TryAdd(continueList, list);
         if (!string.IsNullOrEmpty(id))
             _listsById[id] = list;
         if (!string.IsNullOrEmpty(styleName))
