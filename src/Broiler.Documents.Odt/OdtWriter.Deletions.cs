@@ -190,8 +190,9 @@ public static partial class OdtWriter
     /// in. The last region ends the deletion with an empty paragraph in that
     /// paragraph's own style.
     /// </summary>
-    private static List<XElement> BuildDeletedStretch(DeletedStretch stretch, OdtWriteContext context)
+    private static List<XElement> BuildDeletedStretch(DeletedStretch stretch, PlainNumbering numbering, OdtWriteContext context)
     {
+        numbering.InDeletion = true;
         var marks = new List<XElement>();
         var pieces = new List<DeletedPiece>();
         TextRevision? current = null;
@@ -233,6 +234,7 @@ public static partial class OdtWriter
         }
 
         Close(null, new DeletedPiece(-1, 0, 0));
+        numbering.InDeletion = false;
         return marks;
 
         void Close(TextRevision? next, DeletedPiece? followedBy)
@@ -246,13 +248,13 @@ public static partial class OdtWriter
                     pieces.Add(new DeletedPiece(-1, 0, 0));
                 marks.Add(new XElement(
                     OdtNamespaces.Text + "change",
-                    new XAttribute(OdtNamespaces.Text + "change-id", context.AddRegion(current, BuildDeletedPieces(stretch, pieces, context)))));
+                    new XAttribute(OdtNamespaces.Text + "change-id", context.AddRegion(current, BuildDeletedPieces(stretch, pieces, numbering, context)))));
             }
             else if (current is not null && followedBy is DeletedPiece { Paragraph: >= 0 } only && only.End > only.Start)
             {
                 marks.Add(new XElement(
                     OdtNamespaces.Text + "change",
-                    new XAttribute(OdtNamespaces.Text + "change-id", context.AddRegion(current, BuildDeletedPieces(stretch, [only], context)))));
+                    new XAttribute(OdtNamespaces.Text + "change-id", context.AddRegion(current, BuildDeletedPieces(stretch, [only], numbering, context)))));
             }
 
             pieces.Clear();
@@ -260,7 +262,8 @@ public static partial class OdtWriter
         }
     }
 
-    private static XElement[] BuildDeletedPieces(DeletedStretch stretch, IReadOnlyList<DeletedPiece> pieces, OdtWriteContext context)
+    private static XElement[] BuildDeletedPieces(DeletedStretch stretch, IReadOnlyList<DeletedPiece> pieces,
+        PlainNumbering numbering, OdtWriteContext context)
     {
         var written = new List<XElement>();
         for (int i = 0; i < pieces.Count;)
@@ -273,13 +276,14 @@ public static partial class OdtWriter
             if (whole > i)
             {
                 int to = pieces[whole - 1].Table?.ParagraphEnd ?? pieces[whole - 1].Paragraph + 1;
-                written.AddRange(BuildBlocks(stretch.Content, stretch.Content.Tables, pieces[i].Paragraph, to, context));
+                written.AddRange(BuildBlocks(stretch.Content, stretch.Content.Tables, pieces[i].Paragraph, to, context,
+                    numbering: numbering));
                 i = whole;
                 continue;
             }
 
             RichTextDocument part = RichTextDocument.FromParagraphs([PartOf(pieces[i])]);
-            written.AddRange(BuildBlocks(part, part.Tables, 0, 1, context));
+            written.AddRange(BuildBlocks(part, part.Tables, 0, 1, context, numbering: numbering));
             i++;
         }
 
