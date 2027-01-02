@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Broiler.Documents.Cli.Documents;
 using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.Model;
+using Broiler.Documents.Tables;
 
 namespace Broiler.Documents.Cli.Commands;
 
@@ -168,6 +169,12 @@ public static class ExtractCommand
         }
 
         var extractedTables = TableExtractor.ExtractAll(loaded.Document, options, tableIndices);
+        if (tableIndices.Exists(index => HiddenCells.HoldText(loaded.Document, loaded.Document.Tables[index])))
+        {
+            context.Warn(range is null
+                ? HiddenCells.ShownMessage
+                : "A sheet hides rows or columns with text in them. What the range covers of it was written as well.");
+        }
         string? outTemplate = context.Line.Has("out") ? context.Line.Require("out") : null;
         bool perTableTemplate = outTemplate is not null &&
             outTemplate != DocumentIo.StandardStreamToken &&

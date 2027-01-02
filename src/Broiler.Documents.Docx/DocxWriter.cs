@@ -32,6 +32,8 @@ public static partial class DocxWriter
             context.AddParagraphStyle(style);
         context.DocumentDefaults = BuildDocumentDefaults(document, context);
         context.DefaultParagraphStyle = BuildDefaultParagraphStyle(document, context);
+        if (HiddenCells.HoldText(document))
+            context.AddDiagnosticOnce("docx.table.hidden", HiddenCells.ShownMessage);
         if (document.Sections.Any(section => section.Hidden))
             context.AddDiagnosticOnce("docx.section.hidden", "Hidden section visibility was not written; its retained content is exported as visible paragraphs.");
         BuildRunningParts(document, context);

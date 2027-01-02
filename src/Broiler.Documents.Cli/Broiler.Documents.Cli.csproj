@@ -70,6 +70,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Broiler.Documents.Cli.Tests" />
+    <Compile Include="..\Shared\Tables\HiddenCells.cs" Link="Tables\HiddenCells.cs" />
     <Compile Include="..\Shared\Spreadsheets\SheetBand.cs" Link="Documents\SheetBand.cs" />
     <Compile Include="..\Shared\Spreadsheets\SheetFields.cs" Link="Documents\SheetFields.cs" />
   </ItemGroup>

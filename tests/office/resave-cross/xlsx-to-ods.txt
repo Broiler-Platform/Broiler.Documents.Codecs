@@ -10,7 +10,6 @@ xlsx/pass/CVE-2017-0199-1.xlsx
 xlsx/pass/CVE-2017-0199-2.xlsx
 xlsx/pivottable_bool_field_filter.xlsx
 xlsx/tableref-column-linebreak.xlsx
-xlsx/tdf100034.xlsx
 xlsx/tdf100709.xlsx
 xlsx/tdf118668.xlsx
 xlsx/tdf122336.xlsx

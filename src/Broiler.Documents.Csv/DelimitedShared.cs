@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Broiler.Documents.Model;
+using Broiler.Documents.Tables;
 using Broiler.Documents.Text;
 
 namespace Broiler.Documents.Csv;
@@ -417,6 +418,8 @@ internal sealed class DelimitedTableWriter
     private void WriteTable(DocumentTable table)
     {
         ReportTableLayout(table);
+        if (HiddenCells.HoldText(_document, table))
+            ReportOnce(CsvDiagnosticCodes.TableHidden, HiddenCells.ShownMessage);
 
         int columns = 1;
         foreach (TableRow row in table.Rows)

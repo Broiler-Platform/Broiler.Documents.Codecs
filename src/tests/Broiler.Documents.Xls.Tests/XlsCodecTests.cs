@@ -179,6 +179,15 @@ public sealed class XlsCodecTests
         Assert.Equal(2, result.Document.Tables[0].Rows[2].Cells[0].RowSpan);
     }
 
+    [Fact]
+    public void A_Column_Without_A_Width_Is_Hidden()
+    {
+        XlsReadResult result = Read(File([], [new("Grid", [Col(0, 2560, 0), Col(1, 0, 0), Number(0, 1, 31)])]));
+
+        Assert.Equal([false, true], Assert.Single(result.Workbook!.Sheets).Columns!.Select(column => column.Hidden));
+        Assert.Equal(48, result.Workbook.Sheets[0].ColumnWidths[1]);
+    }
+
     [Theory]
     [InlineData(false, 59, 60, 61)]
     [InlineData(true, 1462, 1462.5, 1463)]

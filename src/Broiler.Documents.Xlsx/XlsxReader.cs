@@ -533,17 +533,25 @@ internal static class XlsxReader
                     && min >= 1 && max >= min && max <= MaxWorksheetColumns)
                 {
                     double? ptWidth = null;
+                    bool colHidden = (string?)col.Attribute("hidden") is "1" or "true";
                     if (double.TryParse((string?)col.Attribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
                         && double.IsFinite(width))
                     {
                         ptWidth = XlsxColumnWidth.ToPoints(width, digitWidth);
+                        // Excel shows nothing of a column that is 0 wide. It is a hidden one of the usual
+                        // width here, since an ODS has no width of 0.
+                        if (ptWidth == 0)
+                        {
+                            colHidden = true;
+                            ptWidth = defaultColumnWidth > 0 ? defaultColumnWidth : SpreadsheetColumnWidth.Default(digitWidth);
+                        }
+
                         while (columnWidths.Count < max)
                             columnWidths.Add(defaultColumnWidth);
                         for (int c = min - 1; c < max; c++)
                             columnWidths[c] = ptWidth.Value;
                     }
 
-                    bool colHidden = (string?)col.Attribute("hidden") is "1" or "true";
                     int colOutline = 0;
                     if (int.TryParse((string?)col.Attribute("outlineLevel"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedOl))
                         colOutline = parsedOl;

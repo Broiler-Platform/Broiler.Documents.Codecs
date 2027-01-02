@@ -62,7 +62,8 @@ affect outcomes separately from the producer name.
 The result carries a `SpreadsheetWorkbook` and its projection through
 `RichTextDocument` for existing table and `--sheet` consumers. The matrix
 uses the most severe outcome for the file. A successful row may carry a
-warning where stated. The workbook model can carry hidden rows and columns.
+warning where stated. The workbook model can carry hidden rows and columns. A
+column that is 0 wide is a hidden one of the usual width, as [from an XLSX](xlsx.md).
 The worksheet has no visibility field, so hidden sheets stay out of both the
 typed result and the table projection.
 

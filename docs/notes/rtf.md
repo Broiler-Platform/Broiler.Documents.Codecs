@@ -631,6 +631,7 @@ caller asked for that this codec does not do.
 | `rtf.pagebreak.dropped` | Warning | Write | A page or column break on a header, footer, or shape paragraph was not written; there is no page for it to start. |
 | `rtf.paragraph.pagination` | Warning | Write | Widow and orphan lines other than two on both sides, or none, were reduced to on or off. Once per write. |
 | `rtf.sections` | Warning | Write | The document's sections, each with columns and margins of its own, were not written; the page and its columns were written for the whole document. |
+| `rtf.table.hidden` | Warning | Write | A sheet hides rows or columns with text in them. That text was written as well, and is visible now. |
 | `rtf.section.hidden` | Warning | Write | Hidden section visibility was not written; the retained content is exported as visible paragraphs. |
 | `rtf.table.flattened` | Warning | Write | A table was written as its cell paragraphs, in row order; this codec carries no table structure. |
 | `rtf.note.nested` | Warning | Write | A note cited inside a note was dropped; RTF cannot nest them. |

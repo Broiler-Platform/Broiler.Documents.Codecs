@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Broiler.Documents.LegacyOffice;
 using Broiler.Documents.Model;
+using Broiler.Documents.Tables;
 using static Broiler.Documents.LegacyOffice.CompoundFileWriter;
 
 namespace Broiler.Documents.Doc;
@@ -223,6 +224,9 @@ internal sealed partial class DocWriter(DocumentWriteRequest request, List<Docum
             edges[i + 1] = checked(edges[i] + width);
             Check(edges[i + 1] <= 31680, "table", "The table width exceeds the DOC range.");
         }
+
+        if (HiddenCells.HoldText(document, table))
+            Warn("table-hidden", HiddenCells.ShownMessage);
 
         int index = table.ParagraphIndex;
         foreach (TableRow row in table.Rows)

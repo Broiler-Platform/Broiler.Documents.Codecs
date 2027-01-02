@@ -55,6 +55,7 @@ unbounded expansion would be an out-of-memory denial of service:
 |---|---|
 | Each `<table:table>` sheet | A `DocumentTable` in the `RichTextDocument`; `table:name` is `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
 | Explicit column and row styles | Column widths and row heights |
+| `table:visibility="collapse"` or `"filter"` on a column or row | A hidden column or row, which `broilerdoc` [does not draw](../roadmap.md#spreadsheet-formats). A group with `table:display="false"` is not enough, as in Calc |
 | Cell styles | Solid RGB fills and data-style references for fixed-decimal numbers, grouping, percentages and prefix currency symbols |
 | `string` cell | `office:string-value` or nested `<text:p>` elements |
 | `float` / `currency` / `percentage` cell | `office:value` |

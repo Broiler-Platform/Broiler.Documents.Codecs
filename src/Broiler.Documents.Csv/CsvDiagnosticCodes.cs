@@ -45,6 +45,9 @@ public static class CsvDiagnosticCodes
     /// <summary>Column widths, borders, shading, padding, row heights or header rows were not written.</summary>
     public const string TableLayout = "csv.table.layout";
 
+    /// <summary>A sheet hides rows or columns with text in them, and that text was written as well.</summary>
+    public const string TableHidden = "csv.table.hidden";
+
     /// <summary>Character formatting or a link target was not written.</summary>
     public const string InlineStyle = "csv.inline-style";
 

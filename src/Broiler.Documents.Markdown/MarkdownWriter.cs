@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Broiler.Documents.Model;
 using Broiler.Documents.Resources;
+using Broiler.Documents.Tables;
 
 namespace Broiler.Documents.Markdown;
 
@@ -26,6 +27,8 @@ public static class MarkdownWriter
             writeOptions.Metadata,
             DocumentMetadataReport.StatedFields(writeOptions.Metadata),
             diagnostics);
+        if (HiddenCells.HoldText(document))
+            diagnostics.Add(DocumentDiagnostic.Warning("markdown.table.hidden", HiddenCells.ShownMessage));
         if (document.Sections.Any(section => section.Hidden))
             diagnostics.Add(DocumentDiagnostic.Warning("markdown.section.hidden",
                 "Hidden section visibility was not written; its retained content is exported as visible paragraphs."));

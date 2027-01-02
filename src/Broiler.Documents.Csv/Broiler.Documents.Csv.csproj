@@ -17,4 +17,7 @@
     <PackageReference Include="Broiler.Documents" />
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Tables\HiddenCells.cs" Link="Tables\HiddenCells.cs" />
+  </ItemGroup>
 </Project>

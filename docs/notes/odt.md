@@ -680,6 +680,7 @@ problem document lost.
 | `document.metadata.narrowed` | A property reached `meta.xml` in a reduced form — ODF's `meta:initial-creator` holds one name, so authors past the first are not written. |
 | `document.metadata.dropped` | A property ODF states no equivalent for was not written; the message names the fields. |
 | `odt.link` | A hyperlink target the shared predicate refuses was written as plain text. |
+| `odt.table.hidden` | A sheet hides rows or columns with text in them. That text was written as well, and is visible now. |
 | `odt.image.placeholder` | An object replacement character with no image attached was dropped. |
 | `odt.image.size` | An image carried no display size and was written one inch square. |
 | `odt.image.omitted` | The caller's resource policy did not permit passing a picture on; the writer's counterpart to `odt.image.denied`. |

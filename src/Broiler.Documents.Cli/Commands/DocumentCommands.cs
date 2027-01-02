@@ -10,6 +10,7 @@ using Broiler.Documents.Cli.Infrastructure;
 using Broiler.Documents.FormatCodes;
 using Broiler.Documents.Model;
 using Broiler.Documents.Resources;
+using Broiler.Documents.Tables;
 
 namespace Broiler.Documents.Cli.Commands;
 
@@ -691,6 +692,10 @@ public static class DocumentCommands
         }
 
         context.Report($"wrote {destination} as {codec.Descriptor.Name} ({result.BytesWritten} bytes, {result.Status})");
+
+        // Said without --verbose too: whoever passes the file on has to know what can be read in it.
+        if (result.Diagnostics.Any(diagnostic => diagnostic.Message == HiddenCells.ShownMessage))
+            context.Warn(HiddenCells.ShownMessage);
 
         return DocumentReport.ApplyFailOn(
             readDiagnostics.Concat(result.Diagnostics),
