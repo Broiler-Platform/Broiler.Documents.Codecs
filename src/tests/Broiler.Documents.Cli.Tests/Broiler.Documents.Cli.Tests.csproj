@@ -32,4 +32,7 @@
     <Using Include="Broiler.Documents.Pagination" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\OdfRepacker.cs" Link="OdfRepacker.cs" />
+  </ItemGroup>
 </Project>

@@ -13,21 +13,30 @@ projected both ways to and from `RichTextDocument`. Rights are in the
 
 | Input evidence | Confidence |
 |---|---|
-| `.ods`, `.ots` extension, or media type `application/vnd.oasis.opendocument.spreadsheet`, `application/vnd.oasis.opendocument.spreadsheet-template`, and ZIP prefix contains an uncompressed `mimetype` entry with value `application/vnd.oasis.opendocument.spreadsheet` | Certain |
-| The same hint with valid ZIP magic (`PK\x03\x04`) | High |
-| ZIP magic (`PK\x03\x04`) and uncompressed `mimetype` entry for ODS without hint | High |
-| Extension or media type hint alone without matching prefix bytes | Low |
-| No hint and no ZIP magic | No match |
+| ZIP prefix with a `mimetype` entry holding `application/vnd.oasis.opendocument.spreadsheet` | Certain |
+| The same with the template type, or with another type | High, or no match even with a hint |
+| No `mimetype` entry in the prefix, and a manifest that states a type for `/` | High for the two spreadsheet types, otherwise no match |
+| `content.xml` and `META-INF/manifest.xml` entries, and no type in the prefix | Medium; High with the hint |
+| The hint (`.ods` or `.ots`, or the media type) with ZIP magic (`PK\x03\x04`) only | High |
+| The hint without matching prefix bytes | Low |
+| No hint, and ZIP magic alone or none | No match |
+
+The `mimetype` entry should be first and stored, but tools that repack a package
+deflate it, move it, or write its size only in a data descriptor after it, and
+LibreOffice opens the result. The probe reads all of these from the prefix, with
+at most 128 bytes of a label and 16 KiB of a manifest inflated. It follows a data
+descriptor only where that has its signature and states the distance to it. An
+ODT is told apart [the same way](odt.md#probe-policy). In LibreOffice's test data
+`tdf129940.ods` has a deflated label, and `tdf170292.ods` and
+`too-many-cols-rows.ods` have it after `content.xml`.
 
 ## Reading
 
-ODF part 2 §3.3 has the `mimetype` file stored first in the ZIP archive,
-uncompressed (`CompressionLevel.NoCompression`). The reader checks:
+The reader does not look at the `mimetype` entry, which is the probe's. It reads:
 
-1. `mimetype`: a valid OASIS spreadsheet MIME type.
-2. `META-INF/manifest.xml`: part paths and content types.
-3. `content.xml`: the document body and its `<office:spreadsheet>` element.
-4. `styles.xml`: shared styles and formatting definitions.
+1. `META-INF/manifest.xml`: part paths, content types and encryption.
+2. `content.xml`: the document body and its `<office:spreadsheet>` element.
+3. `styles.xml`: shared styles and formatting definitions.
 
 Repeated rows and columns are expanded within bounds, since packages often
 state e.g. `table:number-rows-repeated="1048500"` on empty trailing rows and

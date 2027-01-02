@@ -58,39 +58,42 @@ public sealed class OdsDocumentCodec : DocumentCodec
         }
 
         OdfZipPrefixInfo info = OdfZipPrefixScanner.Inspect(span);
-        if (info.MediaType is not null)
+        if ((info.MediaType ?? info.ManifestMediaType) is { } mediaType)
         {
-            if (info.MediaType.Equals(PackageMediaType, StringComparison.Ordinal))
+            if (mediaType.Equals(PackageMediaType, StringComparison.Ordinal))
             {
                 return DocumentProbeResult.Match(
-                    DocumentProbeConfidence.Certain,
+                    info.MediaType is null ? DocumentProbeConfidence.High : DocumentProbeConfidence.Certain,
                     Descriptor.Name,
                     PackageMediaType,
                     info.BytesConsumed,
-                    "Matched the standard uncompressed ODF mimetype entry.");
+                    info.MediaType is null
+                        ? "Matched the OpenDocument spreadsheet media type in the package manifest."
+                        : "Matched the OpenDocument spreadsheet mimetype entry.");
             }
 
-            if (info.MediaType.Equals(OdsNamespaces.TemplateMediaType, StringComparison.Ordinal))
+            if (mediaType.Equals(OdsNamespaces.TemplateMediaType, StringComparison.Ordinal))
             {
                 return DocumentProbeResult.Match(
                     DocumentProbeConfidence.High,
                     Descriptor.Name,
                     OdsNamespaces.TemplateMediaType,
                     info.BytesConsumed,
-                    "Matched an OpenDocument spreadsheet template mimetype entry.");
+                    "Matched an OpenDocument spreadsheet template media type.");
             }
 
-            return DocumentProbeResult.NoMatch($"ZIP package mimetype was '{info.MediaType}', not ODS.");
+            return DocumentProbeResult.NoMatch($"ZIP package media type was '{mediaType}', not ODS.");
         }
 
         if (info.HasContentPart && info.HasManifest)
         {
+            // Every OpenDocument type has this layout, so only the hint tells them apart.
             return DocumentProbeResult.Match(
-                DocumentProbeConfidence.High,
+                hasOdsHint ? DocumentProbeConfidence.High : DocumentProbeConfidence.Medium,
                 Descriptor.Name,
                 PackageMediaType,
                 info.BytesConsumed,
-                "Matched an OpenDocument package layout with no mimetype entry.");
+                "Matched an OpenDocument package layout that did not state its media type within the prefix.");
         }
 
         if (hasOdsHint)

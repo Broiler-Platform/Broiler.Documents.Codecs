@@ -704,15 +704,20 @@ problem document lost.
 
 ODF was designed to be identifiable from its first bytes, so probing is cheap:
 
-- A leading `mimetype` entry (first in the archive, stored uncompressed, per
-  ODF 1.3 part 2 §3.3) holding the OpenDocument text media type is **certain**,
-  with no filename or MIME hint needed.
+- A `mimetype` entry holding the OpenDocument text media type is **certain**,
+  with no filename or MIME hint needed. ODF 1.3 part 2 §3.3 has it first in the
+  archive and stored uncompressed; one that a ZIP tool deflated, moved, or gave a
+  data descriptor is read as well where the prefix holds it
+  ([limits](ods.md#probe)).
 - The text *template* media type is high confidence: a template holds the same
   body a document does.
 - Any other OpenDocument media type is **not** claimed, even with an `.odt`
   hint. The package says what it is.
-- A ZIP holding `content.xml` and `META-INF/manifest.xml` but no `mimetype`
-  entry is high confidence.
+- Without a `mimetype` entry in the prefix, the media type that the manifest
+  states for the package (`/`) decides: high confidence for the text types, not
+  claimed for another.
+- A ZIP holding `content.xml` and `META-INF/manifest.xml` but no type in the
+  prefix is medium, or high with an `.odt` hint: a spreadsheet looks the same.
 - A ZIP with an `.odt` filename or MIME hint and nothing else is high; a generic
   ZIP with no hint is not claimed.
 - Non-ZIP bytes with an `.odt` or `.fodt` hint are low confidence.
