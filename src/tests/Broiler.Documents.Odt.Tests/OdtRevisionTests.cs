@@ -196,6 +196,67 @@ public sealed class OdtRevisionTests
         }
     }
 
+    [Theory]
+    [InlineData(ListKind.Bullet, false)]
+    [InlineData(ListKind.Numbered, false)]
+    [InlineData(ListKind.Numbered, true)]
+    public void A_Deleted_Item_And_Table_After_A_Kept_Item_Stay_Deleted(ListKind kind, bool defined)
+    {
+        // The kept item's list ran on over the deleted item the deletion starts
+        // at, so the table was written in the body, as kept.
+        var deletion = new TextRevision(RevisionKind.Deletion, "Ben");
+        ParagraphStyle item = ParagraphStyle.Default with { ListKind = kind, IndentLevel = 1 };
+        if (defined)
+            item = item with { List = new ListReference(ListDefinition.PlainNumbers.Copy(), 0) };
+        RichTextParagraph Deleted(string text, ParagraphStyle style) => RichTextParagraph
+            .Create(text, InlineStyle.Default with { Revision = deletion }, style)
+            .WithMarkStyle(InlineStyle.Default with { Revision = deletion });
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("kept").WithParagraphStyle(item), Deleted("gone", item), Deleted("cell", ParagraphStyle.Default),
+            RichTextParagraph.Plain("next").WithParagraphStyle(item), RichTextParagraph.Plain("last").WithParagraphStyle(item),
+        ]).WithTables([new DocumentTable(2, 1, [new TableRow([new TableCell(2, 1, 0)])], [60])]);
+
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(document.Paragraphs.Select(p => p.Text), read.Paragraphs.Select(p => p.Text));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
+        Assert.Equal(document.Paragraphs.Select(p => p.MarkStyle.Revision), read.Paragraphs.Select(p => p.MarkStyle.Revision));
+        Assert.Equal(document.Paragraphs.Select(p => p.StyleAt(0).Revision), read.Paragraphs.Select(p => p.StyleAt(0).Revision));
+        Assert.Equal(2, Assert.Single(read.Tables).ParagraphIndex);
+        Assert.Equal(Labels(document), Labels(read));
+
+        static string?[] Labels(RichTextDocument document)
+        {
+            var body = new ListNumberer();
+            return [.. document.Paragraphs.Select((p, i) => i == 2 ? null : body.Advance(p.Style))];
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Kept_Paragraph_After_A_Deleted_Item_Table_And_Item_Stays_Out_Of_The_List(bool afterItem)
+    {
+        var deletion = new TextRevision(RevisionKind.Deletion, "Ben");
+        ParagraphStyle item = ParagraphStyle.Default with { ListKind = ListKind.Numbered, IndentLevel = 1 };
+        RichTextParagraph Deleted(string text) => RichTextParagraph
+            .Create(text, InlineStyle.Default with { Revision = deletion }, item)
+            .WithMarkStyle(InlineStyle.Default with { Revision = deletion });
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("before").WithParagraphStyle(afterItem ? item : ParagraphStyle.Default),
+            Deleted("gone"), Deleted("cell"), Deleted("gone too"), RichTextParagraph.Plain("kept"),
+        ]).WithTables([new DocumentTable(2, 1, [new TableRow([new TableCell(2, 1, 0)])], [60])]);
+
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(document.Paragraphs.Select(p => p.Text), read.Paragraphs.Select(p => p.Text));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
+        Assert.Equal(document.Paragraphs.Select(p => p.MarkStyle.Revision), read.Paragraphs.Select(p => p.MarkStyle.Revision));
+        Assert.Single(read.Tables);
+    }
+
     [Fact]
     public void A_Page_Break_Before_The_Mark_Starts_The_Page_At_The_First_Deleted_Paragraph_Only()
     {

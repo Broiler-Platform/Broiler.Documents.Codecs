@@ -1,3 +1,5 @@
+using System.Xml.Linq;
+
 namespace Broiler.Documents.Odt.Tests;
 
 /// <summary>
@@ -251,6 +253,107 @@ public sealed class OdtListNumberingTests
         Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
         Assert.Equal(document.Paragraphs.Select(p => p.Style.LeftIndentIn()), read.Paragraphs.Select(p => p.Style.LeftIndentIn()));
         Assert.Equal(Labels(document), Labels(read));
+    }
+
+    [Theory]
+    // A paragraph as its kind and level: n numbered, b bulleted, d in a list
+    // with a definition, p in no list.
+    [InlineData("n1 b1 n1", "1. • 2.")]
+    [InlineData("n1 b2 b2 n1 n1", "1. ◦ ◦ 2. 3.")]
+    [InlineData("n1 n2 b2 n2 n1", "1. a. ◦ b. 2.")]
+    [InlineData("n1 d1 n1", "1. 1. 2.")]
+    // A bullet starts the levels below its own again, and so does the next number.
+    [InlineData("n1 n2 b1 n2 n2 n1", "1. a. • a. b. 2.")]
+    [InlineData("n1 n2 n3 b2 n3 n2", "1. a. i. ◦ i. b.")]
+    // A level that has had no item counts from one, however deep the list began.
+    [InlineData("n2 n1 n1", "a. 1. 2.")]
+    [InlineData("n1 n3 n2", "1. i. a.")]
+    [InlineData("n1 b1 p1 n1", "1. • - 1.")]
+    public void Numbers_Naming_No_List_Count_On_Past_Bullets_And_Other_Lists(string paragraphs, string labels)
+    {
+        ListDefinition definition = ListDefinition.PlainNumbers.Copy();
+        RichTextDocument document = RichTextDocument.FromParagraphs(paragraphs.Split(' ').Select(item =>
+        {
+            int level = item[1] - '0';
+            return item[0] switch
+            {
+                'n' => OdtWriterTests.ListParagraph(item, ListKind.Numbered, level),
+                'b' => OdtWriterTests.ListParagraph(item, ListKind.Bullet, level),
+                'd' => Item(item, definition, level - 1),
+                _ => RichTextParagraph.Plain(item),
+            };
+        }));
+
+        RichTextDocument read = OdtWriterTests.RoundTrip(document);
+
+        Assert.Equal(labels, AllLabels(document));
+        Assert.Equal(labels, AllLabels(read));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
+
+        static string AllLabels(RichTextDocument document)
+        {
+            var numberer = new ListNumberer();
+            return string.Join(" ", document.Paragraphs.Select(p => numberer.Advance(p.Style) ?? "-"));
+        }
+    }
+
+    [Fact]
+    public void A_List_Counted_On_After_Another_Names_The_List_It_Carries_On()
+    {
+        // LibreOffice carries text:continue-numbering on only from the list
+        // straight before, and started the clauses after "other" at four again.
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        var clauses = new ListDefinition([new ListLevel { Template = "(%1)", Start = 4 }]);
+        ListDefinition other = ListDefinition.PlainNumbers.Copy();
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            Item("four", clauses, 0), RichTextParagraph.Plain("between"), Item("five", clauses, 0),
+            Item("other", other, 0), Item("six", clauses, 0), Item("other on", other, 0),
+        ]);
+
+        List<XElement> lists =
+            [.. OdtWriterTests.ReadBodyElement(OdtDocumentCodec.WriteToArray(document)).Elements(text + "list")];
+
+        Assert.Equal(["four", "five", "other", "six", "other on"], lists.Select(list => list.Value));
+        Assert.Equal([null, "true", null, "true", "true"], lists.Select(list => (string?)list.Attribute(text + "continue-numbering")));
+        Assert.Equal(
+            [null, null, null, (string?)lists[1].Attribute(XNamespace.Xml + "id"), (string?)lists[2].Attribute(XNamespace.Xml + "id")],
+            lists.Select(list => (string?)list.Attribute(text + "continue-list")));
+        Assert.NotNull(lists[3].Attribute(text + "continue-list"));
+        Assert.NotNull(lists[4].Attribute(text + "continue-list"));
+        Assert.Equal(["(4)", null, "(5)", "1.", "(6)", "2."], Labels(OdtWriterTests.RoundTrip(document)));
+    }
+
+    [Fact]
+    public void A_List_Never_Carries_On_One_That_Comes_Later_In_The_File()
+    {
+        // The shapes of a paragraph are built last one first. LibreOffice starts
+        // a list again that names one it has not met.
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        ListDefinition clauses = ListDefinition.PlainNumbers.Copy();
+        ListDefinition other = ListDefinition.PlainNumbers.Copy();
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+            [Item("one", clauses, 0), Item("other", other, 0), RichTextParagraph.Plain("anchor"), Item("four", clauses, 0)])
+            .WithShapes(
+            [
+                new DocumentShape(2, 0, 0, 50, 20, paragraphs: [Item("two", clauses, 0), Item("other two", other, 0)]),
+                new DocumentShape(2, 0, 40, 50, 20, paragraphs: [Item("three", clauses, 0)]),
+            ]);
+
+        var met = new HashSet<string>();
+        int named = 0;
+        foreach (XElement list in
+            OdtWriterTests.ReadBodyElement(OdtDocumentCodec.WriteToArray(document)).Descendants(text + "list"))
+        {
+            if ((string?)list.Attribute(text + "continue-list") is string earlier)
+            {
+                Assert.Contains(earlier, met);
+                named++;
+            }
+            if ((string?)list.Attribute(XNamespace.Xml + "id") is string id)
+                Assert.True(met.Add(id));
+        }
+        Assert.NotEqual(0, named);
     }
 
     private static RichTextParagraph Item(string text, ListDefinition definition, int level)
