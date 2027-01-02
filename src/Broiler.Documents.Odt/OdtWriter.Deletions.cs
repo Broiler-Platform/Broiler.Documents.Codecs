@@ -21,7 +21,8 @@ public static partial class OdtWriter
     /// <see cref="Start"/> and <see cref="End"/> index the joined document, and
     /// the text goes on in the paragraph at <see cref="End"/>.
     /// </summary>
-    private sealed record DeletedStretch(int Start, int End, RichTextDocument Marked, RichTextDocument Content, int From, int To, ParagraphStyle Next);
+    private sealed record DeletedStretch(int Start, int End, RichTextDocument Marked, RichTextDocument Content, int From, int To,
+        ParagraphStyle Next, bool OpensWithTable);
 
     /// <summary>
     /// Finds the deleted stretches of <paramref name="joined"/> that hold a
@@ -58,15 +59,14 @@ public static partial class OdtWriter
             content ??= WithoutRevisions(unjoined, context);
             RichTextParagraph first = unjoined.Paragraphs[starts[index]];
             bool opensWithTable = DocumentTable.StartingAt(joined.Tables, index) is not null;
-            context.DeletedStretches[index] = new DeletedStretch(index, end, unjoined, content, starts[index], starts[end], NextStyle(paragraphs[end], context));
+            context.DeletedStretches[index] = new DeletedStretch(index, end, unjoined, content, starts[index], starts[end],
+                NextStyle(paragraphs[end], context), opensWithTable);
             ParagraphStyle host = paragraphs[end].Style;
 
-            // A list item keeps its own formatting whatever is joined to it, and
-            // so would hand it to the first deleted paragraph. The body has the
-            // item as a plain paragraph instead, which the deletion's last
-            // paragraph makes an item again.
-            if (host.List is not null || host.ListKind != ListKind.None)
-                host = host with { List = null, ListKind = ListKind.None, IndentLevel = 0, LeftIndent = null, FirstLineIndent = null };
+            // A table takes nothing of the paragraph after it, which stays as it
+            // is; without its list, LibreOffice showed it without its number.
+            if (!opensWithTable)
+                host = JoinedStyle(host, first.Style, context);
 
             // A reader leaves the breaks of the paragraph it finds with the
             // first deleted paragraph; the last one's break is told by the
@@ -192,7 +192,6 @@ public static partial class OdtWriter
     /// </summary>
     private static List<XElement> BuildDeletedStretch(DeletedStretch stretch, PlainNumbering numbering, OdtWriteContext context)
     {
-        numbering.InDeletion = true;
         var marks = new List<XElement>();
         var pieces = new List<DeletedPiece>();
         TextRevision? current = null;
@@ -234,7 +233,6 @@ public static partial class OdtWriter
         }
 
         Close(null, new DeletedPiece(-1, 0, 0));
-        numbering.InDeletion = false;
         return marks;
 
         void Close(TextRevision? next, DeletedPiece? followedBy)

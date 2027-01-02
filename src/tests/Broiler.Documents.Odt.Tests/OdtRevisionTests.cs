@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Xml.Linq;
 
 namespace Broiler.Documents.Odt.Tests;
 
@@ -194,6 +195,122 @@ public sealed class OdtRevisionTests
             Assert.Equal(document.Paragraphs[i].Style.Alignment, read.Paragraphs[i].Style.Alignment);
             Assert.Equal(document.Paragraphs[i].MarkStyle.IsDeleted, read.Paragraphs[i].MarkStyle.IsDeleted);
         }
+    }
+
+    [Theory]
+    // A paragraph as its kind and level, with a minus where it is deleted: n
+    // numbered, b bulleted, d and e in lists with definitions, p in no list.
+    // The labels follow, with the deletions shown and then hidden.
+    [InlineData("n1 n1- n1 n1", "1. 2. 3. 4.", "1. 2. 3.")]
+    [InlineData("d1 d1- d1 d1", "(4) (5) (6) (7)", "(4) (5) (6)")]
+    [InlineData("b1 b1- b1", "• • •", "• •")]
+    [InlineData("n1 n1- n1- n1 n1- n1", "1. 2. 3. 4. 5. 6.", "1. 2. 3.")]
+    [InlineData("n1- n1 n1", "1. 2. 3.", "1. 2.")]
+    [InlineData("n1 n2 n2- n2 n1", "1. a. b. c. 2.", "1. a. b. 2.")]
+    // What is deleted before an item is not counted with it, nor made an item.
+    [InlineData("p0- d1 d1", "- (4) (5)", "(4) (5)")]
+    [InlineData("p0- n1 n1", "- 1. 2.", "1. 2.")]
+    [InlineData("b1- n1 n1", "• 1. 2.", "1. 2.")]
+    [InlineData("e1- d1 d1", "1) (4) (5)", "(4) (5)")]
+    [InlineData("d1- n1 n1", "(4) 1. 2.", "1. 2.")]
+    [InlineData("d1 p0- d1 d1", "(4) - (5) (6)", "(4) (5) (6)")]
+    [InlineData("n1 b1- n1 n1", "1. • 2. 3.", "1. 2. 3.")]
+    [InlineData("n1 n2- n1 n1", "1. a. 2. 3.", "1. 2. 3.")]
+    [InlineData("d1- d2 d1", "(4) a) (5)", "a) (5)")]
+    [InlineData("d1- d2 d2 d1", "(4) a) b) (5)", "a) b) (5)")]
+    [InlineData("n1 n1- n2 n2 n1", "1. 2. a. b. 3.", "1. a. b. 2.")]
+    [InlineData("d1 d2 d2- d1 d2", "(4) a) b) (5) a)", "(4) a) (5) a)")]
+    // Other lists between.
+    [InlineData("d1 d1- n1 d1", "(4) (5) 1. (6)", "(4) 1. (5)")]
+    [InlineData("n1 n1- b1 n1", "1. 2. • 3.", "1. • 2.")]
+    [InlineData("n1 n1- p0 n1", "1. 2. - 1.", "1. - 1.")]
+    [InlineData("d1 d2- p0 d2 d1", "(4) a) - b) (5)", "(4) - a) (5)")]
+    public void Numbers_Count_On_Past_Deleted_Paragraphs(string paragraphs, string shown, string hidden)
+    {
+        var d = new ListDefinition([new ListLevel { Template = "(%1)", Start = 4 }, new ListLevel { Template = "%2)", Format = ListNumberFormat.LowerLetter }]);
+        var e = new ListDefinition([new ListLevel { Template = "%1)" }]);
+        var deletion = new TextRevision(RevisionKind.Deletion, "Ben");
+        RichTextDocument document = RichTextDocument.FromParagraphs(paragraphs.Split(' ').Select((spec, index) =>
+        {
+            int level = spec[1] - '0';
+            ParagraphStyle style = spec[0] == 'p' ? ParagraphStyle.Default : ParagraphStyle.Default with
+            {
+                ListKind = spec[0] == 'b' ? ListKind.Bullet : ListKind.Numbered,
+                IndentLevel = level,
+                List = spec[0] == 'd' ? new ListReference(d, level - 1) : spec[0] == 'e' ? new ListReference(e, level - 1) : null,
+            };
+            InlineStyle text = spec.EndsWith('-') ? InlineStyle.Default with { Revision = deletion } : InlineStyle.Default;
+            return RichTextParagraph.Create("t" + index, text, style).WithMarkStyle(text);
+        }));
+
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(document.Paragraphs.Select(p => p.Text), read.Paragraphs.Select(p => p.Text));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
+        Assert.Equal(document.Paragraphs.Select(p => p.MarkStyle.Revision), read.Paragraphs.Select(p => p.MarkStyle.Revision));
+        Assert.Equal(shown, Labels(read));
+        Assert.Equal(hidden, Labels(RevisionDisplay.WithoutDeletions(read)));
+
+        // The numbers come from the count: none is stated.
+        Assert.DoesNotContain(read.Paragraphs, p => p.Style.List?.RestartAt > 1);
+
+        static string Labels(RichTextDocument document)
+        {
+            var numberer = new ListNumberer();
+            return string.Join(" ", document.Paragraphs.Select(p => numberer.Advance(p.Style) ?? "-"));
+        }
+    }
+
+    [Fact]
+    public void A_List_Is_Carried_On_In_The_Order_Of_The_File_Where_Deletions_Come_First()
+    {
+        // LibreOffice reads the deletions first, and starts a list again that
+        // names one it has not met: items naming the body's list were numbered
+        // 1, 2, 1, 3 there.
+        var deletion = new TextRevision(RevisionKind.Deletion, "Ben");
+        RichTextParagraph Item(string text, bool deleted)
+        {
+            InlineStyle style = deleted ? InlineStyle.Default with { Revision = deletion } : InlineStyle.Default;
+            return RichTextParagraph.Create(text, style, ParagraphStyle.Default with { ListKind = ListKind.Numbered, IndentLevel = 1 })
+                .WithMarkStyle(style);
+        }
+
+        XElement body = OdtWriterTests.ReadBodyElement(OdtDocumentCodec.WriteToArray(RichTextDocument.FromParagraphs(
+            [Item("one", false), Item("two", true), Item("three", false), Item("four", false)])));
+
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        List<XElement> lists = [.. body.Descendants(text + "list").Where(list => list.Attribute(text + "style-name") is not null)];
+        Assert.Equal("two", lists[0].Value);
+        Assert.Null(lists[0].Attribute(text + "continue-list"));
+        var met = new HashSet<string?> { (string?)lists[0].Attribute(XNamespace.Xml + "id") };
+        foreach (XElement list in lists.Skip(1))
+        {
+            Assert.Contains((string?)list.Attribute(text + "continue-list") ?? "none", met);
+            met.Add((string?)list.Attribute(XNamespace.Xml + "id"));
+        }
+    }
+
+    [Fact]
+    public void A_Body_List_Can_Carry_On_The_List_Of_A_Deletion_Read_After_It()
+    {
+        const string item = "<text:list-item><text:p>";
+        const string end = "</text:p></text:list-item></text:list>";
+        string styles = "<office:styles><text:list-style style:name=\"N\"><text:list-level-style-number text:level=\"1\" " +
+            "style:num-format=\"1\" style:num-suffix=\".\"/></text:list-style></office:styles>";
+        string body = Regions(Region("c1", "deletion", "Ben",
+                "<text:list text:style-name=\"N\" xml:id=\"r\">" + item + "two" + end +
+                "<text:list text:style-name=\"N\" text:continue-list=\"r\">" + item + end)) +
+            "<text:list text:style-name=\"N\" text:continue-list=\"r\">" + item + "one</text:p></text:list-item>" +
+            item + "<text:change text:change-id=\"c1\"/>three</text:p></text:list-item>" + item + "four" + end +
+            "<text:list text:style-name=\"N\" text:continue-list=\"later\">" + item + "fresh" + end +
+            "<text:list text:style-name=\"N\" xml:id=\"later\">" + item + "fresh too" + end;
+
+        RichTextDocument document = OdtTestPackage.ReadStyled(body, styles).Document;
+
+        var numberer = new ListNumberer();
+        Assert.Equal(["one", "two", "three", "four", "fresh", "fresh too"], document.Paragraphs.Select(p => p.Text));
+        Assert.Equal(["1.", "2.", "3.", "4.", "1.", "1."], document.Paragraphs.Select(p => numberer.Advance(p.Style)));
     }
 
     [Theory]
