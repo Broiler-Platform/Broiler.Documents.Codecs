@@ -510,6 +510,9 @@ internal static class XlsxWriter
         {
             var colsDict = sheet.Columns?.ToDictionary(c => c.ColumnIndex);
             var colsElem = new XElement(XlsxNamespaces.Spreadsheet + "cols");
+            // A column as wide as those nobody has changed stays one of them, as far as there are cells.
+            double usualWidth = SpreadsheetColumnWidth.Default();
+            int usedColumns = sheet.Rows.SelectMany(row => row.Cells).Select(cell => cell.Address.Column + cell.ColumnSpan).DefaultIfEmpty().Max();
             for (int c = 0; c < maxCol; c++)
             {
                 SpreadsheetColumn? colObj = null;
@@ -519,9 +522,9 @@ internal static class XlsxWriter
                 int outlineLevel = colObj?.OutlineLevel ?? 0;
                 bool isCollapsed = colObj?.Collapsed ?? false;
 
-                if (colWidth.HasValue || isHidden || outlineLevel > 0 || isCollapsed)
+                if ((colWidth.HasValue && (colWidth != usualWidth || c >= usedColumns)) || isHidden || outlineLevel > 0 || isCollapsed)
                 {
-                    double w = colWidth.HasValue ? XlsxColumnWidth.FromPoints(colWidth.Value) : 8.43;
+                    double w = XlsxColumnWidth.FromPoints(colWidth ?? usualWidth);
                     var colElem = new XElement(XlsxNamespaces.Spreadsheet + "col",
                         new XAttribute("min", c + 1),
                         new XAttribute("max", c + 1),
