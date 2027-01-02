@@ -10,4 +10,7 @@
     <PackageReference Include="Broiler.Documents.Model" />
     <ProjectReference Include="..\Broiler.Documents.LegacyOffice\Broiler.Documents.LegacyOffice.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\Tables\HiddenCells.cs" Link="Tables\HiddenCells.cs" />
+  </ItemGroup>
 </Project>

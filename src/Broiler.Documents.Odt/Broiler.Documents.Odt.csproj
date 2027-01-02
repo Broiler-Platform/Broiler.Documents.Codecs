@@ -18,6 +18,7 @@
     <PackageReference Include="Broiler.Documents.Model" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Tables\HiddenCells.cs" Link="Tables\HiddenCells.cs" />
     <Compile Include="..\Shared\Packaging\OdfPackage.cs" Link="Packaging\OdfPackage.cs" />
     <Compile Include="..\Shared\Packaging\OdfZipPrefixScanner.cs" Link="Packaging\OdfZipPrefixScanner.cs" />
     <Compile Include="..\Shared\Resources\EmfRasterizer.cs" Link="Resources\EmfRasterizer.cs" />

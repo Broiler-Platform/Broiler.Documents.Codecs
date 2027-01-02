@@ -9,6 +9,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
+using Broiler.Documents.Tables;
 using Broiler.Graphics.Color;
 
 namespace Broiler.Documents.Odt;
@@ -71,6 +72,8 @@ public static partial class OdtWriter
             CancellationToken = cancellationToken,
             StyleDefaults = document.StyleDefaults,
         };
+        if (HiddenCells.HoldText(document))
+            context.AddDiagnosticOnce("odt.table.hidden", HiddenCells.ShownMessage);
         document = RecordJoinedParts(unjoined, document, context);
         document = PlanDeletedStretches(unjoined, document, context);
         foreach (NamedParagraphStyle style in document.StyleDefaults.NamedParagraphStyles)

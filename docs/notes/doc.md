@@ -24,7 +24,7 @@ with warnings. The host can require approval before publishing such output.
 | Export diagnostic | Result |
 | --- | --- |
 | `doc.write.content`, `doc.write.sections`, `doc.write.table`, `doc.write.list`, `doc.write.link` | Unsupported content or structure rejects export before publication. |
-| `doc.write.character-style`, `doc.write.paragraph-style`, `doc.write.table-style` | The supported document is generated with omissions and requires host review. |
+| `doc.write.character-style`, `doc.write.paragraph-style`, `doc.write.table-style`, `doc.write.table-hidden` (hidden text of a sheet was written as well) | The supported document is generated with omissions and requires host review. |
 | `doc.write.geometry` | An unsupported page structure rejects export. Advanced visual settings can produce a partial result. Use the diagnostic severity and result status. |
 
 [Shared write contract](legacy-office.md#writer)

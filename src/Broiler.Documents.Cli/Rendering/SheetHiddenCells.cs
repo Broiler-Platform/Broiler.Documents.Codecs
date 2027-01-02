@@ -4,6 +4,7 @@ using System.Linq;
 using Broiler.Documents.Model;
 using Broiler.Documents.Model.Spreadsheets;
 using Broiler.Documents.Pagination;
+using Broiler.Documents.Tables;
 
 namespace Broiler.Documents.Cli.Rendering;
 
@@ -52,8 +53,8 @@ internal static class SheetHiddenCells
         RichTextParagraph[]? paragraphs = null;
         for (int i = 0; i < tables.Length; i++)
         {
-            int[] columns = [.. (tables[i].Columns ?? []).Where(IsHidden).Select(column => column.ColumnIndex).Distinct().Order()];
-            int[] rows = [.. Enumerable.Range(0, tables[i].Rows.Count).Where(row => tables[i].Rows[row].IsHidden)];
+            int[] columns = HiddenCells.Columns(tables[i]);
+            int[] rows = HiddenCells.Rows(tables[i]);
             if (columns.Length == 0 && rows.Length == 0)
                 continue;
 
@@ -75,8 +76,6 @@ internal static class SheetHiddenCells
                 .WithShowsRevisions(document.ShowsRevisions);
     }
 
-    private static bool IsHidden(SpreadsheetColumn column) => column.Hidden || column.Width <= 0;
-
     /// <param name="hiddenColumns">The hidden columns, in order.</param>
     /// <param name="hiddenRows">The hidden rows, in order.</param>
     /// <param name="paragraphs">The paragraphs to lay out. Those of the cells that are left out lose their text here.</param>
@@ -90,12 +89,12 @@ internal static class SheetHiddenCells
         List<TableCell>[] cells = [.. Enumerable.Range(0, visible.Length + 1).Select(_ => new List<TableCell>())];
         for (int r = 0; r < table.Rows.Count; r++)
         {
-            int row = Visible(hiddenRows, r);
+            int row = HiddenCells.VisibleBefore(hiddenRows, r);
             foreach (TableCell cell in table.Rows[r].Cells)
             {
-                int column = Visible(hiddenColumns, cell.ColumnIndex);
-                int columns = Visible(hiddenColumns, cell.ColumnIndex + cell.ColumnSpan) - column;
-                int rows = Visible(hiddenRows, r + cell.RowSpan) - row;
+                int column = HiddenCells.VisibleBefore(hiddenColumns, cell.ColumnIndex);
+                int columns = HiddenCells.VisibleBefore(hiddenColumns, cell.ColumnIndex + cell.ColumnSpan) - column;
+                int rows = HiddenCells.VisibleBefore(hiddenRows, r + cell.RowSpan) - row;
                 if (columns > 0 && rows > 0)
                 {
                     cells[row].Add(At(cell, column, columns, rows));
@@ -165,13 +164,6 @@ internal static class SheetHiddenCells
 
         double Width(int column) =>
             column < table.ColumnWidths.Count && table.ColumnWidths[column] > 0 ? table.ColumnWidths[column] : DefaultColumnWidth;
-    }
-
-    /// <summary>How many of the columns or rows before this one are visible, which is where it stands now.</summary>
-    private static int Visible(int[] hidden, int position)
-    {
-        int index = Array.BinarySearch(hidden, position);
-        return position - (index < 0 ? ~index : index);
     }
 
     private static TableCell At(TableCell cell, int column, int columns, int rows) => new(

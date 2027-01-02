@@ -33,6 +33,8 @@ public static class RtfWriter
         var fonts = new ResourceTable<string>(StringComparer.Ordinal);
         var colors = new ResourceTable<BColor>(EqualityComparer<BColor>.Default);
         var diagnostics = new List<DocumentDiagnostic>();
+        if (HiddenCells.HoldText(document))
+            diagnostics.Add(DocumentDiagnostic.Warning("rtf.table.hidden", HiddenCells.ShownMessage));
         if (document.Sections.Any(section => section.Hidden))
             diagnostics.Add(DocumentDiagnostic.Warning("rtf.section.hidden",
                 "Hidden section visibility was not written; its retained content is exported as visible paragraphs."));

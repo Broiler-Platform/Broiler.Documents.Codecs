@@ -157,6 +157,8 @@ paragraph out.
 - Tables are written as grids with nested tables, spans, header rows, shading, padding and side borders. Overlapping or out-of-range tables report `html.table.range`. A row without cells, as a blank one of a sheet is, gets an empty one: this reader and LibreOffice Writer pass over an empty `<tr>`.
 - Embedded objects, scripts, stylesheets, forms, and metadata are not
   serialized from the model.
+- Text in hidden rows and columns of a sheet is written like any other, with
+  `html.table.hidden`.
 - Hidden body-section visibility is not written; the retained content is
   exported as visible paragraphs, with `html.section.hidden`. ODT retains the
   flag; the shared raster paginator omits hidden body sections.

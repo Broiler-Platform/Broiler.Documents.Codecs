@@ -114,6 +114,10 @@ and the `--csv-header` setting, preventing false diffs across intermediate hops.
 converting or roundtripping multi-table documents, `--sheet` and `--table` isolate a
 single table so each sheet can be converted or tested in isolation.
 
+A sheet may hide rows or columns. Saved as anything but a spreadsheet, their text is kept
+and can be read there, so `convert` and `extract` print a warning to standard error, with
+`--quiet` as well.
+
 ```bash
 broilerdoc convert input.csv --out output.csv --csv-read-delimiter semicolon --csv-write-delimiter comma --csv-bom
 broilerdoc convert report.docx --out sheet0.csv --sheet 0 --dialect excel

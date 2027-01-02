@@ -176,6 +176,7 @@ text. The codes are the constants on `CsvDiagnosticCodes`.
 | `csv.table.nested` | Warning | Write | A table inside a cell was written as the cell's text |
 | `csv.revision` | Info | Write | Tracked changes were written accepted |
 | `csv.table.layout` | Warning | Write | Widths, padding, borders, shading, row heights or a lower header row were dropped |
+| `csv.table.hidden` | Warning | Write | A sheet hides rows or columns with text in them. That text was written as well, and is visible now. |
 | `csv.inline-style` | Warning | Write | Character formatting or link targets were dropped |
 | `csv.paragraph-style` | Warning | Write | Paragraph formatting was dropped |
 | `csv.image.omitted` | Warning | Write | A picture was left out |

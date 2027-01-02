@@ -62,6 +62,7 @@ The writer emits UTF-8 Markdown with a trailing newline, property by property:
 | Tracked changes | The document as accepting them would leave it — deleted text left out, a deleted paragraph break joining its paragraphs, inserted text plain — reported once as `markdown.revision` |
 | `PageBreakBefore` | An ordinary paragraph, reported as `markdown.page-break` |
 | `ColumnBreakBefore` | An ordinary paragraph, reported as `markdown.column-break` |
+| Hidden rows and columns of a sheet | Visible text, reported as `markdown.table.hidden` |
 | Hidden body section | Visible paragraphs, reported as `markdown.section.hidden`; ODT retains the flag, and the shared raster paginator omits hidden body sections |
 
 The writer escapes the characters that would otherwise be read back as markup:

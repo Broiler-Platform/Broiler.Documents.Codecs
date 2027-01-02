@@ -810,9 +810,11 @@ told apart from one that *is* blank:
 
 Write diagnostics are `docx.color.alpha`, `docx.image.omitted`,
 `docx.image.placeholder`, `docx.image.size`, `docx.link`, `docx.note.nested`,
-`docx.shape.page`, and `docx.text.control`, besides `docx.table.break`,
+`docx.shape.page`, `docx.table.hidden` and `docx.text.control`, besides `docx.table.break`,
 `docx.fill.extended`, `docx.shape.flow` and the `docx.section.*` codes above:
 
+- `docx.table.hidden`: a sheet hides rows or columns with text in them. That
+  text was written as well, and is visible now.
 - `docx.note.nested`: a note cited inside a note was dropped;
   WordprocessingML cannot nest them.
 - `docx.shape.page`: a shape anchored to a page by number was written beside

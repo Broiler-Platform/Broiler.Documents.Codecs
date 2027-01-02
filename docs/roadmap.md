@@ -529,9 +529,10 @@ it does is in [notes/csv.md](notes/csv.md).
   differ: the layout cannot cut text off at the edge of its cell, so text runs on where
   hidden text would stop it in LibreOffice, and anything else that calls the layout still
   draws what is hidden. Once the layout handles it, that class can go too.
-- **Hidden rows and columns in other formats.** A sheet saved as DOCX, ODT, RTF, HTML,
-  Markdown or CSV shows them, and no codec says so. Whether to leave them out, keep them
-  or only warn is undecided.
+- **Hidden rows and columns in other formats.** Delivered. A sheet saved as DOCX, ODT, RTF,
+  HTML, Markdown, CSV, TSV or DOC keeps their text, since leaving it out would lose data. But
+  it is visible there, so each writer warns (`docx.table.hidden` and so on), and
+  `broilerdoc convert` and `extract` print it without `--verbose` too.
 - **What a sheet's page still lacks.** The model has no place for the print scale, the print
   area, the order of the pages and the number of the first. The codecs report the scale
   (`xlsx.page.scale`, `ods.page.scale`). The XLS codec leaves the whole page setup out. Its
