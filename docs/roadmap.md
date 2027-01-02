@@ -517,8 +517,14 @@ it does is in [notes/csv.md](notes/csv.md).
   below moves up, and the borders of an empty row fall together. So `broilerdoc` gives
   such rows the height of a line before it lays a sheet out
   (`SheetRowHeights.ForLayout`, called by `RenderPipeline`), up to the last that shows
-  anything. Anything else that calls the layout still draws them flat. Once the layout
+  anything. It takes the height of those after it, which would be drawn as blank pages.
+  Anything else that calls the layout still draws both as they are. Once the layout
   handles them, that class can go.
+- **What a sheet's page still lacks.** The model has no place for the print scale, the print
+  area, the order of the pages and the number of the first. The codecs report the scale
+  (`xlsx.page.scale`, `ods.page.scale`). The XLS codec leaves the whole page setup out. Its
+  reader says so, and its writer only where a header or footer gets lost. A BIFF8 header has
+  the same codes as one in an XLSX, so reading it would not take much.
 - **Corpus and office coverage.** CSV is not in the corpus suite's format list,
   and the office suite has no CSV seed. LibreOffice can write CSV from a seed,
   which would give the reader input it did not write itself.

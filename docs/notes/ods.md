@@ -53,6 +53,7 @@ unbounded expansion would be an out-of-memory denial of service:
 | `date` cell | `office:date-value` |
 | A cell that shows an error | That error, and the text that shows it (see [Errors](#errors)) |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
+| The page style of a sheet (`style:master-page-name`) | The page of the sheet, with its header and footer (see [Page setup](#page-setup)) |
 | `table:formula` | `TableCell.Formula`, the OpenFormula prefixes (`of:=...` or `:=...`) normalized to standard formula syntax |
 | `table:number-columns-spanned`, `table:number-rows-spanned` | Cell spans; the `<table:covered-table-cell>` elements after them are skipped or spanned accordingly |
 
@@ -80,6 +81,22 @@ An error that was entered, not calculated, gets a formula that names it (`of:=#N
 LibreOffice does it. Without one, LibreOffice takes it for a text. The reader turns such
 a formula back into an entered error.
 
+### Page setup
+
+A sheet's table style names a page style (`style:master-page-name`), or it is the one called
+`Default`. Its paper, margins, header and footer become the page of the sheet, in the model
+as for an [XLSX](xlsx.md#page-setup), whose headers have the same three areas and fields.
+
+- Calc's header starts at the top margin, and its band, which the layout states, stands
+  between that and the cells. A band with `fo:min-height` grows with the header. One with
+  `svg:height` does not, which LibreOffice writes for an XLSX whose header is too tall.
+- Paper the layout leaves out is the model's own A4, and is left out again on writing.
+- Headers of the left pages are those of the even ones.
+- Calc saves `00/00/0000` and `???` for the date and the file in a header. They are read as
+  fields, like those of an XLSX.
+
+The print scale is left out (`ods.page.scale`), and so are print ranges.
+
 ## Writing
 
 The writer produces an OASIS OpenDocument Spreadsheet package:
@@ -94,6 +111,10 @@ The writer produces an OASIS OpenDocument Spreadsheet package:
   same-sheet references in simple arithmetic and carries typed caches, including
   explicit empty strings. A row without cells gets a bare `<table:table-cell/>`, since
   ODF wants one in every row, and the reader leaves it out again.
+- Page styles: a master page and its layout for every different page, in `styles.xml`. The
+  first sheet's is called `Default`, which Calc uses where a table names none. Where a sheet
+  states no page it says only that there is no header and no footer. Without it, Calc would
+  print the name of the sheet and the number of the page.
 
 The number format subset covers codes such as `0.00`, `#,##0.00`, `0.0%` and
 `$#,##0.00`. Supported dates (`yyyy-mm-dd`, `dd.mm.yyyy`, `mm/dd/yyyy`) normalize
@@ -122,5 +143,7 @@ The codec projects a single font per cell through the shared table model.
 | `ods.number-format` | A cell number format was omitted because it could not be translated. |
 | `ods.text.control` | A control character that XML cannot represent was dropped. |
 | `ods.limit.grid-expansion` | Workbook row or cell expansion reached `DocumentLimits.MaxParagraphCount`; remaining rows or cells were omitted. |
+| `ods.page.scale` | A sheet is printed smaller or larger than it is, or made to fit its pages. The model has no room for that, so the sheet is drawn at its full size and saved without the setting. |
+| `ods.header.content` | On writing: a picture, a drawing or a note in a header or footer was left out. |
 | `ods.limit.blank-rows` | More blank rows stand above something in the workbook than are kept. Some were left out, so what comes after them stands higher in the document than in the file. |
 | `ods.limit.group-depth` | Nested row/column groups or header/footer inline elements exceeded `DocumentLimits.MaxGroupDepth`; deeper elements were omitted. |

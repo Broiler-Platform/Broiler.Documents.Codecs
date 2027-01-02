@@ -60,7 +60,7 @@ The result looks right and is not. The writers warn about none of it.
 | Pages change size or turn, partly reported as `docx.section.page-sequence` and `odt.section.page` | ODT to DOCX: 8 documents, 8 with a warning; DOCX to ODT: 20 documents, 4 with a warning | |
 | List items move left: the usual 36 points of an RTF list become 18 | RTF to ODT: 20 files | `RtfReader` states no exact indent for a multiple of 18 points, and `OdtWriter` puts such an item where a level stands by default |
 | The space between the text and a header or footer that needs more room than its band: the text of the DOCX runs on into it, by 14 points in `tdf146491.odt` | ODT to DOCX | `DocxWriter` does not write `PageGeometry.HeaderSpacing` and `FooterSpacing`, which a DOCX can state only as a larger margin |
-| The page setup of a sheet: paper, orientation, margins, header and footer | ODS to XLSX: 281 files with another page size or number of pages. From an XLSX the suite cannot see it: the original is read without it, too | `XlsxReader` and `XlsxWriter` know neither `pageSetup` nor `pageMargins` |
+| **Fixed since.** The page setup of a sheet: paper, orientation, margins, header and footer | ODS to XLSX: 281 files with another page size or number of pages. From an XLSX the suite cannot see it: the original is read without it, too | `XlsxReader` and `XlsxWriter` know neither `pageSetup` nor `pageMargins` |
 | The left alignment of a number or an error, which Excel sets to the right or in the middle by itself | ODS to XLSX: 17 files | `XlsxWriter` does not state it. It would have to tell it from a number that is on the left only because nothing else was said, as in a CSV |
 | Tracked moves become plain insertions and deletions | DOCX to ODT | The ODT codec does not know them |
 | Vertical alignment of table cells | To RTF: 80 DOCX and 30 ODT files | `RtfWriter` and `RtfReader` know no `\clvertalc` |
@@ -263,3 +263,34 @@ text for LibreOffice in our ODS. `#NULL!`, for which the model has no name, was 
 
 Since an XLSX has no `Err:502`, the comparison takes the same error under another name for
 equal with `--allow-rounding`. Another error, or none, is still a difference.
+
+**The page setup of sheets**, 2027-01-02. Paper, orientation, margins, header and footer are
+read from an XLSX and written into an XLSX and an ODS, for each sheet on its own
+([how](xlsx.md#page-setup)). Before, an A3 landscape workbook was drawn as two upright A4
+pages, and the setup was gone from the file after a re-save, in the same format too, with
+nothing said about it. 53 conversions came off the lists and none was added:
+
+| Conversion | Failed in the first run | Before | Now |
+| --- | ---: | ---: | ---: |
+| ODS to XLSX | 803 | 596 | 566 |
+| XLSX to ODS | 155 | 153 | 130 |
+
+Of the 281 documents that came out of ODS to XLSX with another page size or number of pages,
+51 are left, all with the same paper. An XLSX counts column widths in whole pixels, so a
+column that just fitted on a page may not any more.
+
+Two of the 53 came out with fewer pages for another reason: `broilerdoc` drew the empty rows
+after the end of a sheet, where they stated a height. `tdf170298.xlsx` had 112 pages, and 6
+as an ODS. A spreadsheet program does not print such rows, and now they are not drawn.
+
+The suite reads both files with the same readers, so LibreOffice 24.2 had to judge as well.
+It read 180 XLSX and 178 ODS samples as they were and after a re-save. The paper, the
+margins and the header of every sheet were the same in all 158 workbooks it could compare as
+XLSX, and in 147 of 153 as ODS. Four of the other six state no page at all. Of the ODS files,
+171 were the same in either format. Four of the other seven name no page style, and Calc
+prints its own header on those.
+
+Drawn here, all 159 workbooks that LibreOffice could print have their first page in the same
+size. Before it was 128. In 127 the size of every page agrees, before in 98. Eight of the
+others would agree if their columns without a width were as wide as Excel's. The rest differ
+for many reasons, among them the print scale, print areas, drawings and pivot tables.

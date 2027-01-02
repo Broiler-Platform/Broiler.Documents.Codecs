@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Xml.Linq;
+using Broiler.Documents.Model;
 
 namespace Broiler.Documents.Ods;
 
@@ -36,7 +37,7 @@ internal sealed class OdsCellStyles
             foreach (XElement face in root.Elements(OdsNamespaces.Office + "font-face-decls").Elements(OdsNamespaces.Style + "font-face"))
             {
                 if ((string?)face.Attribute(OdsNamespaces.Style + "name") is string name &&
-                    (string?)face.Attribute(Svg + "font-family") is string family)
+                    (string?)face.Attribute(OdsNamespaces.Svg + "font-family") is string family)
                     _fontFaces[name] = family.Trim().Trim('\'', '"');
             }
         }
@@ -58,8 +59,6 @@ internal sealed class OdsCellStyles
         DefaultFontSize = OdsReader.TryParseLength((string?)text?.Attribute(OdsNamespaces.Fo + "font-size"), out double size) &&
             size is > 0 and <= 1638 ? (float)size : 10f;
     }
-
-    private static XNamespace Svg => "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 
     /// <summary>The family Calc's pool sets cell text in: the default style's, else Liberation Sans.</summary>
     public string DefaultFontFamily { get; }
@@ -128,6 +127,18 @@ internal sealed class OdsCellStyles
 
         _resolved[name] = resolved;
         return resolved;
+    }
+
+    /// <summary>The font and the formatting a text style states, for the text of a header.</summary>
+    public InlineStyle ReadText(XElement style)
+    {
+        if (style.Element(OdsNamespaces.Style + "text-properties") is not { } stated)
+            return InlineStyle.Default;
+
+        var properties = new XElement(stated);
+        if (FontFamily(stated) is string family)
+            properties.SetAttributeValue(OdsNamespaces.Fo + "font-family", family);
+        return OdsCellAppearance.Read(new XElement(style.Name, properties)).Font;
     }
 
     /// <summary>

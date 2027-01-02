@@ -223,6 +223,10 @@ public static class DocumentCommands
         if (!string.IsNullOrEmpty(dialectName))
             context.Result["dialect"] = dialectName;
 
+        // Only another sheet can have the fields of a sheet's header.
+        if (destinationCodec.Descriptor.Name is not ("XLSX" or "ODS"))
+            documentToConvert = SheetHeaderFields.Fill(documentToConvert, source, DateTime.Now);
+
         return WriteDocument(context, documentToConvert, destination, loaded.Diagnostics, loaded.Result.Resources, destinationCodec);
     }
 

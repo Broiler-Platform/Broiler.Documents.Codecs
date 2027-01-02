@@ -7,7 +7,8 @@ using Broiler.Documents.Pagination;
 namespace Broiler.Documents.Cli.Rendering;
 
 /// <summary>
-/// Gives the rows of a sheet that hold no text the height of a line, to draw them.
+/// Gives the rows of a sheet that hold no text the height of a line, to draw them,
+/// and takes the height of those after the last that shows anything.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,8 +21,11 @@ namespace Broiler.Documents.Cli.Rendering;
 /// <para>
 /// They get the height that a row with one line in the font most of the sheet's text
 /// has. It does not go into the document itself, where it would be one somebody chose.
-/// Rows after the last that shows anything stay flat, or the sheet would end in blank
-/// pages. So do hidden ones.
+/// Hidden ones stay flat.
+/// </para>
+/// <para>
+/// A spreadsheet program prints a sheet as far as it shows anything. The rows after that
+/// may have a height all the same, and then the sheet would end in blank pages.
 /// </para>
 /// </remarks>
 internal static class SheetRowHeights
@@ -43,9 +47,18 @@ internal static class SheetRowHeights
             DocumentTable table = tables[i];
             TableRow[] rows = [.. table.Rows];
             double? line = null;
-            int last = Array.FindLastIndex(rows, row => row.Cells.Any(cell =>
-                HasText(document, cell) || cell.Shading.A != 0 || cell.Borders.IsVisible));
-            for (int r = 0; r <= last; r++)
+            bool cut = false;
+            int end = EndOfPrint(document, rows);
+            for (int r = end; r < rows.Length; r++)
+            {
+                if (rows[r].MinHeight <= 0)
+                    continue;
+
+                rows[r] = WithHeight(rows[r], 0);
+                cut = true;
+            }
+
+            for (int r = 0; r < end; r++)
             {
                 // Text in a cell that reaches into the rows below is not the height of this one.
                 if (rows[r].MinHeight > 0 || rows[r].IsHidden || rows[r].Cells.Any(cell => cell.RowSpan <= 1 && HasText(document, cell)))
@@ -54,12 +67,30 @@ internal static class SheetRowHeights
                 rows[r] = WithHeight(rows[r], line ??= LineHeight(document, table, layOut));
             }
 
-            if (line is not null)
-                tables[i] = WithRows(table, rows);
-            changed |= line is not null;
+            if (line is null && !cut)
+                continue;
+
+            tables[i] = WithRows(table, rows);
+            changed = true;
         }
 
         return changed ? document.WithTables(tables) : document;
+    }
+
+    /// <summary>The number of rows down to the last that shows anything. A cell shows as many as it reaches over.</summary>
+    private static int EndOfPrint(RichTextDocument document, TableRow[] rows)
+    {
+        int end = 0;
+        for (int r = 0; r < rows.Length; r++)
+        {
+            foreach (TableCell cell in rows[r].Cells)
+            {
+                if (HasText(document, cell) || cell.Shading.A != 0 || cell.Borders.IsVisible)
+                    end = Math.Max(end, r + Math.Max(1, cell.RowSpan));
+            }
+        }
+
+        return Math.Min(end, rows.Length);
     }
 
     private static double LineHeight(RichTextDocument document, DocumentTable table, Func<RichTextDocument, LayoutResult> layOut)
@@ -92,7 +123,7 @@ internal static class SheetRowHeights
         row.IsHeader,
         height,
         row.CanSplit,
-        row.ExactHeight,
+        row.ExactHeight && height > 0,
         row.KeepWithNext,
         row.IsHidden,
         row.OutlineLevel,

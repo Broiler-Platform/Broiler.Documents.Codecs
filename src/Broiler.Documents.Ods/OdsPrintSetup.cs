@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Xml.Linq;
 using Broiler.Documents.Model;
+using Broiler.Documents.SpreadsheetInterop;
 
 namespace Broiler.Documents.Ods;
 
@@ -28,6 +29,10 @@ namespace Broiler.Documents.Ods;
 /// line at the bottom margin. Writer, by contrast, adds the spacing to the
 /// band, which is what the ODT reader reads.
 /// </para>
+/// <para>
+/// A band that states its <c>svg:height</c> does not grow with the header: the cells
+/// stay where they are, as in an XLSX, for which LibreOffice states it.
+/// </para>
 /// </remarks>
 internal sealed class OdsPrintSetup
 {
@@ -39,11 +44,15 @@ internal sealed class OdsPrintSetup
 
     private readonly Dictionary<string, XElement> _masters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, XElement> _layouts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, InlineStyle> _textStyles = new(StringComparer.Ordinal);
     private readonly int _maxGroupDepth;
 
     public bool DepthLimitExceeded { get; private set; }
 
-    public OdsPrintSetup(XElement? shared, XElement? content, int maxGroupDepth = DocumentLimits.DefaultMaxGroupDepth)
+    /// <summary>Whether a sheet is printed smaller or larger than it is, or made to fit its pages.</summary>
+    public bool Scaled { get; private set; }
+
+    public OdsPrintSetup(XElement? shared, XElement? content, OdsCellStyles cellStyles, int maxGroupDepth = DocumentLimits.DefaultMaxGroupDepth)
     {
         _maxGroupDepth = Math.Max(1, maxGroupDepth);
         foreach (XElement? root in new[] { shared, content })
@@ -62,6 +71,15 @@ internal sealed class OdsPrintSetup
                     _layouts[name] = layout;
             }
         }
+
+        // A header's styles stand beside it, and the content may have others of the same name.
+        foreach (XElement style in (shared ?? content)?.Elements()
+            .Where(group => group.Name == OdsNamespaces.Office + "styles" || group.Name == OdsNamespaces.Office + "automatic-styles")
+            .Elements(OdsNamespaces.Style + "style") ?? [])
+        {
+            if ((string?)style.Attribute(OdsNamespaces.Style + "family") == "text" && (string?)style.Attribute(OdsNamespaces.Style + "name") is string name)
+                _textStyles[name] = cellStyles.ReadText(style);
+        }
     }
 
     /// <summary>
@@ -69,7 +87,7 @@ internal sealed class OdsPrintSetup
     /// <paramref name="tableStyle"/>, with the sheet's name and the document's
     /// title for the fields that show them.
     /// </summary>
-    public (PageGeometry Page, RunningContent Running) For(XElement? tableStyle, string sheetName, string? title)
+    public SheetPage For(XElement? tableStyle, string sheetName, string? title)
     {
         string masterName = (string?)tableStyle?.Attribute(OdsNamespaces.Style + "master-page-name") is { Length: > 0 } named
             ? named
@@ -94,119 +112,105 @@ internal sealed class OdsPrintSetup
         double left = Length(properties, "margin-left", margin);
         double right = Length(properties, "margin-right", margin);
 
+        // "left" are the even pages. A band of their own or of the first page is there, but hidden, where they share the one of the others.
         double contentWidth = Math.Max(1, width - left - right);
-        IReadOnlyList<RichTextParagraph> header = Band(master?.Element(OdsNamespaces.Style + "header"), contentWidth, sheetName, title);
-        IReadOnlyList<RichTextParagraph> footer = Band(master?.Element(OdsNamespaces.Style + "footer"), contentWidth, sheetName, title);
-        double headerBand = header.Count == 0 ? 0 : BandHeight(layout, "header-style");
-        double footerBand = footer.Count == 0 ? 0 : BandHeight(layout, "footer-style");
+        RunningContent running = RunningContent.Empty;
+        bool hasHeader = false;
+        bool hasFooter = false;
+        foreach ((PageSelection selection, string suffix) in new[] { (PageSelection.Default, ""), (PageSelection.Even, "-left"), (PageSelection.First, "-first") })
+        {
+            SheetBand? header = Band(master, "header" + suffix, sheetName, title);
+            SheetBand? footer = Band(master, "footer" + suffix, sheetName, title);
+            // One without text takes its room as well.
+            hasHeader |= header is not null;
+            hasFooter |= footer is not null;
+            if (selection == PageSelection.First && (header ?? footer) is not null)
+                running = running.WithDifferentFirstPage(true);
+            if (header?.ToParagraphs(contentWidth) is { Count: > 0 } headerLines)
+                running = running.WithHeader(selection, headerLines);
+            if (footer?.ToParagraphs(contentWidth) is { Count: > 0 } footerLines)
+                running = running.WithFooter(selection, footerLines);
+        }
+
+        (double headerBand, bool headerFixed) = hasHeader ? BandHeight(layout, "header-style", top) : default;
+        (double footerBand, bool footerFixed) = hasFooter ? BandHeight(layout, "footer-style", bottom) : default;
+        Scaled |= properties?.Attributes().Any(attribute => attribute.Name.Namespace == OdsNamespaces.Style &&
+            (attribute.Name.LocalName is "scale-to-pages" or "scale-to-X" or "scale-to-Y" || (attribute.Name.LocalName == "scale-to" && attribute.Value != "100%"))) == true;
 
         var page = new PageGeometry(width, height, left, right, top + headerBand, bottom + footerBand,
-            HeaderDistance: header.Count == 0 ? 0 : top, FooterDistance: footer.Count == 0 ? 0 : bottom);
+            HeaderDistance: hasHeader ? top : 0, FooterDistance: hasFooter ? bottom : 0,
+            FixedHeaderHeight: headerFixed, FixedFooterHeight: footerFixed);
         if (!page.IsUsable)
             page = new PageGeometry(PageGeometry.A4.Width, PageGeometry.A4.Height, DefaultMargin, DefaultMargin, DefaultMargin, DefaultMargin);
+        return new SheetPage(page, running);
 
-        RunningContent running = RunningContent.Empty;
-        if (header.Count > 0)
-            running = running.WithHeader(PageSelection.Default, header);
-        if (footer.Count > 0)
-            running = running.WithFooter(PageSelection.Default, footer);
-        return (page, running);
-
-        double BandHeight(XElement? pageLayout, string band)
+        (double Height, bool Fixed) BandHeight(XElement? pageLayout, string band, double margin)
         {
             XElement? bandProperties = pageLayout?.Element(OdsNamespaces.Style + band)?
                 .Element(OdsNamespaces.Style + "header-footer-properties");
             if (bandProperties is null)
-                return DefaultBandHeight;
+                return (DefaultBandHeight, false);
             double stated = Length(bandProperties, "min-height", -1);
-            if (stated < 0 && OdsReader.TryParseLength((string?)bandProperties.Attribute(XName.Get("height", "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0")), out double fixedHeight))
-                stated = fixedHeight;
-            return stated >= 0 ? stated : DefaultBandHeight;
+            if (stated >= 0)
+                return (stated, false);
+            // A header that stands lower than the cells, which an XLSX can have, leaves less than nothing.
+            return OdsReader.TryParseLength((string?)bandProperties.Attribute(OdsNamespaces.Svg + "height"), out double height) && margin + height >= 0
+                ? (height, true)
+                : (DefaultBandHeight, false);
         }
     }
 
     /// <summary>
-    /// A header or footer's lines, or none where it is hidden or empty. Calc's
-    /// band has three areas; a band that writes its paragraphs directly has
-    /// them in the centre one, which is how LibreOffice reads a plain
-    /// <c>style:header</c>. Several areas share each line, set at a centred
-    /// tab in the middle and a right tab at the right edge.
+    /// A header or footer, or null where it is hidden or not there. Calc's band has three areas;
+    /// one that writes its paragraphs directly has them in the centre, which is how LibreOffice
+    /// reads a plain <c>style:header</c>.
     /// </summary>
-    private IReadOnlyList<RichTextParagraph> Band(XElement? band, double width, string sheetName, string? title)
+    private SheetBand? Band(XElement? master, string name, string sheetName, string? title)
     {
-        if (band is null || (string?)band.Attribute(OdsNamespaces.Style + "display") == "false")
-            return [];
+        // The first page's came with ODF 1.3, and before that in a namespace of LibreOffice's own.
+        XElement? element = master?.Elements().FirstOrDefault(child => child.Name.LocalName == name);
+        if (element is null || (string?)element.Attribute(OdsNamespaces.Style + "display") == "false")
+            return null;
 
-        List<List<(string Text, InlineStyle Style)>> Lines(XElement? region) =>
-            region?.Elements(OdsNamespaces.Text + "p").Select(p => Runs(p, sheetName, title)).ToList() ?? [];
-
-        XElement? leftRegion = band.Element(OdsNamespaces.Style + "region-left");
-        XElement? centreRegion = band.Element(OdsNamespaces.Style + "region-center");
-        XElement? rightRegion = band.Element(OdsNamespaces.Style + "region-right");
-        List<List<(string Text, InlineStyle Style)>> left = Lines(leftRegion);
-        List<List<(string Text, InlineStyle Style)>> centre = leftRegion is null && centreRegion is null && rightRegion is null
-            ? Lines(band)
-            : Lines(centreRegion);
-        List<List<(string Text, InlineStyle Style)>> right = Lines(rightRegion);
-
-        static bool Empty(List<List<(string Text, InlineStyle Style)>> lines) => lines.All(line => line.Sum(run => run.Text.Length) == 0);
-        bool hasLeft = !Empty(left), hasCentre = !Empty(centre), hasRight = !Empty(right);
-        if (!hasLeft && !hasCentre && !hasRight)
-            return [];
-
-        int areas = (hasLeft ? 1 : 0) + (hasCentre ? 1 : 0) + (hasRight ? 1 : 0);
-        if (areas == 1)
+        var band = new SheetBand();
+        void Fill(SheetBandArea area, XElement? region)
         {
-            (List<List<(string Text, InlineStyle Style)>> lines, TextAlignment alignment) = hasLeft
-                ? (left, TextAlignment.Left)
-                : hasCentre ? (centre, TextAlignment.Center) : (right, TextAlignment.Right);
-            return [.. lines.Select(line => Paragraph(line, ParagraphStyle.Default with { Alignment = alignment }))];
+            bool first = true;
+            foreach (XElement paragraph in region?.Elements(OdsNamespaces.Text + "p") ?? [])
+            {
+                if (!first)
+                    band.Break(area, InlineStyle.Default);
+                first = false;
+                foreach ((string text, InlineStyle style) in Runs(paragraph, sheetName, title))
+                    band.Add(area, text, style);
+            }
         }
 
-        var stops = new ParagraphTabStops([
-            new ParagraphTabStop(width / 2, TabAlignment.Center),
-            new ParagraphTabStop(width, TabAlignment.Right),
-        ]);
-        var paragraphs = new List<RichTextParagraph>();
-        for (int i = 0; i < Math.Max(left.Count, Math.Max(centre.Count, right.Count)); i++)
-        {
-            var line = new List<(string Text, InlineStyle Style)>();
-            if (i < left.Count)
-                line.AddRange(left[i]);
-            line.Add(("\t", InlineStyle.Default));
-            if (i < centre.Count)
-                line.AddRange(centre[i]);
-            line.Add(("\t", InlineStyle.Default));
-            if (i < right.Count)
-                line.AddRange(right[i]);
-            paragraphs.Add(Paragraph(line, ParagraphStyle.Default with { TabStops = stops }));
-        }
-
-        return paragraphs;
-    }
-
-    private static RichTextParagraph Paragraph(List<(string Text, InlineStyle Style)> runs, ParagraphStyle style)
-    {
-        RichTextParagraph paragraph = RichTextParagraph.Empty;
-        foreach ((string text, InlineStyle runStyle) in runs)
-            paragraph = paragraph.InsertText(paragraph.Length, text, runStyle);
-        return paragraph.WithParagraphStyle(style);
+        XElement? left = element.Element(OdsNamespaces.Style + "region-left");
+        XElement? centre = element.Element(OdsNamespaces.Style + "region-center");
+        XElement? right = element.Element(OdsNamespaces.Style + "region-right");
+        Fill(SheetBandArea.Left, left);
+        Fill(SheetBandArea.Centre, (left ?? centre ?? right) is null ? element : centre);
+        Fill(SheetBandArea.Right, right);
+        return band;
     }
 
     /// <summary>
     /// A band paragraph's text, with Calc's header fields as Calc prints them:
     /// the sheet's name, the page's number and the page count worked out on
-    /// each page, and the text the document saved for the others.
+    /// each page. The date, the time and the file stay fields (<see cref="SheetFields"/>),
+    /// since Calc saves <c>00/00/0000</c> and <c>???</c> for them.
     /// </summary>
     private List<(string Text, InlineStyle Style)> Runs(XElement paragraph, string sheetName, string? title)
     {
         var runs = new List<(string Text, InlineStyle Style)>();
         var text = new StringBuilder();
+        InlineStyle style = InlineStyle.Default;
 
         void Flush()
         {
             if (text.Length > 0)
-                runs.Add((text.ToString(), InlineStyle.Default));
+                runs.Add((text.ToString(), style));
             text.Clear();
         }
 
@@ -248,7 +252,29 @@ internal sealed class OdsPrintSetup
                         Flush();
                         PageFieldKind kind = child.Name.LocalName == "page-count" ? PageFieldKind.PageCount : PageFieldKind.PageNumber;
                         string saved = child.Value.Length > 0 ? child.Value : "1";
-                        runs.Add((saved, InlineStyle.Default with { PageField = new PageField(kind) }));
+                        int.TryParse((string?)child.Attribute(OdsNamespaces.Text + "page-adjust"), out int adjust);
+                        runs.Add((saved, style with { PageField = new PageField(kind) { Adjust = adjust } }));
+                        break;
+                    case "date" when !IsFixed(child):
+                        text.Append(SheetFields.Date);
+                        break;
+                    case "time" when !IsFixed(child):
+                        text.Append(SheetFields.Time);
+                        break;
+                    case "file-name" when !IsFixed(child):
+                        text.Append((string?)child.Attribute(OdsNamespaces.Text + "display") switch
+                        {
+                            null or "full" => SheetFields.Path + SheetFields.File,
+                            "path" => SheetFields.Path,
+                            _ => SheetFields.File,
+                        });
+                        break;
+                    case "span" when _textStyles.TryGetValue((string?)child.Attribute(OdsNamespaces.Text + "style-name") ?? string.Empty, out InlineStyle own):
+                        Flush();
+                        (InlineStyle outer, style) = (style, own);
+                        Walk(child, depth + 1);
+                        Flush();
+                        style = outer;
                         break;
                     case "s":
                         int count = int.TryParse((string?)child.Attribute(OdsNamespaces.Text + "c"), out int c) ? Math.Clamp(c, 1, 1000) : 1;
@@ -270,5 +296,7 @@ internal sealed class OdsPrintSetup
         Walk(paragraph, 0);
         Flush();
         return runs;
+
+        static bool IsFixed(XElement field) => (string?)field.Attribute(OdsNamespaces.Text + "fixed") == "true";
     }
 }

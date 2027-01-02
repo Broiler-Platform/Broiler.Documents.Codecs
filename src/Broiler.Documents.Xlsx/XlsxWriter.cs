@@ -23,7 +23,7 @@ internal static class XlsxWriter
         CancellationToken cancellationToken = request.CancellationToken;
         cancellationToken.ThrowIfCancellationRequested();
 
-        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken);
+        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken, out IReadOnlyList<SheetPage> pages);
         cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();
@@ -105,7 +105,7 @@ internal static class XlsxWriter
             for (int i = 0; i < workbook.Sheets.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WriteWorksheetXml(archive, workbook.Sheets[i], i + 1, stringMap, styles, defaultFont, dxfStyles, diagnostics, diagnosticOnce);
+                WriteWorksheetXml(archive, workbook.Sheets[i], pages[i], i + 1, stringMap, styles, defaultFont, dxfStyles, diagnostics, diagnosticOnce);
             }
         }
 
@@ -215,6 +215,9 @@ internal static class XlsxWriter
 
     private readonly record struct CellStyle(string? Format, BColor Fill, CellVerticalAlignment Vertical,
         TextAlignment Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText = false);
+
+    /// <summary>The font and size the written workbook has for what states none (see <see cref="WriteStylesXml"/>).</summary>
+    private static readonly InlineStyle WrittenFont = InlineStyle.Default with { FontFamily = "Calibri", FontSize = 11 };
 
     private static CellStyle GetStyle(
         SpreadsheetCell cell, InlineStyle defaultFont, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
@@ -419,6 +422,7 @@ internal static class XlsxWriter
     private static void WriteWorksheetXml(
         ZipArchive archive,
         SpreadsheetWorksheet sheet,
+        SheetPage page,
         int sheetNumber,
         Dictionary<string, int> stringMap,
         Dictionary<CellStyle, int> styles,
@@ -917,6 +921,17 @@ internal static class XlsxWriter
             }
             root.Add(hyperlinksElem);
         }
+
+        bool headerShortened = false;
+        bool headerLeftOut = false;
+        root.Add(XlsxPageSetup.Write(page, sheet.Name, defaultFont, WrittenFont,
+            text => XmlText(text, diagnostics, diagnosticOnce), ref headerShortened, ref headerLeftOut));
+        if (headerShortened)
+            AddDiagnosticOnce(diagnostics, diagnosticOnce, XlsxDiagnosticCodes.HeaderLength,
+                "A header or footer had more than the 255 characters Excel takes. Its formatting was left out, and its end where that was not enough.");
+        if (headerLeftOut)
+            AddDiagnosticOnce(diagnostics, diagnosticOnce, XlsxDiagnosticCodes.HeaderContent,
+                "A picture, a drawing or a note in a header or footer was left out.");
 
         WriteXmlEntry(archive, $"xl/worksheets/sheet{sheetNumber}.xml", new XDocument(root));
 

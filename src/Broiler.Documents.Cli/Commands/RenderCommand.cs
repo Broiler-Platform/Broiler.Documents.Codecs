@@ -89,7 +89,7 @@ public static class RenderCommand
         LoadedDocument loaded = DocumentIo.LoadOrThrow(source, catalog, readOptions, context.Line.Get("from"), optionsFor);
         DocumentIo.RequireAcceptedImport(context, loaded);
 
-        using RenderOutcome outcome = pipeline.Render(loaded.Document);
+        using RenderOutcome outcome = pipeline.Render(loaded.Document, loaded.Source);
         pipeline.Write(outcome, destination);
 
         JsonObject manifest = pipeline.Manifest(outcome);

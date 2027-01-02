@@ -64,6 +64,7 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | `<f>` | `TableCell.Formula` and `SpreadsheetCell.Formula` |
 | `<mergeCells><mergeCell ref="A1:C2"/>` | `ColumnSpan` and `RowSpan` on the anchor cell |
+| `<pageSetup>`, `<pageMargins>`, `<headerFooter>` | The page of the sheet, with its header and footer (see [Page setup](#page-setup)) |
 
 `XlsxReadResult` carries both the `RichTextDocument` and the typed
 `SpreadsheetWorkbook`.
@@ -97,6 +98,32 @@ than 16,777,216 cells of them over the columns in use, since a CSV writes a sepa
 for each. A gap that takes more is left closed, and the read is partial, with
 `xlsx.limit.blank-rows`.
 
+### Page setup
+
+The page of the first sheet is the document's (`RichTextDocument.PageGeometry` and
+`RunningContent`). Where another sheet has a different one, or another header, each gets a
+`DocumentSection` of its own.
+
+- **Paper and margins.** The paper numbers have the sizes LibreOffice 24.2 uses. Without a
+  number it is the first, Letter, as the standard says. The cells start at the top margin,
+  however tall the header above them is, as in Excel (`FixedHeaderHeight`).
+- **Nothing stated.** A sheet without any of the three elements gets the model's own page
+  (`PageGeometry.A4`), and is saved without one. So does the paper of a sheet that states
+  margins only. Which paper is used then is up to the program that prints it.
+- **Headers and footers** have three areas. One alone becomes a paragraph for each line,
+  aligned as the area is, and several share their lines at a centred and a right tab. First
+  and even pages can have their own. Font, size, bold, italic, underline, strikethrough and
+  colour are read, raised and lowered text is plain.
+- **Fields.** Page number and page count are fields in the model. The sheet's name is text,
+  and becomes the field again where a line consists of it. The model has no field for the
+  date, the time, the file and its folder. They are read as the text Excel shows for them
+  while one edits a header (`&[Date]`, `&[Time]`, `&[File]`, `&[Path]`), and saved as the
+  field. `broilerdoc` fills them in where it draws a page or converts to a format other than
+  XLSX and ODS.
+
+Left out are the print scale (`xlsx.page.scale`), pictures in headers
+(`xlsx.header.content`), print areas, the order of the pages and the number of the first.
+
 ## Writing
 
 The writer produces an OPC XLSX package:
@@ -114,6 +141,8 @@ The writer produces an OPC XLSX package:
   caches carry their value type, including Boolean, error, and empty strings.
   A formula with an empty model value has no saved cache. An error gets a name
   the format knows, the nearest one where the model's or an ODS's has no equal.
+  The page follows from the document's, for a text document too: `pageMargins`, `pageSetup`
+  and `headerFooter`, with paper that has no number stated by its size.
 
 ## Diagnostics
 
@@ -130,4 +159,7 @@ The writer produces an OPC XLSX package:
 | `xlsx.formula.shared` | A shared formula follower cell referenced a missing master definition; its cached value was retained. |
 | `xlsx.text.control` | A control character that XML cannot represent was dropped. |
 | `xlsx.strict` | For information: the package used Strict namespaces, read as their Transitional equivalents. The read is not partial for it. |
+| `xlsx.page.scale` | A sheet is printed smaller or larger than it is, or made to fit its pages. The model has no room for that, so the sheet is drawn at its full size and saved without the setting. |
+| `xlsx.header.content` | A picture in a header or footer was left out, or on writing anything that is no text. |
+| `xlsx.header.length` | A header or footer had more than the 255 characters Excel takes. It was written without its formatting, and cut where that was not enough. |
 | `xlsx.limit.blank-rows` | More blank rows stand above something in the workbook than are kept. Some were left out, so what comes after them stands higher in the document than in the file. |

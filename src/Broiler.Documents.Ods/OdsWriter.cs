@@ -22,7 +22,7 @@ internal static class OdsWriter
         CancellationToken cancellationToken = request.CancellationToken;
         cancellationToken.ThrowIfCancellationRequested();
 
-        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken);
+        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken, out IReadOnlyList<SheetPage> pages);
         cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();
@@ -31,6 +31,10 @@ internal static class OdsWriter
             request.Options.Metadata,
             DocumentMetadataReport.StatedFields(request.Options.Metadata),
             diagnostics);
+
+        var pageStyles = new OdsPageStyles(pages, [.. workbook.Sheets.Select(sheet => sheet.Name)], text => XmlText(text, diagnostics, diagnosticOnce));
+        if (pageStyles.LeftOut)
+            AddDiagnosticOnce(diagnostics, diagnosticOnce, OdsDiagnosticCodes.HeaderContent, "A picture, a drawing or a note in a header or footer was left out.");
 
         using var staged = new MemoryStream();
         using (var archive = new ZipArchive(staged, ZipArchiveMode.Create, leaveOpen: true))
@@ -42,10 +46,10 @@ internal static class OdsWriter
             WriteManifestXml(archive, workbook);
 
             // 3. styles.xml
-            WriteStylesXml(archive, SpreadsheetDocumentProjection.DefaultFont(request.Document), diagnostics, diagnosticOnce);
+            WriteStylesXml(archive, SpreadsheetDocumentProjection.DefaultFont(request.Document), pageStyles, diagnostics, diagnosticOnce);
 
             // 4. content.xml
-            WriteContentXml(archive, workbook, diagnostics, diagnosticOnce, cancellationToken);
+            WriteContentXml(archive, workbook, pageStyles, diagnostics, diagnosticOnce, cancellationToken);
 
             // 5. settings.xml (view settings, freeze panes, gridlines)
             WriteSettingsXml(archive, workbook, cancellationToken);
@@ -174,15 +178,19 @@ internal static class OdsWriter
     }
 
     private static void WriteStylesXml(
-        ZipArchive archive, InlineStyle defaultFont, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
+        ZipArchive archive, InlineStyle defaultFont, OdsPageStyles pageStyles, List<DocumentDiagnostic> diagnostics, HashSet<string> diagnosticOnce)
     {
         XElement? cells = BuildDefaultCellStyle(defaultFont, diagnostics, diagnosticOnce);
         var root = new XElement(OdsNamespaces.Office + "document-styles",
             new XAttribute(XNamespace.Xmlns + "office", OdsNamespaces.Office.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "style", OdsNamespaces.Style.NamespaceName),
             new XAttribute(XNamespace.Xmlns + "number", OdsNamespaces.Number.NamespaceName),
-            cells is null ? null : new XAttribute(XNamespace.Xmlns + "fo", OdsNamespaces.Fo.NamespaceName),
-            new XElement(OdsNamespaces.Office + "styles", cells));
+            new XAttribute(XNamespace.Xmlns + "fo", OdsNamespaces.Fo.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "svg", OdsNamespaces.Svg.NamespaceName),
+            new XAttribute(XNamespace.Xmlns + "text", OdsNamespaces.Text.NamespaceName),
+            new XElement(OdsNamespaces.Office + "styles", cells),
+            pageStyles.AutomaticStyles,
+            pageStyles.MasterStyles);
 
         WriteXmlEntry(archive, "styles.xml", new XDocument(root));
     }
@@ -209,12 +217,15 @@ internal static class OdsWriter
     private static void WriteContentXml(
         ZipArchive archive,
         SpreadsheetWorkbook workbook,
+        OdsPageStyles pageStyles,
         List<DocumentDiagnostic> diagnostics,
         HashSet<string> diagnosticOnce,
         CancellationToken cancellationToken)
     {
         var styles = new OdsWriteStyles(() => AddDiagnosticOnce(diagnostics, diagnosticOnce,
             OdsDiagnosticCodes.NumberFormatUnsupported, "An unsupported number format was omitted."));
+        styles.Definitions.Add(pageStyles.TableStyles);
+        int sheetIndex = 0;
         var spreadsheetElem = new XElement(OdsNamespaces.Office + "spreadsheet");
 
         // Content validations
@@ -303,7 +314,8 @@ internal static class OdsWriter
         foreach (SpreadsheetWorksheet sheet in workbook.Sheets)
         {
             var tableElem = new XElement(OdsNamespaces.Table + "table",
-                new XAttribute(OdsNamespaces.Table + "name", XmlText(sheet.Name, diagnostics, diagnosticOnce)));
+                new XAttribute(OdsNamespaces.Table + "name", XmlText(sheet.Name, diagnostics, diagnosticOnce)),
+                pageStyles.TableStyle(sheetIndex++));
             if (!sheet.SummaryRowsBelow)
                 tableElem.Add(new XAttribute(OdsNamespaces.Table + "summary-rows-below", "false"));
             if (!sheet.SummaryColumnsRight)

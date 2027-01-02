@@ -306,9 +306,12 @@ public static class DocumentOptions
 
         DocumentTable shiftedTable = table.ShiftedBy(-start);
 
+        // Every sheet has a page of its own, with its header and footer.
+        DocumentSection? section = DocumentSection.Containing(document.Sections, start);
         return RichTextDocument.FromParagraphs(paragraphs)
             .WithTables([shiftedTable])
-            .WithPageGeometry(document.PageGeometry)
+            .WithPageGeometry(section?.Page ?? document.PageGeometry)
+            .WithRunningContent(section is null ? document.RunningContent : document.RunningContentFor(section))
             .WithStyleDefaults(document.StyleDefaults)
             .WithPageBackground(document.PageBackground)
             .WithShowsRevisions(document.ShowsRevisions);
