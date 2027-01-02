@@ -101,11 +101,18 @@ internal static class SheetRowHeights
             .Where(paragraph => paragraph is not null)
             .GroupBy(paragraph => (paragraph!.Runs[0].Style.FontFamily, paragraph.Runs[0].Style.FontSize))
             .MaxBy(group => group.Count())?.Key ?? default;
-        return layOut(RichTextDocument.FromParagraphs([RichTextParagraph.Create("0", new InlineStyle { FontFamily = family, FontSize = size })])
-            .WithStyleDefaults(document.StyleDefaults)
-            .WithTables([new DocumentTable(0, 1, [new TableRow([new TableCell(0, 1, 0)])], cellPadding: table.CellPadding)]))
-            .Pages[0].Cells[0].Bounds.Height;
+        return Measure(document, table, [RichTextParagraph.Create("0", new InlineStyle { FontFamily = family, FontSize = size })], layOut);
     }
+
+    /// <summary>The height of a row of <paramref name="table"/> with this text in one cell.</summary>
+    /// <param name="width">The width of the cell, or nothing for the usual one.</param>
+    internal static double Measure(RichTextDocument document, DocumentTable table, IReadOnlyList<RichTextParagraph> text,
+        Func<RichTextDocument, LayoutResult> layOut, double? width = null, bool wrap = false) =>
+        layOut(RichTextDocument.FromParagraphs(text)
+            .WithStyleDefaults(document.StyleDefaults)
+            .WithTables([new DocumentTable(0, text.Count, [new TableRow([new TableCell(0, text.Count, 0, wrapText: wrap)])],
+                width is null ? null : [width.Value], table.CellPadding)]))
+            .Pages[0].Cells[0].Bounds.Height;
 
     private static bool HasText(RichTextDocument document, TableCell cell)
     {

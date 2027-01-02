@@ -520,6 +520,20 @@ it does is in [notes/csv.md](notes/csv.md).
   anything. It takes the height of those after it, which would be drawn as blank pages.
   Anything else that calls the layout still draws both as they are. Once the layout
   handles them, that class can go.
+- **Hidden columns in a drawn sheet.** The layout draws a hidden column like any other, and
+  one without a width even at the usual one. So `broilerdoc` takes them out before it lays
+  a sheet out (`SheetHiddenColumns.ForLayout`, called by `RenderPipeline` before the step
+  for the rows). The columns after them move up, the pages are cut where LibreOffice cuts
+  them, and a merged cell covers what is visible of it. The text of a hidden cell does not
+  reach the layout. Two things still differ: the layout cannot cut text off at the edge of
+  its cell, so text runs on where hidden text would stop it in LibreOffice, and anything
+  else that calls the layout still draws hidden columns. Once the layout handles them, that
+  class can go too.
+- **Hidden rows in a drawn sheet.** A hidden row stays flat only if it has no text. One
+  with text is still drawn like any other.
+- **Hidden rows and columns in other formats.** A sheet saved as DOCX, ODT, RTF, HTML,
+  Markdown or CSV shows them, and no codec says so. Whether to leave them out, keep them
+  or only warn is undecided.
 - **What a sheet's page still lacks.** The model has no place for the print scale, the print
   area, the order of the pages and the number of the first. The codecs report the scale
   (`xlsx.page.scale`, `ods.page.scale`). The XLS codec leaves the whole page setup out. Its
