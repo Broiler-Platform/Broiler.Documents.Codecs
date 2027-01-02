@@ -161,6 +161,19 @@ public sealed class XlsxBlankRowTests
         return XElement.Load(sheet);
     }
 
+    [Fact]
+    public void A_Column_Without_A_Width_Is_Hidden()
+    {
+        XlsxReadResult result = Read("""
+            <cols><col min="1" max="1" width="9"/><col min="2" max="3" width="0" customWidth="1"/><col min="4" max="4" width="0" hidden="true"/></cols>
+            <sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData>
+            """);
+
+        Assert.Equal([false, true, true, true], Assert.Single(result.Workbook.Sheets).Columns!.Select(column => column.Hidden));
+        Assert.Equal(44.25, result.Document.Tables[0].ColumnWidths[1]); // The usual width, for when it is shown again.
+        Assert.Equal(["0", "1", "1", "1"], Save(result.Document).Descendants(Ns + "col").Select(column => (string?)column.Attribute("hidden") ?? "0"));
+    }
+
     private XlsxReadResult Read(string worksheet, DocumentReadOptions? options = null)
     {
         using var stream = new MemoryStream();

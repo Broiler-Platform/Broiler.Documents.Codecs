@@ -52,6 +52,7 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 |---|---|
 | The sheet's name in `workbook.xml` | `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
 | `<cols><col min="..." max="..." width="..." customWidth="1"/></cols>` and `sheetFormatPr.defaultColWidth` | Table column widths, with the default filling gaps and trailing used columns |
+| `<col hidden="1"/>` or `width="0"` | A hidden column (`SpreadsheetColumn.Hidden` in `DocumentTable.Columns`). One that is 0 wide gets the usual width, as in LibreOffice, since an ODS has no width of 0. Excel shows neither. LibreOffice 24.2 shows a column with `width="0"` alone. `broilerdoc` [draws none of them](../roadmap.md#spreadsheet-formats) |
 | `<row r="..." ht="..." customHeight="1"/>` | Row heights |
 | `r="B4"` | Cell position, from A1 notation |
 | `t="s"` | Shared string, by index |

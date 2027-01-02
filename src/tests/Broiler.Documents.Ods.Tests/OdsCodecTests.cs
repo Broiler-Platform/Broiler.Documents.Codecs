@@ -737,6 +737,26 @@ public sealed class OdsCodecTests
     }
 
     [Fact]
+    public void A_Hidden_Column_Without_A_Width_Stays_Hidden()
+    {
+        var worksheet = new SpreadsheetWorksheet("Hidden",
+            [new SpreadsheetRow(0, [.. Enumerable.Range(0, 3).Select(column => new SpreadsheetCell(new CellAddress(0, column), CellValue.FromText("text")))])], [80.0, 0.0, 60.0])
+        {
+            Columns = [new SpreadsheetColumn(1, width: 0.0, hidden: true)],
+        };
+        using var stream = new MemoryStream();
+        _codec.Write(new SpreadsheetWorkbook([worksheet]).ToRichTextDocument(), stream);
+
+        stream.Position = 0;
+        SpreadsheetWorksheet read = Assert.Single(Assert.IsType<OdsReadResult>(_codec.Read(stream)).Workbook.Sheets);
+
+        // ODF has no width of 0, so the usual one stands there, for when the column is shown again.
+        Assert.Equal([80.0, 72.0, 60.0], read.ColumnWidths.Select(width => Math.Round(width, 1)));
+        SpreadsheetColumn hidden = Assert.Single(read.Columns!);
+        Assert.Equal((1, true), (hidden.ColumnIndex, hidden.Hidden));
+    }
+
+    [Fact]
     public void Outline_And_Grouping_Properties_Roundtrip()
     {
         var row0 = new SpreadsheetRow(0, [new SpreadsheetCell(new CellAddress(0, 0), CellValue.FromText("Group 1 Header"))], outlineLevel: 0, collapsed: false);

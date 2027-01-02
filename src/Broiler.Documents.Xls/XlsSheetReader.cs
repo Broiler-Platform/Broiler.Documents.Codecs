@@ -281,8 +281,9 @@ internal sealed class XlsSheetReader(
 
         // Some exporters include a sentinel column after the BIFF8 grid.
         int end = Math.Min(last + 1, Columns);
+        // Excel shows nothing of a column that is 0 wide. It is a hidden one of the usual width here, as from an XLSX.
         for (int col = first; col < end; col++)
-            _columns[col] = new SpreadsheetColumn(col, width, (flags & 1) != 0, (flags >> 8) & 7, (flags & 0x1000) != 0);
+            _columns[col] = new SpreadsheetColumn(col, width > 0 ? width : null, (flags & 1) != 0 || width == 0, (flags >> 8) & 7, (flags & 0x1000) != 0);
         if (first < end)
             _width = Math.Max(_width, end);
     }
