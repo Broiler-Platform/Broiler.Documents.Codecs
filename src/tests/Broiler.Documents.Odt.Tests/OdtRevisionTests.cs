@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Xml.Linq;
 
 namespace Broiler.Documents.Odt.Tests;
 
@@ -255,6 +256,180 @@ public sealed class OdtRevisionTests
         Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
         Assert.Equal(document.Paragraphs.Select(p => p.MarkStyle.Revision), read.Paragraphs.Select(p => p.MarkStyle.Revision));
         Assert.Single(read.Tables);
+    }
+
+    [Theory]
+    // A paragraph as its kind and level: n numbered and b bulleted without a
+    // definition, d in a list that starts at four, e in another list, p in none.
+    // An x after it deletes its text and mark, a y does so as another author's
+    // change, m deletes the mark only and t the text only.
+    [InlineData("n1 n1x n1 n1", "1. 2. 3. 4.", "1. 2. 3.")]
+    [InlineData("d1 d1x d1 d1", "(4) (5) (6) (7)", "(4) (5) (6)")]
+    [InlineData("b1 b1x b1 b1", "• • • •", "• • •")]
+    [InlineData("n1x n1 n1", "1. 2. 3.", "1. 2.")]
+    [InlineData("d1 d1x d1x d1x d1", "(4) (5) (6) (7) (8)", "(4) (5)")]
+    // What is deleted before an item and is in no list, or in another.
+    [InlineData("p1x d1 d1", "- (4) (5)", "(4) (5)")]
+    [InlineData("d1 p1x d1 d1", "(4) - (5) (6)", "(4) (5) (6)")]
+    [InlineData("d1 b1x d1", "(4) • (5)", "(4) (5)")]
+    [InlineData("d1 e1 e1x d1 e1", "(4) 1. 2. (5) 3.", "(4) 1. (5) 2.")]
+    [InlineData("p1x n1 n1", "- 1. 2.", "1. 2.")]
+    [InlineData("n1 b1x n1", "1. • 2.", "1. 2.")]
+    [InlineData("n1 d1x n1 d1", "1. (4) 2. (5)", "1. 2. (4)")]
+    [InlineData("b1 n1x b1 n1", "• 1. • 2.", "• • 1.")]
+    // Several paragraphs of several lists in one deletion.
+    [InlineData("d1 p1x e1x d1x n1x d1 n1", "(4) - 1. (5) 1. (6) 2.", "(4) (5) 1.")]
+    // A list that starts in the deletion, before text in no list and after it.
+    [InlineData("n1x p1 n1", "1. - 1.", "- 1.")]
+    [InlineData("d1x p1 d1", "(4) - (5)", "- (4)")]
+    // Levels: the deleted item begins one, ends one, or is the first at it.
+    [InlineData("d1 d2x d2 d1", "(4) a) b) (5)", "(4) a) (5)")]
+    [InlineData("d1 d2 d1x d2 d1", "(4) a) (5) a) (6)", "(4) a) b) (5)")]
+    [InlineData("d2x d2 d1", "a) b) (5)", "a) (5)")]
+    [InlineData("n1 n2x n1 n2", "1. a. 2. a.", "1. 2. a.")]
+    // Changes one after another, and of a mark or a text alone.
+    [InlineData("d1 d1x d1y d1", "(4) (5) (6) (7)", "(4) (5)")]
+    [InlineData("n1 p1x n1y b1y n1", "1. - 1. • 2.", null)]
+    [InlineData("d1 d1m d1 d1", "(4) (5) (6) (7)", "(4) (5) (6)")]
+    [InlineData("d1m p1 d1", "(4) - (5)", "(4) (5)")]
+    [InlineData("d1 d1t d1", "(4) (5) (6)", "(4) (5) (6)")]
+    [InlineData("n1 n1t n1", "1. 2. 3.", "1. 2. 3.")]
+    public void Items_Around_A_Deletion_Keep_Their_Numbers(string paragraphs, string shown, string? accepted)
+    {
+        var clauses = new ListDefinition(
+        [
+            new ListLevel { Template = "(%1)", Start = 4 },
+            new ListLevel { Template = "%2)", Format = ListNumberFormat.LowerLetter },
+        ]);
+        ListDefinition other = ListDefinition.PlainNumbers.Copy();
+        RichTextDocument document = RichTextDocument.FromParagraphs(paragraphs.Split(' ').Select(item =>
+        {
+            int level = item[1] - '0';
+            ParagraphStyle style = item[0] switch
+            {
+                'n' => ParagraphStyle.Default with { ListKind = ListKind.Numbered, IndentLevel = level },
+                'b' => ParagraphStyle.Default with { ListKind = ListKind.Bullet, IndentLevel = level },
+                'd' or 'e' => ParagraphStyle.Default with
+                {
+                    List = new ListReference(item[0] == 'd' ? clauses : other, level - 1),
+                    ListKind = ListKind.Numbered,
+                    IndentLevel = level,
+                },
+                _ => ParagraphStyle.Default,
+            };
+            string how = item[2..];
+            InlineStyle deleted = InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion, how == "y" ? "Anna" : "Ben") };
+            return RichTextParagraph.Create(item, how is "x" or "y" or "t" ? deleted : InlineStyle.Default, style)
+                .WithMarkStyle(how is "x" or "y" or "m" ? deleted : InlineStyle.Default);
+        }));
+        Assert.Equal(shown, Labels(document));
+
+        RichTextDocument read = RoundTrip(document);
+
+        Assert.Equal(shown, Labels(read));
+        Assert.Equal(document.Paragraphs.Select(p => p.Text), read.Paragraphs.Select(p => p.Text));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.ListKind), read.Paragraphs.Select(p => p.Style.ListKind));
+        Assert.Equal(document.Paragraphs.Select(p => p.Style.IndentLevel), read.Paragraphs.Select(p => p.Style.IndentLevel));
+        Assert.Equal(document.Paragraphs.Select(p => p.MarkStyle.Revision), read.Paragraphs.Select(p => p.MarkStyle.Revision));
+        Assert.Equal(document.Paragraphs.Select(p => p.StyleAt(0).Revision), read.Paragraphs.Select(p => p.StyleAt(0).Revision));
+
+        // Numbers in no list's definition start again at a deleted paragraph in
+        // no list only while that is shown, which a list as read cannot do.
+        if (accepted is not null)
+        {
+            Assert.Equal(accepted, Labels(RevisionDisplay.WithoutDeletions(document)));
+            Assert.Equal(accepted, Labels(RevisionDisplay.WithoutDeletions(read)));
+        }
+
+        static string Labels(RichTextDocument document)
+        {
+            var numberer = new ListNumberer();
+            return string.Join(" ", document.Paragraphs.Select(p => numberer.Advance(p.Style) ?? "-"));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Kept_Item_That_Starts_A_Page_Keeps_Its_Number_And_Its_Page(bool afterItem)
+    {
+        // The break read back as deleted, with an empty paragraph after it: the
+        // item was counted wrong, and its page went with the deletion.
+        var deleted = InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion, "Ben") };
+        ListDefinition clauses = ListDefinition.PlainNumbers.Copy();
+        ParagraphStyle item = ParagraphStyle.Default with { List = new ListReference(clauses, 0), ListKind = ListKind.Numbered, IndentLevel = 1 };
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("one").WithParagraphStyle(item),
+            RichTextParagraph.Create("gone", deleted, afterItem ? item : ParagraphStyle.Default).WithMarkStyle(deleted),
+            RichTextParagraph.Plain("next").WithParagraphStyle(item with { PageBreakBefore = true }),
+            RichTextParagraph.Plain("last").WithParagraphStyle(item),
+        ]);
+
+        RichTextDocument read = RoundTrip(document);
+        RichTextDocument accepted = RevisionDisplay.WithoutDeletions(read);
+
+        Assert.Equal(["one", "gone", "next", "last"], read.Paragraphs.Select(p => p.Text));
+        Assert.Equal(afterItem ? ["1.", "2.", "3.", "4."] : ["1.", null, "2.", "3."], Labels(read));
+        Assert.Equal(["1.", "2.", "3."], Labels(accepted));
+        Assert.Equal([false, true, false], accepted.Paragraphs.Select(p => p.Style.PageBreakBefore));
+
+        static IEnumerable<string?> Labels(RichTextDocument document)
+        {
+            var numberer = new ListNumberer();
+            return [.. document.Paragraphs.Select(p => numberer.Advance(p.Style))];
+        }
+    }
+
+    [Fact]
+    public void A_Deleted_Item_Before_One_Of_Its_Own_List_Names_No_List_In_Its_Region()
+    {
+        // LibreOffice reads the regions ahead of the body, so a list in one is
+        // another list to it. A paragraph without formatting of its own leaves
+        // the item at the mark in the list it is in.
+        var deleted = InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion, "Ben") };
+        ParagraphStyle item = ParagraphStyle.Default with { ListKind = ListKind.Numbered, IndentLevel = 1 };
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("one").WithParagraphStyle(item),
+            RichTextParagraph.Create("two", deleted, item).WithMarkStyle(deleted),
+            RichTextParagraph.Plain("three").WithParagraphStyle(item),
+        ]);
+
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        XElement body = OdtWriterTests.ReadBodyElement(OdtDocumentCodec.WriteToArray(document));
+
+        Assert.Equal(["two", ""], body.Descendants(text + "deletion").Single().Elements(text + "p").Select(p => p.Value));
+        List<XElement> lists = [.. body.Descendants(text + "list")];
+        Assert.Equal(["one", "three"], lists.Select(list => list.Value));
+        Assert.Equal((string?)lists[0].Attribute(XNamespace.Xml + "id"), (string?)lists[1].Attribute(text + "continue-list"));
+    }
+
+    [Fact]
+    public void A_List_In_A_Region_And_The_Body_Name_Each_Other()
+    {
+        // The region comes first in the file and is read at its mark by others:
+        // either way the first list met starts, and the next one carries it on.
+        var deleted = InlineStyle.Default with { Revision = new TextRevision(RevisionKind.Deletion, "Ben") };
+        ParagraphStyle item = ParagraphStyle.Default with { ListKind = ListKind.Numbered, IndentLevel = 1 };
+        RichTextDocument document = RichTextDocument.FromParagraphs(
+        [
+            RichTextParagraph.Plain("one").WithParagraphStyle(item),
+            RichTextParagraph.Create("dot", deleted, item with { ListKind = ListKind.Bullet }).WithMarkStyle(deleted),
+            RichTextParagraph.Plain("two").WithParagraphStyle(item),
+            RichTextParagraph.Plain("three").WithParagraphStyle(item),
+        ]);
+
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        XElement body = OdtWriterTests.ReadBodyElement(OdtDocumentCodec.WriteToArray(document));
+        XElement region = body.Descendants(text + "deletion").Single().Elements(text + "list").Last();
+        List<XElement> lists = [.. body.Elements(text + "list").Where(list => list.Value != "two")];
+
+        Assert.Equal(["one", "three"], lists.Select(list => list.Value));
+        Assert.Equal(Id(lists[0]), (string?)region.Attribute(text + "continue-list"));
+        Assert.Equal([Id(region), Id(lists[0])], lists.Select(list => (string?)list.Attribute(text + "continue-list")));
+
+        static string Id(XElement list) => Assert.IsType<string>((string?)list.Attribute(XNamespace.Xml + "id"));
     }
 
     [Fact]
