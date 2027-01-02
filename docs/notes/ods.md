@@ -45,7 +45,7 @@ unbounded expansion would be an out-of-memory denial of service:
 | ODS | Model |
 |---|---|
 | Each `<table:table>` sheet | A `DocumentTable` in the `RichTextDocument`; `table:name` is `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
-| Explicit column and row styles | Column widths and row heights |
+| Explicit column and row styles | Column widths and row heights. A column that states no width, or that the table does not declare, has the 64 points Calc gives it |
 | Cell styles | Solid RGB fills and data-style references for fixed-decimal numbers, grouping, percentages and prefix currency symbols |
 | `string` cell | `office:string-value` or nested `<text:p>` elements |
 | `float` / `currency` / `percentage` cell | `office:value` |
