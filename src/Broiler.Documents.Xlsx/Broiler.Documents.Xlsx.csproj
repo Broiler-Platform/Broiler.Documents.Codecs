@@ -23,6 +23,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetColumnWidth.cs" Link="Spreadsheets\SpreadsheetColumnWidth.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SheetBand.cs" Link="Spreadsheets\SheetBand.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SheetFields.cs" Link="Spreadsheets\SheetFields.cs" />
+    <Compile Include="..\Shared\Spreadsheets\SheetPage.cs" Link="Spreadsheets\SheetPage.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetBlankRows.cs" Link="Spreadsheets\SpreadsheetBlankRows.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetDocumentProjection.cs" Link="Spreadsheets\SpreadsheetDocumentProjection.cs" />
     <Compile Include="..\Shared\Spreadsheets\SpreadsheetErrors.cs" Link="Spreadsheets\SpreadsheetErrors.cs" />

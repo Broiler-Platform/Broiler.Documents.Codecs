@@ -22,7 +22,7 @@ internal static class OdsWriter
         CancellationToken cancellationToken = request.CancellationToken;
         cancellationToken.ThrowIfCancellationRequested();
 
-        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken);
+        SpreadsheetWorkbook workbook = SpreadsheetDocumentProjection.CreateWorkbook(request.Document, cancellationToken, out _);
         cancellationToken.ThrowIfCancellationRequested();
 
         var diagnostics = new List<DocumentDiagnostic>();

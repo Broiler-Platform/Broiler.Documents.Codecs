@@ -23,14 +23,18 @@ internal static class SpreadsheetDocumentProjection
             : InlineStyle.Default with { FontFamily = named ? defaults.FontFamily : null, FontSize = defaults.FontSizePoints };
     }
 
-    internal static SpreadsheetWorkbook CreateWorkbook(RichTextDocument document, CancellationToken cancellationToken)
+    /// <param name="pages">The page of each sheet, in the order of the sheets.</param>
+    internal static SpreadsheetWorkbook CreateWorkbook(
+        RichTextDocument document, CancellationToken cancellationToken, out IReadOnlyList<SheetPage> pages)
     {
         SpreadsheetWorkbook tables = SpreadsheetWorkbook.FromRichTextDocument(document);
+        pages = SheetPage.Of(document, Enumerable.Repeat(0, tables.Sheets.Count));
         if (document.Tables.Count == 0)
             return tables;
 
         // Keep table cell coordinates and interleave text-only sheets in document order.
         var sheets = new List<SpreadsheetWorksheet>();
+        var starts = new List<int>();
         var names = new HashSet<string>(tables.Sheets.Select(sheet => sheet.Name), StringComparer.OrdinalIgnoreCase);
         int nextTextSheet = 1;
         int paragraphIndex = 0;
@@ -40,9 +44,11 @@ internal static class SpreadsheetDocumentProjection
             DocumentTable table = document.Tables[i];
             AddTextSheet(paragraphIndex, table.ParagraphIndex);
             sheets.Add(tables.Sheets[i]);
+            starts.Add(table.ParagraphIndex);
             paragraphIndex = Math.Max(paragraphIndex, table.ParagraphEnd);
         }
         AddTextSheet(paragraphIndex, document.ParagraphCount);
+        pages = SheetPage.Of(document, starts);
         return sheets.Count == tables.Sheets.Count ? tables : new SpreadsheetWorkbook(sheets);
 
         void AddTextSheet(int start, int end)
@@ -82,6 +88,7 @@ internal static class SpreadsheetDocumentProjection
             }
 
             sheets.Add(new SpreadsheetWorksheet(name, rows));
+            starts.Add(start);
         }
     }
 }

@@ -135,6 +135,7 @@ internal static class XlsxReader
                 ? LoadPart(themeEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Theme")?.Descendants().FirstOrDefault(e => e.Name.LocalName == "clrScheme")
                 : null;
             double digitWidth = 7;
+            InlineStyle workbookFont = InlineStyle.Default;
             var customFormats = new Dictionary<int, string>();
             var cellStyles = new List<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment? Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)>();
             var dxfStyles = new List<ConditionalFormatStyle>();
@@ -180,6 +181,8 @@ internal static class XlsxReader
                         string? normalFontId = (string?)stylesXml.Root.Element(ns + "cellStyleXfs")?
                             .Elements(ns + "xf").FirstOrDefault()?.Attribute("fontId");
                         int.TryParse(normalFontId, out int normalFont);
+                        if ((uint)normalFont < (uint)fonts.Length)
+                            workbookFont = InlineStyle.Default with { FontFamily = fonts[normalFont].FontFamily, FontSize = fonts[normalFont].FontSize };
                         if ((uint)normalFont < (uint)fonts.Length && fonts[normalFont].FontSize is float size)
                             digitWidth = size == 10 && string.Equals(fonts[normalFont].FontFamily, "Arial", StringComparison.OrdinalIgnoreCase)
                                 ? 7 : Math.Clamp(Math.Round(7d * size / 11), 1, 255);
@@ -279,6 +282,9 @@ internal static class XlsxReader
             int skippedSheetCount = 0;
             var blankRows = new SpreadsheetBlankRows(options.Limits.MaxParagraphCount);
             var documentSheets = new List<SpreadsheetWorksheet>();
+            var pages = new List<SheetPage>();
+            bool scaled = false;
+            bool headerPicture = false;
             XElement? sheetsElem = workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "sheets");
             bool use1904 = (string?)workbookXml.Root.Element(XlsxNamespaces.Spreadsheet + "workbookPr")?
                 .Attribute("date1904") is "1" or "true";
@@ -416,6 +422,8 @@ internal static class XlsxReader
                         sheetHyperlinks);
                     sheets.Add(sheet);
                     documentSheets.Add(blankRows.Fill(sheet, BlankRowsOf(sheetXml.Root)));
+                    pages.Add(XlsxPageSetup.Read(sheetXml.Root, sheetName, workbookFont, theme, ref headerPicture));
+                    scaled |= XlsxPageSetup.IsScaled(sheetXml.Root);
                 }
             }
 
@@ -428,13 +436,19 @@ internal static class XlsxReader
             {
                 sheets.Add(new SpreadsheetWorksheet("Sheet1", []));
                 documentSheets.AddRange(sheets);
+                pages.Add(SheetPage.Unstated);
             }
 
+            if (scaled)
+                diagnostics.Add(DocumentDiagnostic.Warning(XlsxDiagnosticCodes.PageScale,
+                    "A sheet is printed smaller or larger than it is, or made to fit its pages. That was left out."));
+            if (headerPicture)
+                diagnostics.Add(DocumentDiagnostic.Warning(XlsxDiagnosticCodes.HeaderContent, "A picture in a header or footer was left out."));
             if (blankRows.LeftOut)
                 diagnostics.Add(DocumentDiagnostic.Warning(XlsxDiagnosticCodes.BlankRowLimit, SpreadsheetBlankRows.LeftOutMessage));
 
             var workbook = new SpreadsheetWorkbook(sheets);
-            RichTextDocument document = new SpreadsheetWorkbook(documentSheets).ToRichTextDocument();
+            RichTextDocument document = SheetPage.Apply(new SpreadsheetWorkbook(documentSheets).ToRichTextDocument(), pages, always: false);
 
             DocumentResultStatus status = skippedSheetCount > 0 || diagnostics.Exists(diagnostic => diagnostic.Severity != DocumentDiagnosticSeverity.Info)
                 ? DocumentResultStatus.Partial
