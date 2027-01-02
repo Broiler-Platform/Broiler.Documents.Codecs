@@ -54,14 +54,12 @@ layout/data/tdf128966-2-min.odt
 layout/data/tdf134235.docx
 layout/data/tdf134298.ott
 layout/data/tdf134685.docx
-layout/data/tdf135991.odt
 layout/data/tdf139336_ColumnsWithFootnoteDoNotOccupyEntirePage.docx
 layout/data/tdf142694-1.odt
 layout/data/tdf144450.fodt
 layout/data/tdf148897.odt
 layout/data/tdf149089.fodt
 layout/data/tdf150606-1-min.odt
-layout/data/tdf152106.odt
 layout/data/tdf152142-donotmirror.fodt
 layout/data/tdf152142.fodt
 layout/data/tdf152307.odt
@@ -306,7 +304,6 @@ ooxmlexport/data/tdf172113_linespacingComment.odt
 ooxmlexport/data/tdf172113_linespacingLineBreaks.odt
 ooxmlexport/data/tdf172113_linespacingNumbering.odt
 ooxmlexport/data/tdf172233_linespacingGap.odt
-ooxmlexport/data/tdf46940_dontEquallyDistributeColumns.docx
 ooxmlexport/data/tdf55427_footnote2endnote.odt
 ooxmlexport/data/tdf57589_hashColor.docx
 ooxmlexport/data/tdf59274.docx
@@ -352,7 +349,6 @@ ooxmlimport/data/tight-wrap-fromdoc-C12.docx
 pagelinespacing/data/multiPageFloatingTable.fodt
 pagelinespacing/data/pageColumns.fodt
 pagelinespacing/data/proportionalLineSpacing.fodt
-pagelinespacing/data/sectionWithColumns.fodt
 pagelinespacing/data/verticalPageStyle.fodt
 pdf/data/Hybrid_AdditionalStreamsAndPDFAttachedFile.pdf
 pdf/data/Hybrid_AdditionalStreamsOnly.pdf
