@@ -73,7 +73,6 @@ xlsx/shared-formula/text-results.xlsx
 xlsx/strike-through.xlsx
 xlsx/tableref-column-linebreak.xlsx
 xlsx/tablerefsnamed.xlsx
-xlsx/tdf100034.xlsx
 xlsx/tdf100154.xlsx
 xlsx/tdf100709.xlsx
 xlsx/tdf109061.xlsx

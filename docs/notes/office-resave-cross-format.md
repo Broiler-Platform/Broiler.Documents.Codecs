@@ -294,3 +294,14 @@ Drawn here, all 159 workbooks that LibreOffice could print have their first page
 size. Before it was 128. In 127 the size of every page agrees, before in 98. Eight of the
 others would agree if their columns without a width were as wide as Excel's. The rest differ
 for many reasons, among them the print scale, print areas, drawings and pivot tables.
+
+**Hidden columns**, 2027-01-02. `broilerdoc` drew them, on both sides of a comparison, so
+nothing failed for it. They are [left out now](../roadmap.md#spreadsheet-formats).
+`tdf100034.xlsx` came off the list of XLSX to ODS: two of its hidden columns are 0 wide, which
+an ODS cannot say, and came back at the usual width. The XLSX reader gives them that width
+itself now. The other conversions with sheets match their lists.
+
+LibreOffice 24.2 had to judge here too. 14 of Calc's XLSX and ODS samples hide columns. In
+`tdf160368.ods` the 15 pages and every word on them are LibreOffice's now, where there were 17
+pages and 62 words too many. What is left in the others has other causes, such as hidden rows
+with text, which are still drawn.
