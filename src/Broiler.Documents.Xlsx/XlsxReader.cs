@@ -134,7 +134,7 @@ internal static class XlsxReader
             XElement? theme = themeTarget is not null && OpcPackage.FindEntry(archive, themeTarget) is { } themeEntry
                 ? LoadPart(themeEntry, options.Limits, diagnostics, XlsxDiagnosticCodes.StylesInvalid, "Theme")?.Descendants().FirstOrDefault(e => e.Name.LocalName == "clrScheme")
                 : null;
-            double digitWidth = 7;
+            double digitWidth = SpreadsheetColumnWidth.DefaultMaximumDigitWidth;
             InlineStyle workbookFont = InlineStyle.Default;
             var customFormats = new Dictionary<int, string>();
             var cellStyles = new List<(int NumberFormatId, BColor Fill, CellVerticalAlignment Vertical, TextAlignment? Horizontal, InlineStyle Font, CellBorders Borders, bool WrapText)>();
@@ -182,10 +182,10 @@ internal static class XlsxReader
                             .Elements(ns + "xf").FirstOrDefault()?.Attribute("fontId");
                         int.TryParse(normalFontId, out int normalFont);
                         if ((uint)normalFont < (uint)fonts.Length)
+                        {
                             workbookFont = InlineStyle.Default with { FontFamily = fonts[normalFont].FontFamily, FontSize = fonts[normalFont].FontSize };
-                        if ((uint)normalFont < (uint)fonts.Length && fonts[normalFont].FontSize is float size)
-                            digitWidth = size == 10 && string.Equals(fonts[normalFont].FontFamily, "Arial", StringComparison.OrdinalIgnoreCase)
-                                ? 7 : Math.Clamp(Math.Round(7d * size / 11), 1, 255);
+                            digitWidth = SpreadsheetColumnWidth.DigitWidth(workbookFont.FontFamily, workbookFont.FontSize);
+                        }
 
                         XElement? cellXfs = stylesXml.Root.Element(XlsxNamespaces.Spreadsheet + "cellXfs");
                         if (cellXfs is not null)
@@ -515,10 +515,14 @@ internal static class XlsxReader
         // Parse column widths and outline properties
         var columnWidths = new List<double>();
         var columns = new List<SpreadsheetColumn>();
-        double? defaultColumnWidth = null;
-        if (double.TryParse((string?)worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "sheetFormatPr")?.Attribute("defaultColWidth"),
-                NumberStyles.Float, CultureInfo.InvariantCulture, out double defaultWidth) && double.IsFinite(defaultWidth))
-            defaultColumnWidth = XlsxColumnWidth.ToPoints(defaultWidth, digitWidth);
+        XElement? format = worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "sheetFormatPr");
+        bool statesDefaultWidth = double.TryParse((string?)format?.Attribute("defaultColWidth"),
+            NumberStyles.Float, CultureInfo.InvariantCulture, out double defaultWidth) && double.IsFinite(defaultWidth);
+        double defaultColumnWidth = statesDefaultWidth
+            ? XlsxColumnWidth.ToPoints(defaultWidth, digitWidth)
+            : int.TryParse((string?)format?.Attribute("baseColWidth"), NumberStyles.None, CultureInfo.InvariantCulture, out int characters) && characters is > 0 and <= 255
+                ? SpreadsheetColumnWidth.Default(digitWidth, characters)
+                : SpreadsheetColumnWidth.Default(digitWidth);
         XElement? colsElem = worksheetRoot.Element(XlsxNamespaces.Spreadsheet + "cols");
         if (colsElem is not null)
         {
@@ -539,11 +543,11 @@ internal static class XlsxReader
                         if (ptWidth == 0)
                         {
                             colHidden = true;
-                            ptWidth = defaultColumnWidth is > 0 ? defaultColumnWidth : XlsxColumnWidth.ToPoints(8.43, digitWidth);
+                            ptWidth = defaultColumnWidth > 0 ? defaultColumnWidth : SpreadsheetColumnWidth.Default(digitWidth);
                         }
 
                         while (columnWidths.Count < max)
-                            columnWidths.Add(defaultColumnWidth ?? ptWidth.Value);
+                            columnWidths.Add(defaultColumnWidth);
                         for (int c = min - 1; c < max; c++)
                             columnWidths[c] = ptWidth.Value;
                     }
@@ -1035,17 +1039,16 @@ internal static class XlsxReader
             }
         }
 
-        if (defaultColumnWidth is double widthInPoints)
+        int lastUsed = rows.SelectMany(row => row.Cells).Select(cell => cell.Address.Column + cell.ColumnSpan)
+            .DefaultIfEmpty().Max();
+        while (columnWidths.Count < lastUsed)
+            columnWidths.Add(defaultColumnWidth);
+        if (statesDefaultWidth)
         {
-            int lastUsed = rows.SelectMany(row => row.Cells).Select(cell => cell.Address.Column + cell.ColumnSpan)
-                .DefaultIfEmpty().Max();
-            int count = Math.Max(lastUsed, columnWidths.Count);
             var specified = columns.Select(column => column.ColumnIndex).ToHashSet();
-            while (columnWidths.Count < count)
-                columnWidths.Add(widthInPoints);
-            for (int c = 0; c < count; c++)
+            for (int c = 0; c < columnWidths.Count; c++)
                 if (!specified.Contains(c))
-                    columns.Add(new SpreadsheetColumn(c, widthInPoints));
+                    columns.Add(new SpreadsheetColumn(c, defaultColumnWidth));
             columns.Sort((left, right) => left.ColumnIndex.CompareTo(right.ColumnIndex));
         }
 

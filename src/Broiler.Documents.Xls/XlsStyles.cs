@@ -19,6 +19,11 @@ internal sealed class XlsStyles(XlsDiagnostics diagnostics)
     // indexed foreground separately until the workbook palette is known.
     private readonly List<int> _fontColors = [];
 
+    /// <summary>The widest digit of the workbook's standard font, which is its first. Column widths count in it.</summary>
+    public double DigitWidth => _fonts.Count == 0
+        ? SpreadsheetColumnWidth.DefaultMaximumDigitWidth
+        : SpreadsheetColumnWidth.DigitWidth(_fonts[0].FontFamily, _fonts[0].FontSize);
+
     public void ReadFont(BiffCursor cursor, XlsBudget budget)
     {
         if (_fonts.Count >= MaxStyles)

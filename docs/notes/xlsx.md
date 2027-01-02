@@ -51,7 +51,7 @@ Each worksheet (`xl/worksheets/sheet{N}.xml`) becomes a `DocumentTable`:
 | SpreadsheetML | Model |
 |---|---|
 | The sheet's name in `workbook.xml` | `DocumentTable.Name` and `SpreadsheetWorksheet.Name` |
-| `<cols><col min="..." max="..." width="..." customWidth="1"/></cols>` and `sheetFormatPr.defaultColWidth` | Table column widths, with the default filling gaps and trailing used columns |
+| `<cols><col min="..." max="..." width="..." customWidth="1"/></cols>` and `sheetFormatPr` | The width of every used column (see [Column widths](#column-widths)) |
 | `<col hidden="1"/>` or `width="0"` | A hidden column (`SpreadsheetColumn.Hidden` in `DocumentTable.Columns`). One that is 0 wide gets the usual width, as in LibreOffice, since an ODS has no width of 0. Excel shows neither. LibreOffice 24.2 shows a column with `width="0"` alone. `broilerdoc` [draws none of them](../roadmap.md#spreadsheet-formats) |
 | `<row r="..." ht="..." customHeight="1"/>` | Row heights |
 | `r="B4"` | Cell position, from A1 notation |
@@ -99,6 +99,22 @@ than 16,777,216 cells of them over the columns in use, since a CSV writes a sepa
 for each. A gap that takes more is left closed, and the read is partial, with
 `xlsx.limit.blank-rows`.
 
+### Column widths
+
+An XLSX counts a width in digits of the workbook's standard font, and Excel turns that into
+whole pixels at 96 dots per inch.
+
+- **The digit** has 7 pixels with Calibri 11 and Arial 10, 8 with Arial 11 and 6 with Times
+  New Roman 10. The widths in Excel's own files show it: they are whole pixels divided by this
+  number. For other fonts it is worked out from how wide their digits are, where that is known,
+  and as for Calibri where it is not.
+- **A column without a width** gets the sheet's (`defaultColWidth`). Most sheets state none
+  either. Excel then makes room for 8 digits, or `baseColWidth`, and 5 pixels more, and rounds
+  up to a multiple of 8: 64 pixels, or 48 points, and 80 pixels where a German version has
+  written a `baseColWidth` of 10.
+- **Only columns in use** get one. The model has no place for the width of the rest, so
+  another program gives them its own.
+
 ### Page setup
 
 The page of the first sheet is the document's (`RichTextDocument.PageGeometry` and
@@ -143,7 +159,8 @@ The writer produces an OPC XLSX package:
   A formula with an empty model value has no saved cache. An error gets a name
   the format knows, the nearest one where the model's or an ODS's has no equal.
   The page follows from the document's, for a text document too: `pageMargins`, `pageSetup`
-  and `headerFooter`, with paper that has no number stated by its size.
+  and `headerFooter`, with paper that has no number stated by its size. A used column of 48
+  points has no `<col>`, as Excel gives it that width by itself.
 
 ## Diagnostics
 

@@ -751,7 +751,7 @@ public sealed class OdsCodecTests
         SpreadsheetWorksheet read = Assert.Single(Assert.IsType<OdsReadResult>(_codec.Read(stream)).Workbook.Sheets);
 
         // ODF has no width of 0, so the usual one stands there, for when the column is shown again.
-        Assert.Equal([80.0, 72.0, 60.0], read.ColumnWidths.Select(width => Math.Round(width, 1)));
+        Assert.Equal([80.0, 64.0, 60.0], read.ColumnWidths.Select(width => Math.Round(width, 1)));
         SpreadsheetColumn hidden = Assert.Single(read.Columns!);
         Assert.Equal((1, true), (hidden.ColumnIndex, hidden.Hidden));
     }

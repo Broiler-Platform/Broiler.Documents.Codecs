@@ -170,7 +170,7 @@ public sealed class XlsxBlankRowTests
             """);
 
         Assert.Equal([false, true, true, true], Assert.Single(result.Workbook.Sheets).Columns!.Select(column => column.Hidden));
-        Assert.Equal(44.25, result.Document.Tables[0].ColumnWidths[1]); // The usual width, for when it is shown again.
+        Assert.Equal(48, result.Document.Tables[0].ColumnWidths[1]); // The usual width, for when it is shown again.
         Assert.Equal(["0", "1", "1", "1"], Save(result.Document).Descendants(Ns + "col").Select(column => (string?)column.Attribute("hidden") ?? "0"));
     }
 

@@ -21,6 +21,9 @@ internal static class OdsReader
     private const int MaxSheetRows = 1_048_576;
     private const int MaxSheetColumns = 16_384;
 
+    // What Calc gives a column that states no width, 1,280 twips. It takes no notice of a default style for columns.
+    private const double DefaultColumnWidth = 64;
+
     public static OdsReadResult Read(Stream stream, DocumentReadOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -722,7 +725,7 @@ internal static class OdsReader
                     int count = Math.Min(repeated, MaxSheetColumns - currentDeclColIndex);
                     string? styleName = (string?)child.Attribute(OdsNamespaces.Table + "style-name");
                     double width = ReadDimension(styles.GetValueOrDefault(("table-column", styleName ?? string.Empty)),
-                        "table-column", "column-width") ?? 72.0;
+                        "table-column", "column-width") ?? DefaultColumnWidth;
                     string? defaultCellStyle = (string?)child.Attribute(OdsNamespaces.Table + "default-cell-style-name");
                     string? visibility = (string?)child.Attribute(OdsNamespaces.Table + "visibility");
                     bool hidden = visibility is "collapse" or "filter";
@@ -1184,7 +1187,7 @@ internal static class OdsReader
             }
         }
 
-        int materializedWidthCount = Math.Min(usedColumns, Math.Min(currentDeclColIndex, Math.Max(1024, gridBudget.Limit)));
+        int materializedWidthCount = Math.Min(usedColumns, Math.Max(1024, gridBudget.Limit));
         var columnWidths = new List<double>(materializedWidthCount);
         foreach (ColumnRun run in columnRuns)
         {
@@ -1194,6 +1197,10 @@ internal static class OdsReader
             for (int i = 0; i < count; i++)
                 columnWidths.Add(run.Width);
         }
+
+        // A table need not declare its columns.
+        while (columnWidths.Count < materializedWidthCount)
+            columnWidths.Add(DefaultColumnWidth);
 
         var sheet = new SpreadsheetWorksheet(sheetName, rows, columnWidths);
 

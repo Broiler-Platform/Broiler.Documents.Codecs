@@ -7,4 +7,3 @@ xlsx/hyperlinks.xlsx
 xlsx/pass/CVE-2017-0199-1.xlsx
 xlsx/pass/CVE-2017-0199-2.xlsx
 xlsx/too-many-cols-rows.xlsx
-xlsx/value-in-column-2000.xlsx

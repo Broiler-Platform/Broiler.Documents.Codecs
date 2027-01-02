@@ -7,6 +7,23 @@ namespace Broiler.Documents.Xls.Tests;
 public sealed class XlsWriteTests
 {
     [Fact]
+    public void A_Column_With_Properties_Leaves_The_Others_Their_Width()
+    {
+        var sheet = new SpreadsheetWorksheet("S", [new SpreadsheetRow(0, [Cell(0, 0, CellValue.FromNumber(1)), Cell(0, 2, CellValue.FromNumber(3))])], [72, 90, 120])
+        {
+            Columns = [new SpreadsheetColumn(1, null, hidden: true)],
+        };
+        using var output = new MemoryStream();
+        var codec = new XlsDocumentCodec();
+        Assert.Equal(DocumentResultStatus.Success, codec.Write(new SpreadsheetWorkbook([sheet]).ToRichTextDocument(), output).Status);
+        output.Position = 0;
+        SpreadsheetWorksheet read = Assert.Single(codec.Read(output).Workbook!.Sheets);
+
+        Assert.Equal(new double[] { 72, 90, 120 }, read.ColumnWidths);
+        Assert.Equal([1], read.Columns!.Where(column => column.Hidden).Select(column => column.ColumnIndex));
+    }
+
+    [Fact]
     public void Writes_Conditional_Value_Caches_And_Continued_Strings_With_Typed_Cells()
     {
         string longText = string.Concat(Enumerable.Repeat("abΩ😀", 4500));
@@ -57,7 +74,7 @@ public sealed class XlsWriteTests
         Assert.False(data.SummaryColumnsRight);
         Assert.False(data.SummaryRowsBelow);
         Assert.DoesNotContain(read.Diagnostics, d => d.Code == "xls.style.omitted");
-        Assert.Equal(new double[] { 63, 72, 63, 96, 44.25, 44.25 }, sheet.ColumnWidths);
+        Assert.Equal(new double[] { 63, 72, 63, 96, 48, 48 }, sheet.ColumnWidths);
 
         // Repeated saves keep explicit column widths stable without 5px shrinkage.
         using var secondSave = new MemoryStream();

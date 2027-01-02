@@ -87,7 +87,7 @@ should pass once it is fixed.
 |  | ODS to XLSX | 550 | 142 |  |
 | Widow and orphan control (fixed since) | ODT to RTF | 961 | 804 | `\widctlpar` is neither written nor read |
 |  | DOCX to RTF | 370 | 310 |  |
-| Column widths a sheet leaves to the default | XLSX to ODT (fixed since) | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX. As ODT it was the comparison, which took the zeros a grid ends with for widths |
+| Column widths a sheet leaves to the default (fixed since) | XLSX to ODT | 116 | 113 | `XlsxReader` leaves them unstated, so the new file does too, and there such a column is wider than the 48 points of an XLSX. As ODT it was the comparison, which took the zeros a grid ends with for widths |
 |  | XLSX to ODS | 118 | 106 |  |
 | Names of character styles | DOCX to ODT | 143 | 122 | The ODT codec does not know them |
 | A note's reference is superscript by formatting, not by being a note | ODT to DOCX | 55 | 29 | `DocxWriter` raises the reference, as Word does, and `DocxReader` takes that for formatting of its own |
@@ -294,6 +294,32 @@ Drawn here, all 159 workbooks that LibreOffice could print have their first page
 size. Before it was 128. In 127 the size of every page agrees, before in 98. Eight of the
 others would agree if their columns without a width were as wide as Excel's. The rest differ
 for many reasons, among them the print scale, print areas, drawings and pivot tables.
+
+**Columns without a width of their own**, 2027-01-02. Most sheets leave the width of some or
+all columns to the program, and `XlsxReader` left it open as well. Such a column was 72 points
+wide where it was drawn and Calc's 64 in an ODS, and one that stood before a column with a
+width even got that one's. Now it has the 48 points, or 64 pixels, that Excel works out for it
+([how](xlsx.md#column-widths)). 112 conversions came off the lists and none was added:
+
+| Conversion | Failed in the first run | Before | Now |
+| --- | ---: | ---: | ---: |
+| XLSX to ODS | 155 | 130 | 19 |
+| XLSX to DOCX | 7 | 7 | 6 |
+
+The suite does not see what it did to a DOCX. Without widths LibreOffice makes the table so
+wide that it leaves the page: of 67 workbooks saved as DOCX, 34 lost text there, and 12 of
+them all of it. Now it is 10 and none. Six of those sheets are wider than the page, and in
+the others the fixed height of a row cuts off text that wraps, as it did before.
+
+Stated widths were wrong as well where the workbook's standard font is not Calibri 11 or
+Arial 10. They count in digits of that font, and the reader took those of Arial 11, for
+example, for 7 pixels instead of 8. The XLS reader took 7 for every font, and gave a column
+without a width 42 points. `OdsReader` gave one 72 instead of Calc's 64.
+
+LibreOffice 24.2 read 180 XLSX samples as they were and after a re-save. A column differed by
+more than 8% in 38 workbooks saved as XLSX, and does in 14 now. Saved as ODS it was 66, and is
+13. Nearly all of those are set in a font that LibreOffice has to replace here. Of the 159
+workbooks it could print, 133 have the same pages when they are drawn here, before it was 127.
 
 **Hidden columns**, 2027-01-02. `broilerdoc` drew them, on both sides of a comparison, so
 nothing failed for it. They are [left out now](../roadmap.md#spreadsheet-formats).
