@@ -160,13 +160,21 @@ internal sealed class XlsWriter(DocumentWriteRequest request, List<DocumentDiagn
         Check(height <= 65536 && width <= 256, "grid", "A worksheet exceeds the BIFF8 grid.");
         Record(writer, 0x0200, b => { b.Write(0); b.Write(height); b.Write((ushort)0); b.Write((ushort)width); b.Write((ushort)0); });
 
-        var columns = sheet.Columns ?? sheet.ColumnWidths.Select((w, i) => new SpreadsheetColumn(i, w)).ToArray();
-        foreach (SpreadsheetColumn column in columns)
+        // A column without properties of its own has its width all the same.
+        var columns = new SortedDictionary<int, SpreadsheetColumn>();
+        for (int i = 0; i < sheet.ColumnWidths.Count; i++)
+            columns[i] = new SpreadsheetColumn(i, sheet.ColumnWidths[i]);
+        foreach (SpreadsheetColumn column in sheet.Columns ?? [])
+            columns[column.ColumnIndex] = column.Width.HasValue || !columns.TryGetValue(column.ColumnIndex, out SpreadsheetColumn? plain)
+                ? column
+                : new SpreadsheetColumn(column.ColumnIndex, plain.Width, column.Hidden, column.OutlineLevel, column.Collapsed);
+
+        foreach (SpreadsheetColumn column in columns.Values)
         {
             Check(column.ColumnIndex is >= 0 and < 256, "grid", "A column is outside the BIFF8 grid.");
             if (!column.Width.HasValue && !column.Hidden && column.OutlineLevel == 0 && !column.Collapsed)
                 continue;
-            double units = column.Width.HasValue ? SpreadsheetColumnWidth.ToBiffUnits(column.Width.Value) : 2158;
+            double units = SpreadsheetColumnWidth.ToBiffUnits(column.Width ?? SpreadsheetColumnWidth.Default());
             Check(double.IsFinite(units) && units is >= 0 and <= 65280, "dimension", "A column width is outside the BIFF8 range.");
             Record(writer, 0x007d, b =>
             {

@@ -83,12 +83,13 @@ typed result and the table projection.
 
 The worksheet's real records and merge ranges determine the row extent. The
 reader inserts empty positional rows so table consumers retain original cell
-addresses, and keeps absent columns sparse. BIFF8 character widths use the
-seven-pixel digit-width approximation. The reader bounds the workbook by the
-caller limits and its own caps on records, worksheets, style tables, decoded
-text, projected rows and cells, and merged slots. Limits and cancellation stop
-the entire import. A missing required shared string table or untrusted sheet
-offset also rejects the workbook.
+addresses, and keeps absent columns sparse. Column widths count in digits of the
+workbook's first font, as [in an XLSX](xlsx.md#column-widths). `DEFCOLWIDTH`
+leaves the margin out, so its usual 8 means 64 pixels. The reader bounds the
+workbook by the caller limits and its own caps on records, worksheets, style
+tables, decoded text, projected rows and cells, and merged slots. Limits and
+cancellation stop the entire import. A missing required shared string table or
+untrusted sheet offset also rejects the workbook.
 
 The expression subset accepts same-sheet A1 references, finite numbers,
 Boolean literals, parentheses and arithmetic. The reader preserves saved

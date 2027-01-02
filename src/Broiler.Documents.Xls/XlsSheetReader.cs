@@ -93,7 +93,7 @@ internal sealed class XlsSheetReader(
                     int width = BiffBytes.U16(data, 0);
                     if (width > 255)
                         throw new BiffFormatException(offset, "The BIFF8 default column width exceeds its range.");
-                    _defaultWidth = ColumnPoints(width);
+                    _defaultWidth = SpreadsheetColumnWidth.Default(styles.DigitWidth, width);
                     break;
                 case BiffType.Window2:
                     BiffBytes.Require(data, 2, offset);
@@ -399,7 +399,7 @@ internal sealed class XlsSheetReader(
     {
         var result = new double[_width];
         for (int i = 0; i < result.Length; i++)
-            result[i] = _columns[i]?.Width ?? defaultWidth ?? ColumnPoints(8.43);
+            result[i] = _columns[i]?.Width ?? defaultWidth ?? SpreadsheetColumnWidth.Default(styles.DigitWidth);
         return result;
     }
 
@@ -478,7 +478,7 @@ internal sealed class XlsSheetReader(
     }
 
     // Standard digit-width approximation in the absence of resolved fonts.
-    private static double ColumnPoints(double width) => SpreadsheetColumnWidth.ToPoints(width);
+    private double ColumnPoints(double width) => SpreadsheetColumnWidth.ToPoints(width, styles.DigitWidth);
 
     private bool IsEpochPreserving1904DateFormula(string formula)
     {

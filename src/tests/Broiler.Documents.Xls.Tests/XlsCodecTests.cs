@@ -131,6 +131,19 @@ public sealed class XlsCodecTests
         Assert.Contains(result.Diagnostics, d => d.Code == "xls.formula.cache-missing");
     }
 
+    [Theory]
+    [InlineData(0, 0, 48)]
+    [InlineData(0x0055, 8, 48)] // DEFCOLWIDTH counts digits and leaves out the margin: 8 are 64 pixels.
+    [InlineData(0x0055, 10, 60)]
+    [InlineData(0x0099, 2925, 60)] // STANDARDWIDTH is the whole width, here 80 pixels.
+    public void A_Column_Without_A_Width_Has_The_One_Excel_Works_Out(int record, int value, double points)
+    {
+        BiffFixture.Record[] stated = record == 0 ? [] : [new((ushort)record, Word(value))];
+        XlsReadResult result = Read(File([], [new("Grid", [.. stated, Col(1, 2560, 0), Number(0, 2, 1)])]));
+
+        Assert.Equal([points, 52.5, points], Assert.Single(result.Workbook!.Sheets).ColumnWidths);
+    }
+
     [Fact]
     public void Preserves_Static_Appearance_And_Stable_Merged_Roots()
     {
@@ -161,7 +174,7 @@ public sealed class XlsCodecTests
         Assert.Equal(21, sheet.Rows[2].Height);
         Assert.True(sheet.Rows[2].Hidden);
         Assert.Equal(2, sheet.Rows[2].OutlineLevel);
-        Assert.Equal(52.5, sheet.ColumnWidths[1]);
+        Assert.Equal(67.5, sheet.ColumnWidths[1]); // Ten digits of the standard font, which has 13 points: 90 pixels.
         Assert.True(Assert.Single(sheet.Columns!).Hidden);
         Assert.Equal(2, result.Document.Tables[0].Rows[2].Cells[0].RowSpan);
     }

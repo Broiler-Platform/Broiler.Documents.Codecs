@@ -54,6 +54,7 @@ unbounded expansion would be an out-of-memory denial of service:
 | A cell that shows an error | That error, and the text that shows it (see [Errors](#errors)) |
 | Cell values | Typed, in `TableCell.Value` (`CellValue`); number formats in `TableCell.NumberFormat` |
 | The page style of a sheet (`style:master-page-name`) | The page of the sheet, with its header and footer (see [Page setup](#page-setup)) |
+| A column that states no width, or that the table does not declare | The 64 points Calc gives it |
 | `table:formula` | `TableCell.Formula`, the OpenFormula prefixes (`of:=...` or `:=...`) normalized to standard formula syntax |
 | `table:number-columns-spanned`, `table:number-rows-spanned` | Cell spans; the `<table:covered-table-cell>` elements after them are skipped or spanned accordingly |
 
