@@ -287,7 +287,7 @@ public sealed class RenderPipeline
 
             LayoutResult LayOut(RichTextDocument laidOut) => layout.Layout(laidOut, setup.ToPageBox());
             RichTextDocument drawn = SheetHeaderFields.Fill(document, source, _now);
-            drawn = SheetHiddenColumns.ForLayout(drawn, LayOut);
+            drawn = SheetHiddenCells.ForLayout(drawn, LayOut);
             LayoutResult result = LayOut(SheetRowHeights.ForLayout(WidowControl.ForLayout(drawn), LayOut));
             LayoutPage[] pages = [.. result.Pages.Where(page => IsSelected(page.Number))];
             if (pages.Length == 0)

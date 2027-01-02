@@ -6,10 +6,10 @@ using Broiler.Graphics.Color;
 namespace Broiler.Documents.Cli.Tests;
 
 /// <summary>
-/// A spreadsheet program leaves the hidden columns of a sheet out when it prints. So does
-/// a render here (<see cref="SheetHiddenColumns"/>), while the document keeps them.
+/// A spreadsheet program leaves the hidden columns and rows of a sheet out when it prints. So does
+/// a render here (<see cref="SheetHiddenCells"/>), while the document keeps them.
 /// </summary>
-public sealed class SheetHiddenColumnsTests
+public sealed class SheetHiddenCellsTests
 {
     private const double Width = 60;
 
@@ -40,6 +40,10 @@ public sealed class SheetHiddenColumnsTests
 
     private static RichTextDocument Sheet(SpreadsheetRow[] rows, params int[] hidden) =>
         new SpreadsheetWorkbook([Worksheet(rows, hidden)]).ToRichTextDocument();
+
+    /// <summary>The same sheet with rows hidden, by their numbers.</summary>
+    private static SpreadsheetRow[] Hide(SpreadsheetRow[] rows, params int[] numbers) =>
+        [.. rows.Select(row => new SpreadsheetRow(row.RowIndex, row.Cells, row.Height, numbers.Contains(row.RowIndex + 1)))];
 
     private static LayoutPage[] Pages(RichTextDocument document)
     {
@@ -76,7 +80,7 @@ public sealed class SheetHiddenColumnsTests
     [Fact]
     public void Hidden_Text_Does_Not_Reach_The_Layout()
     {
-        RichTextDocument laidOut = SheetHiddenColumns.ForLayout(Sheet(Rows(Five), 1, 3), Measured);
+        RichTextDocument laidOut = SheetHiddenCells.ForLayout(Sheet(Rows(Five), 1, 3), Measured);
 
         Assert.Equal(["A1", "", "C1", "", "E1"], laidOut.Paragraphs.Select(paragraph => paragraph.Text));
         Assert.Equal(3, laidOut.Tables[0].ColumnWidths.Count);
@@ -230,12 +234,107 @@ public sealed class SheetHiddenColumnsTests
     }
 
     [Fact]
-    public void A_Document_Without_A_Hidden_Column_Is_Laid_Out_As_It_Is()
+    public void A_Hidden_Row_Is_Not_Drawn_And_The_Next_Moves_Up()
+    {
+        RichTextDocument document = Sheet(Hide(Rows(Cell("A1", "A1"), Cell("A2", "gone"), Cell("B2", "B2", size: 30), Cell("A3", "A3"), Cell("A5", "A5")), 2, 4));
+
+        LayoutPage page = Assert.Single(Pages(document));
+        Assert.Equal(["A1", "A3", "A5"], Texts(page));
+        double line = page.Cells[0].Bounds.Height;
+        Assert.Equal([0, 1, 2], page.Cells.Select(cell => Math.Round((cell.Bounds.Top - page.Cells[0].Bounds.Top) / line, 2)));
+
+        Assert.Equal(5, document.Tables[0].Rows.Count); // The document itself keeps the row and its text.
+        Assert.Contains(document.Paragraphs, paragraph => paragraph.Text == "gone");
+        Assert.DoesNotContain(SheetHiddenCells.ForLayout(document, Measured).Paragraphs, paragraph => paragraph.Text is "gone" or "B2");
+    }
+
+    [Theory]
+    [InlineData("xlsx")]
+    [InlineData("ods")]
+    [InlineData("xls")]
+    public void Each_Format_Hides_Its_Rows(string format)
+    {
+        DocumentCodec codec = format switch
+        {
+            "xlsx" => new Xlsx.XlsxDocumentCodec(),
+            "ods" => new Ods.OdsDocumentCodec(),
+            _ => new Xls.XlsDocumentCodec(),
+        };
+        using var stream = new MemoryStream();
+        codec.Write(Sheet(Hide(Rows(Cell("A1", "A1"), Cell("A2", "gone"), Cell("A3", "A3")), 2)), stream);
+        stream.Position = 0;
+
+        Assert.Equal(["A1", "A3"], Texts(Assert.Single(Pages(codec.Read(stream).Document))));
+    }
+
+    [Theory]
+    [InlineData(new[] { 3 }, 1, 3)] // over it
+    [InlineData(new[] { 2 }, 1, 3)] // out of it
+    [InlineData(new[] { 2, 3 }, 1, 2)]
+    [InlineData(new[] { 4 }, 1, 3)] // into it
+    [InlineData(new[] { 1, 5 }, 0, 3)] // beside it
+    public void A_Merged_Cell_Covers_The_Visible_Rows_Of_It(int[] hidden, double start, double end)
+    {
+        SpreadsheetCell[] others = [.. Enumerable.Range(1, 5).Select(row => Cell("A" + row, "A" + row)), .. Enumerable.Range(1, 5).Select(row => Cell("C" + row, "C" + row))];
+        LayoutPage page = Assert.Single(Pages(Sheet(Hide(Rows([Cell("B2", "merged", rows: 3), .. others]), hidden))));
+
+        double line = page.Cells[0].Bounds.Height;
+        LayoutCell merged = Assert.Single(page.Cells, cell => Math.Abs(cell.Bounds.Left - Left - Width) < 1);
+        Assert.Equal((start, end), (Math.Round((merged.Bounds.Top - page.Cells[0].Bounds.Top) / line, 1), Math.Round((merged.Bounds.Bottom - page.Cells[0].Bounds.Top) / line, 1)));
+        Assert.Single(Texts(page), "merged");
+        Assert.Equal(2 * (5 - hidden.Length) + 1, Texts(page).Length);
+    }
+
+    [Fact]
+    public void A_Merged_Cell_Is_Drawn_Only_Where_A_Row_And_A_Column_Of_It_Are_Visible()
+    {
+        string[] Drawn(int[] columns, params int[] rows) =>
+            Texts(Pages(Sheet(Hide(Rows(Cell("A1", "A1"), Cell("B2", "merged", 2, rows: 2), Cell("D4", "D4")), rows), columns))[0]);
+
+        Assert.Equal(["A1", "merged", "D4"], Drawn([1], 2));
+        Assert.Equal(["A1", "D4"], Drawn([1], 2, 3));
+        Assert.Equal(["A1", "D4"], Drawn([1, 2], 2));
+    }
+
+    [Fact]
+    public void A_Merged_Cell_That_Starts_In_The_Last_Row_Is_Drawn_Below_It()
+    {
+        Assert.Equal(["A1", "tail"], Texts(Assert.Single(Pages(Sheet(Hide(Rows(Cell("A1", "A1"), Cell("A2", "tail", rows: 3)), 2))))));
+    }
+
+    [Fact]
+    public void Hidden_Rows_Take_No_Room_On_A_Page_And_Do_Not_Repeat()
+    {
+        RichTextDocument document = Sheet(Hide(Rows([.. Enumerable.Range(1, 200).Select(row => Cell("A" + row, "A" + row))]), [1, .. Enumerable.Range(10, 90)]));
+        DocumentTable table = document.Tables[0];
+        TableRow[] rows = [.. table.Rows.Select((row, index) => new TableRow(row.Cells, isHeader: index < 2, isHidden: row.IsHidden))];
+        LayoutPage[] pages = Pages(document.WithTables([new DocumentTable(table.ParagraphIndex, table.ParagraphCount, rows, table.ColumnWidths)]));
+
+        Assert.Equal(3, pages.Length);
+        Assert.All(pages, page => Assert.Equal("A2", Texts(page)[0]));
+        Assert.Equal(["A9", "A100"], Texts(pages[0])[7..9]);
+    }
+
+    [Fact]
+    public void A_Sheet_With_Every_Row_Hidden_Leaves_No_Page()
+    {
+        RichTextDocument document = new SpreadsheetWorkbook(
+        [
+            Worksheet(Hide(Rows(Five), 1), [], name: "One"),
+            Worksheet(Rows(Cell("A1", "second")), [], name: "Two"),
+            Worksheet(Hide(Rows(Five), 1), [], name: "Three"),
+        ]).ToRichTextDocument();
+
+        Assert.Equal(["second"], Texts(Assert.Single(Pages(document))));
+    }
+
+    [Fact]
+    public void A_Document_Where_Nothing_Is_Hidden_Is_Laid_Out_As_It_Is()
     {
         RichTextDocument sheet = Sheet(Rows(Five));
         RichTextDocument text = Sheet(Rows(Five), 1).WithStyleDefaults(new DocumentStyleDefaults());
 
-        Assert.Same(sheet, SheetHiddenColumns.ForLayout(sheet, _ => throw new InvalidOperationException("nothing to measure")));
-        Assert.Same(text, SheetHiddenColumns.ForLayout(text, _ => throw new InvalidOperationException("nothing to measure")));
+        Assert.Same(sheet, SheetHiddenCells.ForLayout(sheet, _ => throw new InvalidOperationException("nothing to measure")));
+        Assert.Same(text, SheetHiddenCells.ForLayout(text, _ => throw new InvalidOperationException("nothing to measure")));
     }
 }

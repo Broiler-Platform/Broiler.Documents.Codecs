@@ -8,36 +8,37 @@ using Broiler.Documents.Pagination;
 namespace Broiler.Documents.Cli.Rendering;
 
 /// <summary>
-/// Takes the hidden columns out of a sheet, to draw it. Only what is laid out changes;
-/// the document keeps them.
+/// Takes the hidden columns and rows out of a sheet, to draw it. Only what is laid out
+/// changes; the document keeps them.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The layout draws every column of a sheet, and one that is 0 wide even at the usual
-/// width. A spreadsheet program prints none of them. What is hidden may also be what
-/// nobody is meant to see, so its text does not reach the layout at all.
+/// The layout draws every column of a sheet, one that is 0 wide even at the usual width,
+/// and every row with text. A spreadsheet program prints none of the hidden ones. What is
+/// hidden may also be what nobody is meant to see, so its text does not reach the layout
+/// at all.
 /// </para>
 /// <para>
-/// The columns after a hidden one move up before the sheet is cut into pages. A merged
-/// cell covers the visible ones among its columns, and is drawn there even if it starts
-/// in a hidden one. A sheet with nothing else leaves no page, as an empty one does.
+/// What comes after a hidden column or row moves up before the sheet is cut into pages. A
+/// merged cell covers what is visible of it, and is drawn there even if it starts in a
+/// hidden one. A sheet with nothing else leaves no page, as an empty one does.
 /// </para>
 /// <para>
-/// A column is hidden where the sheet says so. That it is <see cref="SpreadsheetColumn.Collapsed"/>
-/// is not enough: an XLSX says that of the visible column beside a group that is folded.
+/// A column or row is hidden where the sheet says so. That it is collapsed is not enough:
+/// an XLSX says that of the visible one beside a group that is folded.
 /// </para>
 /// <para>
-/// Calc gives a row the height its hidden cells need too, unless it states one, and so
-/// does this. Text beside a hidden cell with text is cut off there by Calc; here it runs on.
-/// The layout could only break it into lines, and the row would get higher.
+/// Calc gives a row the height its cells in hidden columns need too, unless it states one,
+/// and so does this. Text beside a hidden cell with text is cut off there by Calc; here it
+/// runs on. The layout could only break it into lines, and the row would get higher.
 /// </para>
 /// </remarks>
-internal static class SheetHiddenColumns
+internal static class SheetHiddenCells
 {
     /// <summary>The width the layout gives a column that states none.</summary>
     private const double DefaultColumnWidth = 72;
 
-    /// <summary>The document to lay out in place of <paramref name="document"/>; the same one where no column is hidden.</summary>
+    /// <summary>The document to lay out in place of <paramref name="document"/>; the same one where nothing is hidden.</summary>
     /// <param name="layOut">Lays out a document, to measure a row.</param>
     public static RichTextDocument ForLayout(RichTextDocument document, Func<RichTextDocument, LayoutResult> layOut)
     {
@@ -51,12 +52,13 @@ internal static class SheetHiddenColumns
         RichTextParagraph[]? paragraphs = null;
         for (int i = 0; i < tables.Length; i++)
         {
-            int[] hidden = [.. (tables[i].Columns ?? []).Where(IsHidden).Select(column => column.ColumnIndex).Distinct().Order()];
-            if (hidden.Length == 0)
+            int[] columns = [.. (tables[i].Columns ?? []).Where(IsHidden).Select(column => column.ColumnIndex).Distinct().Order()];
+            int[] rows = [.. Enumerable.Range(0, tables[i].Rows.Count).Where(row => tables[i].Rows[row].IsHidden)];
+            if (columns.Length == 0 && rows.Length == 0)
                 continue;
 
             paragraphs ??= [.. document.Paragraphs];
-            tables[i] = Without(hidden, tables[i], document, paragraphs, layOut);
+            tables[i] = Without(columns, rows, tables[i], document, paragraphs, layOut);
         }
 
         return paragraphs is null
@@ -75,53 +77,60 @@ internal static class SheetHiddenColumns
 
     private static bool IsHidden(SpreadsheetColumn column) => column.Hidden || column.Width <= 0;
 
-    /// <param name="hidden">The hidden columns, in order.</param>
+    /// <param name="hiddenColumns">The hidden columns, in order.</param>
+    /// <param name="hiddenRows">The hidden rows, in order.</param>
     /// <param name="paragraphs">The paragraphs to lay out. Those of the cells that are left out lose their text here.</param>
-    private static DocumentTable Without(
-        int[] hidden, DocumentTable table, RichTextDocument document, RichTextParagraph[] paragraphs, Func<RichTextDocument, LayoutResult> layOut)
+    private static DocumentTable Without(int[] hiddenColumns, int[] hiddenRows, DocumentTable table, RichTextDocument document,
+        RichTextParagraph[] paragraphs, Func<RichTextDocument, LayoutResult> layOut)
     {
         var heights = new Dictionary<(InlineStyle Style, int Lines, string? Text, double Width), double>();
-        var rows = new List<TableRow>(table.Rows.Count);
-        foreach (TableRow row in table.Rows)
+        TableRow[] visible = [.. table.Rows.Where(row => !row.IsHidden)];
+        double[] rowHeights = [.. visible.Select(row => row.MinHeight)];
+        // One more, for a merged cell that starts in the last row and reaches below the table.
+        List<TableCell>[] cells = [.. Enumerable.Range(0, visible.Length + 1).Select(_ => new List<TableCell>())];
+        for (int r = 0; r < table.Rows.Count; r++)
         {
-            var cells = new List<TableCell>(row.Cells.Count);
-            double height = row.MinHeight;
-            foreach (TableCell cell in row.Cells)
+            int row = Visible(hiddenRows, r);
+            foreach (TableCell cell in table.Rows[r].Cells)
             {
-                int start = Visible(cell.ColumnIndex);
-                int span = Visible(cell.ColumnIndex + cell.ColumnSpan) - start;
-                if (span > 0)
+                int column = Visible(hiddenColumns, cell.ColumnIndex);
+                int columns = Visible(hiddenColumns, cell.ColumnIndex + cell.ColumnSpan) - column;
+                int rows = Visible(hiddenRows, r + cell.RowSpan) - row;
+                if (columns > 0 && rows > 0)
                 {
-                    cells.Add(span == cell.ColumnSpan && start == cell.ColumnIndex ? cell : At(cell, start, span));
+                    cells[row].Add(At(cell, column, columns, rows));
                     continue;
                 }
 
                 // Text that reaches into the rows below is not the height of this one.
-                if (row.MinHeight <= 0 && !row.IsHidden && cell.RowSpan <= 1)
-                    height = Math.Max(height, Height(cell));
+                if (rows > 0 && cell.RowSpan <= 1 && visible[row].MinHeight <= 0)
+                    rowHeights[row] = Math.Max(rowHeights[row], Height(cell));
                 for (int index = cell.ParagraphIndex; index < cell.ParagraphEnd; index++)
                     paragraphs[index] = RichTextParagraph.Empty.WithParagraphStyle(paragraphs[index].Style);
             }
-
-            rows.Add(new TableRow(
-                cells,
-                row.IsHeader,
-                height,
-                row.CanSplit,
-                row.ExactHeight,
-                row.KeepWithNext,
-                row.IsHidden,
-                row.OutlineLevel,
-                row.IsCollapsed));
         }
 
-        // What else a sheet states by column, such as its filter, is left out. It would name
+        // A cell that came out of a hidden row stands after those of its new one.
+        List<TableRow> laidOut = [.. visible.Select((row, index) => new TableRow(
+            [.. cells[index].OrderBy(cell => cell.ColumnIndex)],
+            row.IsHeader,
+            rowHeights[index],
+            row.CanSplit,
+            row.ExactHeight,
+            row.KeepWithNext,
+            isHidden: false,
+            row.OutlineLevel,
+            row.IsCollapsed))];
+        if (cells[^1].Count > 0)
+            laidOut.Add(new TableRow(cells[^1]));
+
+        // What else a sheet states by column or row, such as its filter, is left out. It would name
         // the wrong ones now, and none of it is drawn.
         return new DocumentTable(
             table.ParagraphIndex,
             table.ParagraphCount,
-            rows,
-            [.. table.ColumnWidths.Where((_, column) => Array.BinarySearch(hidden, column) < 0)],
+            laidOut,
+            [.. table.ColumnWidths.Where((_, column) => Array.BinarySearch(hiddenColumns, column) < 0)],
             table.CellPadding,
             table.Position,
             table.KeepWithNext,
@@ -139,13 +148,6 @@ internal static class SheetHiddenColumns
         {
             ShowGridlines = table.ShowGridlines,
         };
-
-        // How many of the columns before this one are visible, which is where it stands now.
-        int Visible(int column)
-        {
-            int index = Array.BinarySearch(hidden, column);
-            return column - (index < 0 ? ~index : index);
-        }
 
         double Height(TableCell cell)
         {
@@ -165,12 +167,19 @@ internal static class SheetHiddenColumns
             column < table.ColumnWidths.Count && table.ColumnWidths[column] > 0 ? table.ColumnWidths[column] : DefaultColumnWidth;
     }
 
-    private static TableCell At(TableCell cell, int column, int span) => new(
+    /// <summary>How many of the columns or rows before this one are visible, which is where it stands now.</summary>
+    private static int Visible(int[] hidden, int position)
+    {
+        int index = Array.BinarySearch(hidden, position);
+        return position - (index < 0 ? ~index : index);
+    }
+
+    private static TableCell At(TableCell cell, int column, int columns, int rows) => new(
         cell.ParagraphIndex,
         cell.ParagraphCount,
         column,
-        span,
-        cell.RowSpan,
+        columns,
+        rows,
         cell.Shading,
         cell.Borders,
         cell.IsRowSpanContinuation,

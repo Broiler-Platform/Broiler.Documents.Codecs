@@ -321,13 +321,14 @@ more than 8% in 38 workbooks saved as XLSX, and does in 14 now. Saved as ODS it 
 13. Nearly all of those are set in a font that LibreOffice has to replace here. Of the 159
 workbooks it could print, 133 have the same pages when they are drawn here, before it was 127.
 
-**Hidden columns**, 2027-01-02. `broilerdoc` drew them, on both sides of a comparison, so
+**Hidden columns and rows**, 2027-01-02. `broilerdoc` drew them, on both sides of a comparison, so
 nothing failed for it. They are [left out now](../roadmap.md#spreadsheet-formats).
 `tdf100034.xlsx` came off the list of XLSX to ODS: two of its hidden columns are 0 wide, which
 an ODS cannot say, and came back at the usual width. The XLSX reader gives them that width
 itself now. The other conversions with sheets match their lists.
 
-LibreOffice 24.2 had to judge here too. 14 of Calc's XLSX and ODS samples hide columns. In
-`tdf160368.ods` the 15 pages and every word on them are LibreOffice's now, where there were 17
-pages and 62 words too many. What is left in the others has other causes, such as hidden rows
-with text, which are still drawn.
+LibreOffice 24.2 had to judge here too. 14 of Calc's XLSX and ODS samples hide columns, and 38
+hide rows, most of them with a filter. In `tdf160368.ods` the 15 pages and every word on them
+are LibreOffice's now, where there were 17 pages and 62 words too many. Of the 38, 22 have
+LibreOffice's pages and words, before it was 4. What is left in the others has other causes,
+such as the print scale, charts and text that Calc cuts off.
