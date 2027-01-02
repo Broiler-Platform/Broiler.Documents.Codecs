@@ -27,4 +27,7 @@
     <Using Include="Broiler.Documents.Model" />
     <Using Include="Broiler.Documents.Model.Spreadsheets" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\OdfRepacker.cs" Link="OdfRepacker.cs" />
+  </ItemGroup>
 </Project>

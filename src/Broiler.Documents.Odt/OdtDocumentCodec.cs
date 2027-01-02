@@ -24,8 +24,9 @@ public sealed class OdtDocumentCodec : DocumentCodec
     /// Judges a byte prefix. ODF makes this unusually cheap: the first entry of
     /// the package is a stored, uncompressed <c>mimetype</c> holding the media
     /// type in plain text, which is exactly what part 2 section 3.3 put it there
-    /// for. The filename and MIME hints only matter for a package that does not
-    /// have it.
+    /// for. A label that was compressed or moved when the package was repacked is
+    /// read as well, and without one the manifest states the type. The filename
+    /// and MIME hints only matter for a package whose prefix holds neither.
     /// </summary>
     public override DocumentProbeResult Probe(DocumentProbeRequest request)
     {
@@ -58,19 +59,21 @@ public sealed class OdtDocumentCodec : DocumentCodec
 
         OdfZipPrefixInfo info = OdfZipPrefixScanner.Inspect(span);
 
-        if (info.MediaType is not null)
+        if ((info.MediaType ?? info.ManifestMediaType) is { } mediaType)
         {
-            if (info.MediaType.Equals(OdtNamespaces.PackageMediaType, StringComparison.Ordinal))
+            if (mediaType.Equals(OdtNamespaces.PackageMediaType, StringComparison.Ordinal))
             {
                 return DocumentProbeResult.Match(
-                    DocumentProbeConfidence.Certain,
+                    info.MediaType is null ? DocumentProbeConfidence.High : DocumentProbeConfidence.Certain,
                     Descriptor.Name,
                     OdtNamespaces.PackageMediaType,
                     info.BytesConsumed,
-                    "Matched the OpenDocument text mimetype entry.");
+                    info.MediaType is null
+                        ? "Matched the OpenDocument text media type in the package manifest."
+                        : "Matched the OpenDocument text mimetype entry.");
             }
 
-            if (info.MediaType.Equals(OdtNamespaces.TemplateMediaType, StringComparison.Ordinal))
+            if (mediaType.Equals(OdtNamespaces.TemplateMediaType, StringComparison.Ordinal))
             {
                 return DocumentProbeResult.Match(
                     DocumentProbeConfidence.High,
@@ -86,12 +89,13 @@ public sealed class OdtDocumentCodec : DocumentCodec
 
         if (info.HasContentPart && info.HasManifest)
         {
+            // Every OpenDocument type has this layout, so only the hint tells them apart.
             return DocumentProbeResult.Match(
-                DocumentProbeConfidence.High,
+                hasOdtHint ? DocumentProbeConfidence.High : DocumentProbeConfidence.Medium,
                 Descriptor.Name,
                 OdtNamespaces.PackageMediaType,
                 info.BytesConsumed,
-                "Matched an OpenDocument package layout with no mimetype entry.");
+                "Matched an OpenDocument package layout that did not state its media type within the prefix.");
         }
 
         if (hasOdtHint)
