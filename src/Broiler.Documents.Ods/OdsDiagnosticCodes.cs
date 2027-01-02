@@ -34,4 +34,10 @@ public static class OdsDiagnosticCodes
 
     /// <summary>A gap of blank rows was too large to keep, and the rows below it moved up.</summary>
     public const string BlankRowLimit = "ods.limit.blank-rows";
+
+    /// <summary>A sheet is printed smaller or larger than it is, or made to fit its pages, which the model has no room for.</summary>
+    public const string PageScale = "ods.page.scale";
+
+    /// <summary>A header or footer held something that is no text, such as a picture, and it was left out.</summary>
+    public const string HeaderContent = "ods.header.content";
 }

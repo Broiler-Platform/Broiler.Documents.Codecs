@@ -427,7 +427,7 @@ internal static class OdsReader
         var blankRows = new SpreadsheetBlankRows(options.Limits.MaxParagraphCount);
         var documentWorkbook = new SpreadsheetWorkbook(
             [.. sheets.Select((sheet, index) => blankRows.Fill(sheet, BlankRowsOf(skippedRowSets[index])))]);
-        var printSetup = new OdsPrintSetup(shared, contentRoot, options.Limits.MaxGroupDepth);
+        var printSetup = new OdsPrintSetup(shared, contentRoot, cellStyles, options.Limits.MaxGroupDepth);
         RichTextDocument document = Printed(documentWorkbook.ToRichTextDocument(), documentWorkbook, tableStyles, headerRowSets,
             printSetup, cellStyles, title);
         groupDepthExceeded |= printSetup.DepthLimitExceeded;
@@ -438,6 +438,9 @@ internal static class OdsReader
         if (gridBudget.Truncated)
             diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.GridExpansionLimit,
                 "ODS row or cell expansion reached MaxParagraphCount across the workbook. Remaining rows or cells were omitted."));
+        if (printSetup.Scaled)
+            diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.PageScale,
+                "A sheet is printed smaller or larger than it is, or made to fit its pages. That was left out."));
         if (blankRows.LeftOut)
             diagnostics.Add(DocumentDiagnostic.Warning(OdsDiagnosticCodes.BlankRowLimit, SpreadsheetBlankRows.LeftOutMessage));
         if (groupDepthExceeded)
@@ -465,7 +468,7 @@ internal static class OdsReader
         OdsCellStyles cellStyles,
         string? title)
     {
-        var pages = new List<(PageGeometry Page, RunningContent Running)>();
+        var pages = new List<SheetPage>();
         for (int i = 0; i < workbook.Sheets.Count; i++)
             pages.Add(print.For(i < tableStyles.Count ? tableStyles[i] : null, workbook.Sheets[i].Name, title));
 
@@ -539,30 +542,12 @@ internal static class OdsReader
             document = document.WithTables(updatedTables);
         }
 
-        document = document
-            .WithPageGeometry(pages[0].Page)
-            .WithRunningContent(pages[0].Running)
-            .WithStyleDefaults(document.StyleDefaults with
-            {
-                FontFamily = cellStyles.DefaultFontFamily,
-                FontSizePoints = cellStyles.DefaultFontSize,
-                PrintsSheets = true,
-            });
-
-        if (document.Tables.Count == workbook.Sheets.Count && workbook.Sheets.Count > 1)
+        return SheetPage.Apply(document, pages, always: true).WithStyleDefaults(document.StyleDefaults with
         {
-            var sections = new List<DocumentSection>(document.Tables.Count);
-            for (int i = 0; i < document.Tables.Count; i++)
-            {
-                DocumentTable table = document.Tables[i];
-                sections.Add(new DocumentSection(table.ParagraphIndex, table.ParagraphCount, 1, 0, pages[i].Page, pages[i].Running,
-                    breakType: i == 0 ? SectionBreakType.Continuous : SectionBreakType.NextPage));
-            }
-
-            document = document.WithSections(sections);
-        }
-
-        return document;
+            FontFamily = cellStyles.DefaultFontFamily,
+            FontSizePoints = cellStyles.DefaultFontSize,
+            PrintsSheets = true,
+        });
     }
 
     /// <summary>The document's title (<c>dc:title</c> in <c>meta.xml</c>), for the header field that shows it.</summary>
